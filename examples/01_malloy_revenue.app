@@ -44,6 +44,9 @@
       aggregate:
         revenue is total_revenue
         target is total_target
+        gross_margin
+        win_rate
+        avg_deal_size
       order_by: order_month asc
     }
   </query>
@@ -58,7 +61,7 @@
         product
       aggregate:
         revenue is total_revenue
-      order_by: order_month asc
+      order_by: order_month asc, product asc
     }
   </query>
 
@@ -98,11 +101,11 @@
   <header class="space-y-1">
     <h1 class="text-2xl font-semibold tracking-tight">Malloy Revenue Pulse</h1>
     <p class="text-sm opacity-75">
-      Zero-LLM dashboard powered directly by <code>malloy/sales.malloy</code> — shared metrics, live Malloy filters, and client-side view controls.
+      Shared semantic metrics powered by <code>malloy/sales.malloy</code> with live warehouse filters and instant client-side chart transforms.
     </p>
   </header>
 
-  <filter-bar sticky/>
+  <filter-bar filters="region,segment,period" sticky/>
 
   <if source="headline" when="total_revenue == 0">
     <alert type="info" title="No matching orders">
@@ -114,20 +117,26 @@
     <kpi col="total_revenue" title="Total Revenue" fmt="currency" currency="USD"
          spark-source="monthly_revenue" spark-x="order_month" spark-y="revenue" spark-compare="target"
          spark-label="Monthly Actual" spark-compare-label="Monthly Target"/>
-    <kpi col="gross_margin" title="Gross Margin" fmt="percent"/>
-    <kpi col="win_rate" title="Win Rate" fmt="percent"/>
-    <kpi col="avg_deal_size" title="Avg Deal Size" fmt="currency" currency="USD"/>
+    <kpi col="gross_margin" title="Gross Margin" fmt="percent"
+         spark-source="monthly_revenue" spark-x="order_month" spark-y="gross_margin"/>
+    <kpi col="win_rate" title="Win Rate" fmt="percent"
+         spark-source="monthly_revenue" spark-x="order_month" spark-y="win_rate"/>
+    <kpi col="avg_deal_size" title="Avg Deal Size" fmt="currency" currency="USD"
+         spark-source="monthly_revenue" spark-x="order_month" spark-y="avg_deal_size"/>
   </kpis>
+
+  <filter-bar filters="basis,smooth,scale"/>
 
   <grid cols="2">
     <chart source="monthly_revenue" type="line" x="order_month" y="revenue,target"
            fmt="currency" currency="USD" dash-series="target"
            view-normalize="basis" view-smooth="smooth" view-scale="scale"
            title="Monthly Revenue vs. Target"
-           subtitle="Use Basis, Smooth, and Scale controls above for instant client-side transforms."/>
+           subtitle="Actual vs. plan with instant client-side view transforms."/>
     <chart source="monthly_by_product" type="stacked-bar" x="order_month" y="revenue" series="product"
            fmt="currency" currency="USD" show-values="false"
-           title="Revenue Mix by Product"/>
+           title="Revenue Mix by Product"
+           subtitle="Monthly contribution across all four product lines."/>
   </grid>
 
   <tabs>
@@ -136,17 +145,17 @@
                   group-by="region,segment,product" group-label="Account Mix" sort="actual desc" visible-rows="12">
         <column col="actual" label="Revenue" fmt="currency" currency="USD"/>
         <column col="target" label="Target" fmt="currency" currency="USD"/>
-        <column name="vs_target" label="vs Target" formula="actual / target - 1" fmt="percent" color-by="sign"/>
-        <column name="share" label="% Share" formula="actual / total(actual)" fmt="percent" bar/>
+        <column name="vs_target" label="vs Target" formula="actual / target - 1" fmt="percent" decimals="1" color-by="sign"/>
+        <column name="share" label="% Share" formula="actual / total(actual)" fmt="percent" decimals="1" bar/>
         <column col="profit" label="Gross Profit" fmt="currency" currency="USD"/>
-        <column name="margin" label="Margin" formula="profit / actual" fmt="percent"/>
+        <column name="margin" label="Margin" formula="profit / actual" fmt="percent" decimals="1"/>
       </data-table>
     </tab>
     <tab label="Quarterly Pivot">
       <data-table source="quarterly_pivot" title="Quarterly Revenue Pivot (Year → Quarter)"
                   group-by="region,segment" group-label="Region / Segment"
                   pivot="order_month:year, order_month:quarter" pivot-expand="all"
-                  pivot-subtotals="true" sort="actual desc" visible-rows="12">
+                  pivot-subtotals="false" sort="actual desc" visible-rows="12">
         <column col="actual" label="Revenue" fmt="currency" currency="USD" units="k"/>
       </data-table>
     </tab>

@@ -71,10 +71,21 @@ Issues = "https://github.com/Snowboard-Software/dot-apps/issues"
 
 [project.scripts]
 dot-app = "dot_apps.cli:main"
+dot-apps = "dot_apps.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["python/dot_apps"]
 artifacts = ["python/dot_apps/static/**"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"examples/01_malloy_revenue.app" = "dot_apps/_examples/01_malloy_revenue.app"
+"examples/02_sql_duckdb_analytics.app" = "dot_apps/_examples/02_sql_duckdb_analytics.app"
+"examples/03_interactive_python_simulator.app" = "dot_apps/_examples/03_interactive_python_simulator.app"
+"examples/04_locked_dot_cloud.app" = "dot_apps/_examples/04_locked_dot_cloud.app"
+"examples/04_locked_dot_cloud.app.lock" = "dot_apps/_examples/04_locked_dot_cloud.app.lock"
+"examples/connections.yaml" = "dot_apps/_examples/connections.yaml"
+"examples/data" = "dot_apps/_examples/data"
+"examples/malloy" = "dot_apps/_examples/malloy"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

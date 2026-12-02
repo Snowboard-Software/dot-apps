@@ -645,6 +645,7 @@ class AppRuntimeEngine:
                     compiled_query=rendered_sql,
                     query_language="sql",
                     computed_at=datetime.now(timezone.utc).isoformat(),
+                    served_from="executed",
                     execution_time_ms=int((time.monotonic() - start) * 1000),
                 )
                 if not explain_only and ttl_s > 0:
@@ -713,6 +714,7 @@ class AppRuntimeEngine:
                     warehouse_sql=warehouse_sql,
                     query_language="malloy",
                     computed_at=datetime.now(timezone.utc).isoformat(),
+                    served_from="executed",
                     execution_time_ms=int((time.monotonic() - start) * 1000),
                 )
                 if not explain_only and ttl_s > 0:
@@ -818,6 +820,7 @@ class AppRuntimeEngine:
                 for line in run_res.stdout.rstrip("\n").splitlines():
                     logger.info(f"[{loaded.entry.app_id}:{query.name}] {line}")
             elapsed_ms = int((time.monotonic() - start) * 1000)
+            py_stdout = run_res.stdout[:16000] if (self.dev_mode and run_res.stdout and run_res.stdout.strip()) else None
             if not run_res.ok:
                 return DatasetResult(
                     query_name=query.name,
@@ -825,6 +828,8 @@ class AppRuntimeEngine:
                     error=run_res.error or "Python execution failed",
                     compiled_query=query.body,
                     query_language="python",
+                    stdout=py_stdout,
+                    served_from="executed",
                     execution_time_ms=elapsed_ms,
                 )
 
@@ -859,7 +864,9 @@ class AppRuntimeEngine:
                 query_language="python",
                 figure=to_jsonable(run_res.figure) if run_res.figure is not None else None,
                 message=run_res.message,
+                stdout=py_stdout,
                 computed_at=datetime.now(timezone.utc).isoformat(),
+                served_from="executed",
                 execution_time_ms=elapsed_ms,
             )
             if use_ttl > 0:
@@ -937,13 +944,17 @@ class AppRuntimeEngine:
         ready = [name for name, deg in in_degree.items() if deg == 0]
         datasets: dict[str, DatasetResult] = {}
         artifacts: dict[str, ArtifactResult] = {}
+        run_start = time.monotonic()
+        start_offsets: dict[str, int] = {}
 
         if selected:
             max_workers = min(8, max(1, len(selected)))
             pool = ThreadPoolExecutor(max_workers=max_workers)
             pending: dict[Future[DatasetResult], str] = {}
             try:
-                def _submit(qname: str) -> None:
+                def _submit(qname: str) -> int:
+                    offset_ms = int((time.monotonic() - run_start) * 1000)
+                    start_offsets[qname] = offset_ms
                     fut = pool.submit(
                         self._execute_query,
                         loaded_app,
@@ -954,11 +965,13 @@ class AppRuntimeEngine:
                         ttl_s=ttl_s,
                     )
                     pending[fut] = qname
+                    return offset_ms
 
                 for qname in ready:
                     if cancel_event is not None and cancel_event.is_set():
                         break
-                    _submit(qname)
+                    off = _submit(qname)
+                    yield {"type": "query_start", "query_name": qname, "offset_ms": off}
 
                 while pending:
                     if cancel_event is not None and cancel_event.is_set():
@@ -976,6 +989,7 @@ class AppRuntimeEngine:
                             ds = fut.result()
                         except Exception as exc:
                             ds = DatasetResult(query_name=name, status="failed", error=_format_exc(exc))
+                        ds.started_offset_ms = start_offsets.get(name, 0)
                         datasets[name] = ds
                         if cancel_event is not None and cancel_event.is_set():
                             continue
@@ -988,7 +1002,8 @@ class AppRuntimeEngine:
                         for dep in dependents[name]:
                             in_degree[dep] -= 1
                             if in_degree[dep] == 0:
-                                _submit(dep)
+                                off = _submit(dep)
+                                yield {"type": "query_start", "query_name": dep, "offset_ms": off}
             finally:
                 cancelled = cancel_event is not None and cancel_event.is_set()
                 pool.shutdown(wait=not cancelled, cancel_futures=cancelled)

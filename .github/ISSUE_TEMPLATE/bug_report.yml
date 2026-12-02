@@ -1,0 +1,102 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Dot Apps.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please include `dot-app --version`, `dot-app doctor --json`, and a minimal `.app` reproduction when possible so we can diagnose and fix it quickly.
+        **Found a security vulnerability?** Do not open a public issue — please follow [SECURITY.md](https://github.com/Snowboard-Software/dot-apps/blob/main/SECURITY.md).
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear, concise description of the bug.
+      placeholder: Describe what went wrong and what you expected to happen.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: dot-app --version
+      description: Output of `dot-app --version`.
+      placeholder: "dot-app 0.1.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: dot-app doctor --json
+      description: Paste the output of `dot-app doctor <workspace> --json` (redact any private paths or hostnames).
+      render: json
+    validations:
+      required: false
+
+  - type: textarea
+    id: repro_app
+    attributes:
+      label: Minimal .app reproduction
+      description: A minimal `.app` file (and `connections.yaml` snippet if relevant) that triggers the issue.
+      render: html
+      placeholder: |
+        <!doctype html>
+        <html>
+        <head>
+          <title>Repro</title>
+          <query name="q" type="raw-sql">SELECT 1 AS x</query>
+        </head>
+        <body>
+          <data-table source="q" />
+        </body>
+        </html>
+    validations:
+      required: false
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact commands and interactions needed to trigger the bug.
+      placeholder: |
+        1. Run `dot-app dev ./repro`
+        2. Select filter value "..."
+        3. Observe error in terminal / inspector
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: runtime_mode
+    attributes:
+      label: Runtime / deployment mode
+      options:
+        - dot-app dev
+        - dot-app hello
+        - dot-app serve (--auth none)
+        - dot-app serve (--auth proxy)
+        - dot-app serve (--auth oidc)
+        - dot-app validate / export
+        - Docker / Cloud Run
+        - "@getdot/app-components (embedded)"
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / error output
+      description: Terminal stack trace, browser console output, or output from "Copy Error for AI".
+      render: shell
+    validations:
+      required: false

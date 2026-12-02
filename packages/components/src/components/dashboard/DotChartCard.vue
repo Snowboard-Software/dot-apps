@@ -665,7 +665,14 @@
         const value = Number(raw)
         const hasValue = row != null && raw != null && isFinite(value)
         const fraction = gaugeFraction({ value, min: attrs.min, max: attrs.max, fmt: attrs.fmt })
-        const fmt = n => formatKpi(n, { fmt: attrs.fmt, currency: attrs.currency, request: attrs.request || '' })
+        const fmt = n =>
+          formatKpi(n, {
+            fmt: attrs.fmt,
+            currency: attrs.currency,
+            request: attrs.request || '',
+            prefix: attrs.prefix,
+            suffix: attrs.suffix,
+          })
         const target = attrs.target == null ? null : Number(attrs.target)
         // The tick shares the value's scale, so a target written in either
         // percent convention lands where the arc says it does.
@@ -689,7 +696,14 @@
           // The face rounds; the tooltip is where the real number lives. A NULL
           // column reads as 0 through Number(), so it follows the face's `—`
           // rather than reporting a value the query never returned.
-          exactLabel: hasValue ? preciseValueLabel(value, { fmt: attrs.fmt, currency: attrs.currency }) : '—',
+          exactLabel: hasValue
+            ? preciseValueLabel(value, {
+                fmt: attrs.fmt,
+                currency: attrs.currency,
+                prefix: attrs.prefix,
+                suffix: attrs.suffix,
+              })
+            : '—',
         }
       },
       isKpiChart() {
@@ -776,10 +790,18 @@
         if (!this.isKpiChart) return null
         const val = this.kpiValue
         if (val == null) return '—'
-        const num = Number(val)
-        if (isNaN(num)) return String(val)
         const attrs = this.node.attrs || {}
-        return formatKpi(num, { fmt: attrs.fmt, currency: attrs.currency, request: attrs.request || '' })
+        const num = Number(val)
+        if (isNaN(num)) {
+          return `${attrs.prefix || ''}${String(val)}${attrs.suffix || ''}`
+        }
+        return formatKpi(num, {
+          fmt: attrs.fmt,
+          currency: attrs.currency,
+          request: attrs.request || '',
+          prefix: attrs.prefix,
+          suffix: attrs.suffix,
+        })
       },
       // The records behind the tile's number, where the app's script registered
       // them (`dot.tooltip` on the tile's own id, which the parser keeps as
@@ -860,7 +882,13 @@
         if (!attained) return null
         const goal = Number(goalValue)
         const { ratio, pct } = attained
-        const formattedGoal = formatKpi(goal, { fmt: attrs.fmt, currency: attrs.currency, request: attrs.request })
+        const formattedGoal = formatKpi(goal, {
+          fmt: attrs.fmt,
+          currency: attrs.currency,
+          request: attrs.request,
+          prefix: attrs.prefix,
+          suffix: attrs.suffix,
+        })
         return {
           goal,
           formattedGoal,
@@ -908,7 +936,14 @@
       },
       sparkFmtValue() {
         const attrs = this.node.attrs || {}
-        return v => formatKpi(v, { fmt: attrs.fmt, currency: attrs.currency, request: attrs.request })
+        return v =>
+          formatKpi(v, {
+            fmt: attrs.fmt,
+            currency: attrs.currency,
+            request: attrs.request,
+            prefix: attrs.prefix,
+            suffix: attrs.suffix,
+          })
       },
       // The trend's high and low read at the headline's precision: compact
       // under a compact headline (`$180K` under `$1.8M`, not `$180,018`), in

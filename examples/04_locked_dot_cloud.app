@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <title>Locked Dot Cloud Report (Zero-LLM Replay)</title>
+  <title>Locked Dot Cloud Report</title>
   <meta name="lead-table" content="orders">
   <theme color="#0284C7" base="stone" radius="0.5" space="3" card-style="bordered"/>
 
@@ -20,15 +20,22 @@
     </p>
   </header>
 
+  <alert type="info" title="Deterministic Lockfile Replay">
+    Every query in this report is verified by SHA-256 digest in its sibling lockfile — portable across Dot Cloud and self-hosted deployments with zero token spend.
+  </alert>
+
   <filter-bar/>
 
   <chart source="regional_summary" type="bar-h" x="region" y="total_revenue"
-         fmt="currency" currency="USD" title="Revenue by Region"/>
+         fmt="currency" currency="USD" title="Revenue by Region"
+         subtitle="Total booked revenue per region from the verified lockfile query."/>
 
-  <data-table source="regional_summary" title="Regional Breakdown">
+  <data-table source="regional_summary" title="Regional Breakdown" totals="true">
     <column col="region" label="Region"/>
     <column col="total_revenue" label="Total Revenue" fmt="currency" currency="USD" bar/>
+    <column name="share" label="% Share" formula="total_revenue / total(total_revenue)" fmt="percent" decimals="1"/>
     <column col="won_deals" label="Won Deals" fmt="integer"/>
+    <column name="avg_deal" label="Avg Deal Size" formula="total_revenue / won_deals" fmt="currency" currency="USD"/>
   </data-table>
 </body>
 </html>

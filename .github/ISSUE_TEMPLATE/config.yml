@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability
+    url: https://github.com/Snowboard-Software/dot-apps/security/advisories/new
+    about: Privately report security vulnerabilities (see SECURITY.md) instead of opening a public issue.
+  - name: Documentation & Quickstart
+    url: https://github.com/Snowboard-Software/dot-apps#readme
+    about: Check the README for CLI reference, connections.yaml, auth/RLS env vars, and deployment guides.

@@ -2,6 +2,7 @@ import { ref, computed, onBeforeUnmount } from 'vue'
 import { computeParamDefaults } from '@/composables/useAppStream'
 import { readParamValuesFromQuery, writeParamValuesToQuery } from '@/utils/appParamUrl'
 import { useAppStore } from '@/stores/appStore'
+import { useDatasetFreshness } from '@/stores/appFreshness/datasetFreshness'
 import { getApiBaseUrl } from '@/axiosInstance'
 
 function trimBase(url) {
@@ -145,6 +146,7 @@ async function readSseStream(response, onEvent, signal) {
  */
 export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}) {
   const appStore = useAppStore()
+  const freshness = useDatasetFreshness()
 
   const activeAppId = ref(null)
   const shell = ref(null)
@@ -159,6 +161,8 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
   const streaming = ref(false)
   const runtimeError = ref(null)
   const dataAsOf = ref(null)
+  const queryTelemetry = ref({})
+  const runWallTimeMs = ref(0)
 
   let shellAbort = null
   let streamAbort = null
@@ -204,13 +208,105 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
     appStore.resetViewValues(viewDefaults)
   }
 
-  async function streamRuntime(id, { forceRefresh = false, paramsOverride = null } = {}) {
+  function expectedQueryNames() {
+    return (documentAst.value?.queries || [])
+      .filter(q => q?.name && !q.on_demand && q.trigger !== 'action')
+      .map(q => q.name)
+  }
+
+  function queryDefByName(name) {
+    return (documentAst.value?.queries || []).find(q => q?.name === name) || null
+  }
+
+  function nowMs() {
+    return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()
+  }
+
+  function recordDatasetTelemetry(name, ds, payload, runStartPerf) {
+    if (!name || !ds || typeof ds !== 'object') return
+    const qDef = queryDefByName(name)
+    const prev = queryTelemetry.value[name] || {}
+    const elapsed = Math.max(0, Math.round(nowMs() - runStartPerf))
+    const execMs =
+      typeof ds.execution_time_ms === 'number'
+        ? ds.execution_time_ms
+        : typeof payload?.execution_time_ms === 'number'
+          ? payload.execution_time_ms
+          : Math.max(0, elapsed - (typeof prev.started_offset_ms === 'number' ? prev.started_offset_ms : 0))
+    const startedOffset =
+      typeof prev.started_offset_ms === 'number'
+        ? prev.started_offset_ms
+        : typeof payload?.started_offset_ms === 'number'
+          ? payload.started_offset_ms
+          : typeof payload?.offset_ms === 'number'
+            ? payload.offset_ms
+            : Math.max(0, elapsed - execMs)
+    const lang = ds.query_language || payload?.query_language || qDef?.type || prev.query_language || prev.language || 'sql'
+    const rowCount =
+      typeof ds.row_count === 'number'
+        ? ds.row_count
+        : Array.isArray(ds.rows)
+          ? ds.rows.length
+          : 0
+    queryTelemetry.value = {
+      ...queryTelemetry.value,
+      [name]: {
+        ...prev,
+        name,
+        language: lang,
+        query_language: lang,
+        inputs: Array.isArray(qDef?.inputs) ? qDef.inputs : Array.isArray(prev.inputs) ? prev.inputs : [],
+        status: ds.status || (ds.error ? 'failed' : 'completed'),
+        offset_ms: startedOffset,
+        started_offset_ms: startedOffset,
+        startedAt: prev.startedAt || Date.now() - execMs,
+        execution_time_ms: execMs,
+        served_from: ds.served_from ?? payload?.served_from ?? null,
+        stdout: ds.stdout ?? payload?.stdout ?? '',
+        row_count: rowCount,
+        error: ds.error || null,
+        compiled_query: ds.compiled_query ?? payload?.compiled_query ?? qDef?.body ?? null,
+        warehouse_sql: ds.warehouse_sql ?? payload?.warehouse_sql ?? null,
+      },
+    }
+  }
+
+  async function streamRuntime(id, { forceRefresh = false, paramsOverride = null, gesture = null } = {}) {
     if (!id) return
     if (streamAbort) streamAbort.abort()
     const controller = new AbortController()
     streamAbort = controller
     streaming.value = true
     runtimeError.value = null
+
+    const expectedNames = expectedQueryNames()
+    const effectiveGesture = gesture || (forceRefresh ? 'refresh' : 'open')
+    freshness.begin(effectiveGesture, datasets.value, expectedNames)
+
+    const runStartPerf = nowMs()
+    const initialTelemetry = {}
+    for (const q of documentAst.value?.queries || []) {
+      if (!q?.name) continue
+      if (q.on_demand || q.trigger === 'action') continue
+      initialTelemetry[q.name] = {
+        name: q.name,
+        language: q.type || 'sql',
+        query_language: q.type || 'sql',
+        inputs: Array.isArray(q.inputs) ? q.inputs : [],
+        status: 'pending',
+        offset_ms: 0,
+        started_offset_ms: 0,
+        startedAt: null,
+        execution_time_ms: 0,
+        served_from: null,
+        stdout: '',
+        row_count: 0,
+        error: null,
+        compiled_query: q.body || null,
+        warehouse_sql: null,
+      }
+    }
+    queryTelemetry.value = initialTelemetry
 
     const base = getBase()
     const payloadParams = dataOnlyParams(paramsOverride ?? paramValues.value)
@@ -240,28 +336,69 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
       if (contentType.includes('application/json')) {
         // Fallback if a runtime returns JSON directly instead of SSE
         const json = await res.json()
-        if (json?.datasets) datasets.value = { ...datasets.value, ...json.datasets }
+        if (json?.datasets) {
+          datasets.value = { ...datasets.value, ...json.datasets }
+          for (const [name, ds] of Object.entries(json.datasets)) {
+            freshness.dataset(name, ds)
+            recordDatasetTelemetry(name, ds, null, runStartPerf)
+          }
+        }
         if (json?.artifacts) artifacts.value = { ...artifacts.value, ...json.artifacts }
         dataAsOf.value = json?.data_computed_at || json?.computed_at || new Date().toISOString()
+        runWallTimeMs.value = Math.max(0, Math.round(nowMs() - runStartPerf))
         return
       }
 
       let latestTimestamp = null
+      let reportedWallMs = null
 
       await readSseStream(
         res,
         (eventName, payload) => {
           if (controller.signal.aborted) return
-          if (eventName === 'dataset' && payload && typeof payload === 'object') {
+          if (eventName === 'query_start' && payload && typeof payload === 'object') {
+            const name = payload.query_name || payload.name
+            if (name) {
+              const qDef = queryDefByName(name)
+              const prev = queryTelemetry.value[name] || {}
+              const offsetMs =
+                typeof payload.offset_ms === 'number'
+                  ? payload.offset_ms
+                  : typeof payload.started_offset_ms === 'number'
+                    ? payload.started_offset_ms
+                    : Math.max(0, Math.round(nowMs() - runStartPerf))
+              const lang = payload.query_language || payload.language || qDef?.type || prev.language || 'sql'
+              queryTelemetry.value = {
+                ...queryTelemetry.value,
+                [name]: {
+                  ...prev,
+                  name,
+                  language: lang,
+                  query_language: lang,
+                  inputs: Array.isArray(qDef?.inputs) ? qDef.inputs : prev.inputs || [],
+                  status: 'running',
+                  offset_ms: offsetMs,
+                  started_offset_ms: offsetMs,
+                  startedAt: Date.now(),
+                },
+              }
+            }
+          } else if (eventName === 'dataset' && payload && typeof payload === 'object') {
             const ds = payload.dataset && typeof payload.dataset === 'object' ? payload.dataset : payload
             const name = payload.name || payload.query_name || ds.query_name
             if (name) {
               datasets.value = { ...datasets.value, [name]: ds }
+              freshness.dataset(name, ds)
+              recordDatasetTelemetry(name, ds, payload, runStartPerf)
               if (ds.computed_at) latestTimestamp = ds.computed_at
             }
           } else if (eventName === 'datasets' && payload && typeof payload === 'object') {
             const map = payload.datasets || payload
             datasets.value = { ...datasets.value, ...map }
+            for (const [name, ds] of Object.entries(map)) {
+              freshness.dataset(name, ds)
+              recordDatasetTelemetry(name, ds, null, runStartPerf)
+            }
           } else if (eventName === 'artifact' && payload && typeof payload === 'object') {
             const art = payload.artifact && typeof payload.artifact === 'object' ? payload.artifact : payload
             const cardId = payload.card_id || art.card_id
@@ -281,6 +418,8 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
             if (payload && typeof payload === 'object') {
               const ts = payload.computed_at || payload.data_computed_at
               if (ts) latestTimestamp = ts
+              if (typeof payload.wall_time_ms === 'number') reportedWallMs = payload.wall_time_ms
+              else if (typeof payload.duration_ms === 'number') reportedWallMs = payload.duration_ms
             }
           }
         },
@@ -289,12 +428,15 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
 
       if (!controller.signal.aborted) {
         dataAsOf.value = latestTimestamp || new Date().toISOString()
+        runWallTimeMs.value =
+          reportedWallMs != null ? Math.max(0, Math.round(reportedWallMs)) : Math.max(0, Math.round(nowMs() - runStartPerf))
       }
     } catch (err) {
       if (err?.name === 'AbortError' || controller.signal.aborted) return
       runtimeError.value = err?.message || 'Failed to stream app runtime'
     } finally {
       if (streamAbort === controller) {
+        freshness.settle(expectedNames)
         streamAbort = null
         streaming.value = false
       }
@@ -305,6 +447,11 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
     if (!id) return
     cancelInFlight()
     lastHistoryPush = { at: 0, key: null }
+    if (!preserveParams || activeAppId.value !== id) {
+      freshness.reset()
+      queryTelemetry.value = {}
+      runWallTimeMs.value = 0
+    }
     activeAppId.value = id
     loadingShell.value = true
     runtimeError.value = null
@@ -363,7 +510,7 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
       loadingShell.value = false
 
       if (doc && parseErrors.value.length === 0) {
-        await streamRuntime(id, { forceRefresh })
+        await streamRuntime(id, { forceRefresh, gesture: preserveParams ? 'refresh' : 'open' })
       }
     } catch (err) {
       if (err?.name === 'AbortError' || controller.signal.aborted) return
@@ -388,13 +535,13 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
       }
     }
     if (activeAppId.value) {
-      streamRuntime(activeAppId.value, { paramsOverride: paramValues.value })
+      streamRuntime(activeAppId.value, { paramsOverride: paramValues.value, gesture: 'filter' })
     }
   }
 
   function refresh({ forceRefresh = true } = {}) {
     if (!activeAppId.value) return
-    return streamRuntime(activeAppId.value, { forceRefresh })
+    return streamRuntime(activeAppId.value, { forceRefresh, gesture: 'refresh' })
   }
 
   function reloadFromDisk() {
@@ -411,7 +558,7 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
     const defs = documentAst.value.config?.params || {}
     const held = syncUrl ? readParamValuesFromQuery(readWindowQueryObject(), defs) : {}
     paramValues.value = computeParamDefaults({ document: documentAst.value }, held)
-    return streamRuntime(activeAppId.value, { forceRefresh: false })
+    return streamRuntime(activeAppId.value, { forceRefresh: false, gesture: 'filter' })
   }
 
   async function requestDataset(name, extraParams = {}, { signal } = {}) {
@@ -433,7 +580,10 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
     return payload?.dataset || payload
   }
 
-  onBeforeUnmount(cancelInFlight)
+  onBeforeUnmount(() => {
+    cancelInFlight()
+    freshness.reset()
+  })
 
   return {
     activeAppId,
@@ -454,6 +604,9 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
     streaming,
     runtimeError,
     dataAsOf,
+    freshness,
+    queryTelemetry,
+    runWallTimeMs,
     loadApp,
     updateParamValues,
     refresh,

@@ -123,6 +123,9 @@
     streaming,
     runtimeError,
     dataAsOf,
+    freshness,
+    queryTelemetry,
+    runWallTimeMs,
     loadApp,
     updateParamValues,
     refresh,
@@ -275,6 +278,10 @@
     refresh,
     onActionCompleted,
     requestDataset,
+    freshnessOf: name => freshness.stateOf(name),
+    get freshnessSlow() {
+      return freshness.slow.value
+    },
   })
 
   // Load web font when theme specifies one
@@ -329,7 +336,7 @@
 
   // Emit state updates for host shells (AppShell.vue or custom embeds)
   watch(
-    [appTitle, hasLock, streaming, dataAsOf, loadingShell, parseErrors, filePath],
+    [appTitle, hasLock, streaming, dataAsOf, loadingShell, parseErrors, filePath, queries, queryTelemetry, runWallTimeMs, datasets],
     () => {
       emit('state-change', {
         appId: props.appId,
@@ -340,6 +347,10 @@
         dataAsOf: dataAsOf.value,
         parseErrors: parseErrors.value,
         filePath: filePath.value,
+        queries: queries.value,
+        queryTelemetry: queryTelemetry.value,
+        runWallTimeMs: runWallTimeMs.value,
+        datasets: datasets.value,
       })
     },
     { immediate: true }
@@ -369,6 +380,10 @@
     datasets,
     artifacts,
     paramValues,
+    queries,
+    queryTelemetry,
+    runWallTimeMs,
+    freshness,
   })
 </script>
 

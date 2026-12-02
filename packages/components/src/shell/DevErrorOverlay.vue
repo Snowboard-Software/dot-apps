@@ -6,6 +6,7 @@
       role="dialog"
       aria-modal="true"
       aria-label="App parse errors"
+      @click.self="$emit('dismiss')"
       @keydown.esc="$emit('dismiss')"
     >
       <div class="dot-dev-overlay-panel">
@@ -16,15 +17,25 @@
             </span>
             <code v-if="filePath" class="dot-dev-overlay-filepath">{{ filePath }}</code>
           </div>
-          <button
-            type="button"
-            class="dot-dev-overlay-close"
-            aria-label="Dismiss error overlay"
-            title="Dismiss (Esc)"
-            @click="$emit('dismiss')"
-          >
-            ×
-          </button>
+          <div class="dot-dev-overlay-header-actions">
+            <button
+              type="button"
+              class="dot-dev-overlay-copy-ai"
+              data-test="dev-copy-error-ai"
+              @click="copyErrorForAi"
+            >
+              {{ copied ? 'Copied!' : 'Copy error for AI' }}
+            </button>
+            <button
+              type="button"
+              class="dot-dev-overlay-close"
+              aria-label="Dismiss error overlay"
+              title="Dismiss (Esc)"
+              @click="$emit('dismiss')"
+            >
+              ×
+            </button>
+          </div>
         </div>
 
         <div class="dot-dev-overlay-body">
@@ -66,7 +77,7 @@
 </template>
 
 <script setup>
-  import { computed, onBeforeUnmount, onMounted } from 'vue'
+  import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
   const props = defineProps({
     errors: { type: Array, default: () => [] },
@@ -76,6 +87,9 @@
   })
 
   const emit = defineEmits(['dismiss'])
+
+  const copied = ref(false)
+  let copiedTimer = null
 
   const visible = computed(() => !props.dismissed && Array.isArray(props.errors) && props.errors.length > 0)
 
@@ -96,12 +110,63 @@
     return out
   }
 
+  function formatErrorMarkdown() {
+    const header = props.filePath
+      ? `## Dot App Parse Errors — \`${props.filePath}\``
+      : '## Dot App Parse Errors'
+    const blocks = [header]
+    for (const [idx, err] of (props.errors || []).entries()) {
+      const locParts = []
+      if (err?.start_line) {
+        const range =
+          err.end_line && err.end_line !== err.start_line
+            ? `Lines ${err.start_line}–${err.end_line}`
+            : `Line ${err.start_line}`
+        locParts.push(range)
+      }
+      if (err?.element) locParts.push(`\`<${err.element}>\``)
+      if (err?.attr) locParts.push(`attr \`${err.attr}\``)
+      const heading = locParts.length ? `### ${idx + 1}. ${locParts.join(' · ')}` : `### ${idx + 1}. Error`
+      const message = err?.message || err?.detail || String(err)
+      const parts = ['', heading, message]
+      const frame = snippetFor(err)
+      if (frame.length) {
+        const padWidth = String(frame[frame.length - 1].lineNumber).length
+        const codeLines = frame.map(
+          row => `${row.isError ? '>' : ' '} ${String(row.lineNumber).padStart(padWidth, ' ')} | ${row.text}`
+        )
+        parts.push('', '```html', ...codeLines, '```')
+      }
+      blocks.push(parts.join('\n'))
+    }
+    return blocks.join('\n')
+  }
+
+  async function copyErrorForAi() {
+    const markdown = formatErrorMarkdown()
+    try {
+      await navigator.clipboard?.writeText(markdown)
+      copied.value = true
+      clearTimeout(copiedTimer)
+      copiedTimer = window.setTimeout(() => {
+        copied.value = false
+      }, 2000)
+    } catch {
+      /* clipboard may be unavailable */
+    }
+  }
+
   function onGlobalKeydown(e) {
     if (e.key === 'Escape' && visible.value) emit('dismiss')
   }
 
   onMounted(() => window.addEventListener('keydown', onGlobalKeydown))
-  onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
+  onBeforeUnmount(() => {
+    clearTimeout(copiedTimer)
+    window.removeEventListener('keydown', onGlobalKeydown)
+  })
+
+  defineExpose({ formatErrorMarkdown })
 </script>
 
 <style scoped>
@@ -167,6 +232,29 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .dot-dev-overlay-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+  }
+
+  .dot-dev-overlay-copy-ai {
+    padding: 0.3rem 0.68rem;
+    border-radius: 0.375rem;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: rgba(255, 255, 255, 0.08);
+    color: #fafaf9;
+    font-size: 0.72rem;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .dot-dev-overlay-copy-ai:hover {
+    background: rgba(255, 255, 255, 0.16);
   }
 
   .dot-dev-overlay-close {
@@ -323,5 +411,11 @@
 
   .dot-dev-overlay-dismiss-btn:hover {
     background: rgba(255, 255, 255, 0.12);
+  }
+
+  @media print {
+    .dot-dev-overlay-backdrop {
+      display: none !important;
+    }
   }
 </style>

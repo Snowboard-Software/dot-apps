@@ -4,7 +4,7 @@
   <title>DuckDB SQL Explorer</title>
   <meta name="connection" content="warehouse">
   <meta name="refresh" content="5m">
-  <theme color="#2563EB" base="slate" radius="0.5" space="3" card-style="bordered"/>
+  <theme color="#2563EB" base="stone" radius="0.5" space="3" card-style="bordered"/>
 
   <filter name="region" type="multi-select" label="Region" column="region" table="orders"/>
   <filter name="product" type="select" label="Product" column="product" table="orders"/>
@@ -12,9 +12,10 @@
 
   <query name="summary" type="raw-sql" connection="warehouse">
     SELECT
-      SUM(revenue) AS total_revenue,
-      SUM(revenue - cost) AS gross_profit,
+      ROUND(SUM(revenue), 0) AS total_revenue,
+      ROUND(SUM(revenue - cost), 0) AS gross_profit,
       SUM(won_deals) AS won_deals,
+      ROUND(SUM(revenue) / NULLIF(SUM(won_deals), 0), 2) AS avg_deal_size,
       COUNT(*) AS records
     FROM orders
     WHERE ($region IS NULL OR region IN ($region))
@@ -52,7 +53,7 @@
   <header class="space-y-1">
     <h1 class="text-2xl font-semibold tracking-tight">DuckDB SQL Explorer</h1>
     <p class="text-sm opacity-75">
-      Direct SQL queries over DuckDB returning <strong>${{summary.total_revenue}}</strong> across <strong>{{summary.won_deals}}</strong> won deals.
+      Direct SQL queries over DuckDB totaling <strong>${{summary.total_revenue}}</strong> across <strong>{{summary.won_deals}}</strong> won deals.
     </p>
   </header>
 
@@ -62,7 +63,7 @@
     <kpi col="total_revenue" title="Revenue" fmt="currency" currency="USD"/>
     <kpi col="gross_profit" title="Gross Profit" fmt="currency" currency="USD"/>
     <kpi col="won_deals" title="Won Deals" fmt="integer"/>
-    <kpi col="records" title="Records" fmt="integer"/>
+    <kpi col="avg_deal_size" title="Avg Deal Size" fmt="currency" currency="USD"/>
   </kpis>
 
   <tabs>
@@ -74,11 +75,12 @@
                subtitle="Click any tile to inspect live underlying order records from DuckDB."/>
         <chart source="region_product_heat" type="heatmap"
                x="product" y="region" value="margin_pct" fmt="percent-unit" height="380"
-               title="Gross Margin % by Region & Product"/>
+               title="Gross Margin % by Region & Product"
+               subtitle="Gross margin percentage across regions and product lines."/>
       </grid>
     </tab>
-    <tab label="Top Records">
-      <data-table source="portfolio_tree" title="Segment & Product Summary" sort="revenue desc">
+    <tab label="Product Summary">
+      <data-table source="portfolio_tree" title="Segment & Product Summary" sort="revenue desc" totals="true">
         <column col="region" label="Region"/>
         <column col="segment" label="Segment"/>
         <column col="product" label="Product"/>
@@ -100,21 +102,24 @@
         if (levels.segment) overrides.drill_segment = levels.segment;
 
         const res = await dot.query('region_detail', overrides, { signal });
+        const cols = [
+          { key: 'order_id', label: 'Order ID' },
+          { key: 'order_date', label: 'Order Date' },
+        ];
+        if (!levels.region) cols.push({ key: 'region', label: 'Region' });
+        if (!levels.segment) cols.push({ key: 'segment', label: 'Segment' });
+        if (!levels.product) cols.push({ key: 'product', label: 'Product' });
+        cols.push(
+          { key: 'revenue', label: 'Revenue', fmt: 'currency', currency: 'USD' },
+          { key: 'won_deals', label: 'Won Deals', fmt: 'integer' },
+        );
         return {
           title: point.title || 'Underlying Orders',
           description: 'Live order records queried on-demand from DuckDB.',
           records: {
             rows: res.rows,
             truncated: res.truncated,
-            columns: [
-              { key: 'order_id', label: 'Order ID' },
-              { key: 'order_date', label: 'Order Date' },
-              { key: 'region', label: 'Region' },
-              { key: 'segment', label: 'Segment' },
-              { key: 'product', label: 'Product' },
-              { key: 'revenue', label: 'Revenue', fmt: 'currency', currency: 'USD' },
-              { key: 'won_deals', label: 'Won Deals', fmt: 'integer' },
-            ],
+            columns: cols,
           },
         };
       },

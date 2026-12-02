@@ -251,8 +251,11 @@ class DatasetResult(BaseModel):
     # None on a fresh execution (= just now). Feeds the "data as of" UI.
     computed_at: Optional[str] = None
     # Where this result came from, for speed telemetry: executed | memo | stale | skipped.
-    # Kept off the wire, the memo files and the build shell.
-    served_from: Optional[str] = Field(default=None, exclude=True)
+    served_from: Optional[str] = None
+    # Start offset (ms) relative to the start of the DAG run (for waterfall visualization).
+    started_offset_ms: Optional[int] = None
+    # Dev-only captured stdout from `<query type="python">` for the in-browser Query Inspector.
+    stdout: Optional[str] = None
     # Shown before or instead of this run's own result. "revalidating": this viewer's expired
     # result for the same key, sent first while the query runs again (the member page only).
     # "fallback": the last good result, served because running the query again failed.

@@ -1,1 +1,0 @@
-import{a as e,j as t}from"./vendor-BvEfRjL5.js";const a={style:{display:"none"}},p={__name:"CardLayoutHandles",props:{nodeId:{type:String,default:""}},setup(n){return(o,s)=>(e(),t("span",a))}};export{p as default};

@@ -116,7 +116,7 @@ export const isPercentFmt = fmt => (fmt || '').toLowerCase().startsWith('percent
  * printed beside the headline, so a trend's high and low under `€1.8M` read
  * `€180K`, never a bare `180K`.
  */
-export function kpiUnit({ fmt, currency, request } = {}) {
+export function kpiUnit({ fmt, currency, request, prefix: customPrefix, suffix: customSuffix } = {}) {
   let prefix = ''
   let suffix = ''
   let abbreviate = true
@@ -151,6 +151,12 @@ export function kpiUnit({ fmt, currency, request } = {}) {
       prefix = '$'
     }
   }
+  if (customPrefix !== undefined && customPrefix !== null && customPrefix !== '') {
+    prefix = String(customPrefix)
+  }
+  if (customSuffix !== undefined && customSuffix !== null && customSuffix !== '') {
+    suffix = String(customSuffix)
+  }
   return { explicit, prefix, suffix, abbreviate, declaredUnit }
 }
 
@@ -160,13 +166,21 @@ export function kpiUnit({ fmt, currency, request } = {}) {
  * exact value printed beside a rounded face never drops the face's `%` or `£`. Null
  * for percentage points, which a precise reading has no format for.
  */
-export function preciseKpiFormat({ fmt, currency, request } = {}) {
-  const unit = kpiUnit({ fmt, currency, request })
+export function preciseKpiFormat({ fmt, currency, request, prefix, suffix } = {}) {
+  const unit = kpiUnit({ fmt, currency, request, prefix, suffix })
+  const affixes = {
+    ...(prefix !== undefined && prefix !== null && prefix !== '' ? { prefix: String(prefix) } : {}),
+    ...(suffix !== undefined && suffix !== null && suffix !== '' ? { suffix: String(suffix) } : {}),
+  }
   if (unit.suffix === 'pp') return null
-  if (unit.suffix === '%') return { fmt: isPercentFmt(unit.explicit) ? fmt : 'percent' }
-  if (unit.prefix)
-    return { fmt: 'currency', currency: unit.explicit === 'currency' ? currency : CODE_OF_SYMBOL[unit.prefix] }
-  return { fmt, currency }
+  if (unit.suffix === '%') return { fmt: isPercentFmt(unit.explicit) ? fmt : 'percent', ...affixes }
+  if (unit.prefix && !affixes.prefix)
+    return {
+      fmt: 'currency',
+      currency: unit.explicit === 'currency' ? currency : CODE_OF_SYMBOL[unit.prefix],
+      ...affixes,
+    }
+  return { fmt, currency, ...affixes }
 }
 
 /** Whether `formatKpi` writes `num` in millions or billions, as it does from a million up. */
@@ -216,14 +230,23 @@ function kpiDigits(value, unit) {
 // precision lives, without dumping a raw double at the reader. `decimals`
 // prints exactly that many, where a saved figure's own format fixed them
 // (`,.0f`, `.2f`): that reading is the one its author asked for.
-export function preciseValueLabel(value, { fmt, currency, decimals = null, separators, locale } = {}) {
+export function preciseValueLabel(
+  value,
+  { fmt, currency, prefix: customPrefix, suffix: customSuffix, decimals = null, separators, locale } = {}
+) {
   if (!isFinite(value)) return '\u2014'
   const explicit = (fmt || '').toLowerCase()
+  const resolvedSuffix = customSuffix !== undefined && customSuffix !== null ? String(customSuffix) : ''
+  const resolvedPrefix = customPrefix !== undefined && customPrefix !== null ? String(customPrefix) : ''
   if (isPercentFmt(explicit)) {
     const n = percentScale(explicit)(value)
-    if (locale) return localePercent(n, { locale, decimals: decimals ?? 2, padDecimals: true })
+    if (locale && !resolvedPrefix && !resolvedSuffix)
+      return localePercent(n, { locale, decimals: decimals ?? 2, padDecimals: true })
     const text = Math.abs(n).toFixed(decimals ?? 2)
-    return unitReading(n, localizeNumberText(text, separators), { prefix: '', suffix: '%' })
+    return unitReading(n, localizeNumberText(text, separators), {
+      prefix: resolvedPrefix,
+      suffix: resolvedSuffix || '%',
+    })
   }
   const digits = explicit === 'integer' ? 0 : 2
   const abs = Math.abs(value)
@@ -238,13 +261,13 @@ export function preciseValueLabel(value, { fmt, currency, decimals = null, separ
   const cents = explicit === 'currency' && Math.round((abs % 1) * 100) % 100 !== 0
   const [most, pad] =
     decimals != null ? [decimals, true] : [explicit === 'currency' || explicit === 'decimal' ? digits : 4, cents]
-  if (locale) {
+  if (locale && !resolvedPrefix && !resolvedSuffix) {
     const code = explicit === 'currency' ? (currency || 'USD').toUpperCase() : null
     return localeFull(value, { locale, currency: code, decimals: most, padDecimals: pad })
   }
   const text = fmtNum(abs, most, pad ? (decimals ?? 2) : 0)
   // Sign outside the currency prefix, "−$1,234.50", not "$−1,234.50", the
   // same convention the face uses, so hovering never contradicts it.
-  const prefix = explicit === 'currency' ? currencySymbol(currency) : ''
-  return unitReading(value, localizeNumberText(text, separators), { prefix, suffix: '' })
+  const prefix = resolvedPrefix || (explicit === 'currency' ? currencySymbol(currency) : '')
+  return unitReading(value, localizeNumberText(text, separators), { prefix, suffix: resolvedSuffix })
 }

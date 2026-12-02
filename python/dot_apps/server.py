@@ -176,6 +176,26 @@ def create_app(
     async def healthz() -> dict[str, Any]:
         return {"ok": True, "version": __version__, "dev": engine.dev_mode}
 
+    @app.post("/api/cache/clear")
+    async def api_clear_cache(request: Request) -> dict[str, Any]:
+        _viewer(request)
+        engine.clear_parse_cache()
+        engine.memo.clear()
+        return {"ok": True}
+
+    @app.post("/api/apps/{app_id:path}/cache/clear")
+    async def api_clear_app_cache(app_id: str, request: Request) -> dict[str, Any]:
+        viewer = _viewer(request)
+        try:
+            await asyncio.to_thread(engine.load_app, app_id, viewer=viewer)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ViewerScopeError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        engine.clear_parse_cache()
+        engine.memo.clear()
+        return {"ok": True, "id": app_id}
+
     @app.get("/api/config")
     async def api_config(request: Request) -> dict[str, Any]:
         viewer: dict[str, Any] | None = None

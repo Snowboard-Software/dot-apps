@@ -110,4 +110,10 @@
   .dot-toast-close:hover {
     opacity: 1;
   }
+
+  @media print {
+    .dot-toast-stack {
+      display: none !important;
+    }
+  }
 </style>

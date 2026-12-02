@@ -25,7 +25,7 @@
           type="button"
           class="dot-shell-icon-btn"
           aria-label="Collapse sidebar"
-          title="Collapse sidebar"
+          title="Collapse sidebar ([)"
           @click="sidebarCollapsed = true"
         >
           <Icon icon="lucide:panel-left-close" class="h-4 w-4" />
@@ -42,6 +42,7 @@
           class="dot-shell-search-input"
           placeholder="Search apps… (/)"
           aria-label="Search apps"
+          @input="onSearchInput"
         />
         <button
           v-if="searchQuery"
@@ -83,6 +84,7 @@
                 :href="hrefForApp(app.id)"
                 class="dot-shell-app-item"
                 :class="{ 'dot-shell-app-item--active': app.id === activeAppId }"
+                :data-app-id="app.id"
                 @click.prevent="selectApp(app.id)"
               >
                 <Icon icon="lucide:file-code" class="h-3.5 w-3.5 shrink-0 opacity-60" />
@@ -99,15 +101,42 @@
         </div>
       </nav>
 
-      <!-- Sidebar footer (dev hot-reload status or self-hosted version) -->
+      <!-- Sidebar footer (status + shortcut hints) -->
       <div class="dot-shell-sidebar-footer">
-        <span v-if="serverConfig.dev === true" class="dot-shell-ws-pill" :class="{ 'dot-shell-ws-pill--live': wsConnected }">
+        <span
+          v-if="serverConfig.dev === true"
+          class="dot-shell-ws-pill"
+          :class="{ 'dot-shell-ws-pill--live': wsConnected }"
+        >
           <span class="dot-shell-ws-dot" />
-          {{ wsConnected ? 'Hot reload ready' : 'Reconnecting…' }}
+          <span class="truncate">{{ wsConnected ? 'Hot reload ready' : 'Reconnecting…' }}</span>
         </span>
         <span v-else class="dot-shell-ws-pill">
-          Self-hosted<template v-if="serverConfig.version"> · v{{ serverConfig.version }}</template>
+          <span class="truncate">
+            Self-hosted<template v-if="serverConfig.version"> · v{{ serverConfig.version }}</template>
+          </span>
         </span>
+
+        <div class="dot-shell-footer-hints">
+          <button
+            type="button"
+            class="dot-shell-kbd-btn"
+            title="Command palette (⌘K)"
+            aria-label="Open command palette"
+            @click="openCommandPalette"
+          >
+            ⌘K
+          </button>
+          <button
+            type="button"
+            class="dot-shell-kbd-btn"
+            title="Keyboard shortcuts (?)"
+            aria-label="Show keyboard shortcuts"
+            @click="shortcutsModalOpen = true"
+          >
+            ?
+          </button>
+        </div>
       </div>
     </aside>
 
@@ -121,12 +150,19 @@
             type="button"
             class="dot-shell-icon-btn"
             aria-label="Open sidebar"
-            title="Open sidebar"
+            title="Open sidebar ([)"
             @click="sidebarCollapsed = false"
           >
             <Icon icon="lucide:panel-left-open" class="h-4 w-4" />
           </button>
-          <h1 class="dot-shell-app-title">{{ activeAppTitle || 'Dot Apps' }}</h1>
+
+          <div class="dot-shell-breadcrumb" aria-label="Current app">
+            <template v-if="activeAppFolder">
+              <span class="dot-shell-breadcrumb-folder dot-shell-hide-mobile">{{ activeAppFolder }}</span>
+              <span class="dot-shell-breadcrumb-sep dot-shell-hide-mobile" aria-hidden="true">/</span>
+            </template>
+            <span class="dot-shell-app-title">{{ activeAppTitle || 'Dot Apps' }}</span>
+          </div>
 
           <span
             v-if="activeAppHasLock"
@@ -144,6 +180,24 @@
         </div>
 
         <div class="dot-shell-topbar-right">
+          <!-- Clickable Query Telemetry pill -->
+          <button
+            v-if="telemetryPill"
+            type="button"
+            class="dot-shell-telemetry-pill"
+            :class="{ 'dot-shell-telemetry-pill--error': telemetryPill.isError }"
+            data-test="query-telemetry-pill"
+            title="Open Query Inspector (I)"
+            aria-label="Open Query Inspector"
+            @click="inspectorOpen = true"
+          >
+            <Icon
+              :icon="telemetryPill.isError ? 'lucide:alert-circle' : 'lucide:activity'"
+              class="h-3 w-3 shrink-0"
+            />
+            <span>{{ telemetryPill.label }}</span>
+          </button>
+
           <span v-if="freshnessLabel" class="dot-shell-freshness-pill" :title="activeState.dataAsOf || ''">
             {{ freshnessLabel }}
           </span>
@@ -153,11 +207,15 @@
             type="button"
             class="dot-shell-btn"
             :disabled="activeState.streaming"
-            title="Refresh data"
+            title="Rerun app (R)"
             aria-label="Refresh data"
             @click="onManualRefresh"
           >
-            <Icon icon="lucide:refresh-cw" class="h-3.5 w-3.5 shrink-0" :class="{ 'animate-spin': activeState.streaming }" />
+            <Icon
+              icon="lucide:refresh-cw"
+              class="h-3.5 w-3.5 shrink-0"
+              :class="{ 'animate-spin': activeState.streaming }"
+            />
             <span class="dot-shell-hide-mobile hidden sm:inline">Refresh</span>
           </button>
 
@@ -170,9 +228,9 @@
             title="Ask Dot"
             aria-label="Ask Dot"
           >
-            <Icon icon="lucide:sparkles" class="h-3.5 w-3.5 shrink-0" />
+            <Icon icon="lucide:sparkles" class="dot-shell-ask-icon h-3.5 w-3.5 shrink-0" />
             <span class="dot-shell-hide-mobile">Ask Dot</span>
-            <Icon icon="lucide:external-link" class="dot-shell-hide-mobile h-3 w-3 opacity-75" />
+            <Icon icon="lucide:external-link" class="dot-shell-hide-mobile h-3 w-3 opacity-60" />
           </a>
 
           <button
@@ -185,25 +243,160 @@
             <Icon :icon="userStore.isDarkMode ? 'lucide:sun' : 'lucide:moon'" class="h-4 w-4" />
           </button>
 
+          <!-- Streamlit-style ⋮ App Menu -->
+          <div ref="appMenuWrapRef" class="dot-shell-menu-wrap">
+            <button
+              type="button"
+              class="dot-shell-icon-btn"
+              data-test="app-menu-btn"
+              aria-label="App menu"
+              aria-haspopup="menu"
+              :aria-expanded="String(appMenuOpen)"
+              title="App menu"
+              @click="appMenuOpen = !appMenuOpen"
+            >
+              <Icon icon="lucide:more-vertical" class="h-4 w-4" />
+            </button>
+
+            <div v-if="appMenuOpen" class="dot-shell-menu-dropdown" role="menu" data-test="app-menu-dropdown">
+              <button
+                type="button"
+                class="dot-shell-menu-item"
+                role="menuitem"
+                data-test="menu-rerun"
+                :disabled="!activeAppId || activeState.streaming"
+                @click="runMenuAction(onManualRefresh)"
+              >
+                <Icon icon="lucide:refresh-cw" class="h-3.5 w-3.5 shrink-0 opacity-75" />
+                <span class="flex-1">Rerun app</span>
+                <kbd class="dot-shell-menu-kbd">R</kbd>
+              </button>
+
+              <button
+                type="button"
+                class="dot-shell-menu-item"
+                role="menuitem"
+                data-test="menu-clear-cache"
+                @click="runMenuAction(onClearCacheAndRerun)"
+              >
+                <Icon icon="lucide:trash-2" class="h-3.5 w-3.5 shrink-0 opacity-75" />
+                <span class="flex-1">Clear cache &amp; rerun</span>
+                <kbd class="dot-shell-menu-kbd">C</kbd>
+              </button>
+
+              <button
+                type="button"
+                class="dot-shell-menu-item"
+                role="menuitem"
+                data-test="menu-copy-link"
+                @click="runMenuAction(onCopyShareLink)"
+              >
+                <Icon icon="lucide:link" class="h-3.5 w-3.5 shrink-0 opacity-75" />
+                <span class="flex-1">Copy share link</span>
+              </button>
+
+              <div class="dot-shell-menu-sep" role="separator" />
+
+              <button
+                type="button"
+                class="dot-shell-menu-item"
+                role="menuitemcheckbox"
+                :aria-checked="String(wideMode)"
+                data-test="menu-wide-mode"
+                @click="toggleWideMode"
+              >
+                <Icon
+                  :icon="wideMode ? 'lucide:minimize-2' : 'lucide:maximize-2'"
+                  class="h-3.5 w-3.5 shrink-0 opacity-75"
+                />
+                <span class="flex-1">Wide mode</span>
+                <span class="dot-shell-switch" :class="{ 'dot-shell-switch--on': wideMode }" aria-hidden="true">
+                  <span class="dot-shell-switch-thumb" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                class="dot-shell-menu-item"
+                role="menuitem"
+                data-test="menu-query-inspector"
+                @click="runMenuAction(() => (inspectorOpen = true))"
+              >
+                <Icon icon="lucide:activity" class="h-3.5 w-3.5 shrink-0 opacity-75" />
+                <span class="flex-1">Query Inspector</span>
+                <kbd class="dot-shell-menu-kbd">I</kbd>
+              </button>
+
+              <button
+                type="button"
+                class="dot-shell-menu-item"
+                role="menuitem"
+                data-test="menu-print"
+                @click="runMenuAction(onPrintPdf)"
+              >
+                <Icon icon="lucide:printer" class="h-3.5 w-3.5 shrink-0 opacity-75" />
+                <span class="flex-1">Print / Save PDF</span>
+              </button>
+
+              <div class="dot-shell-menu-sep" role="separator" />
+
+              <button
+                type="button"
+                class="dot-shell-menu-item"
+                role="menuitem"
+                data-test="menu-shortcuts"
+                @click="runMenuAction(() => (shortcutsModalOpen = true))"
+              >
+                <Icon icon="lucide:keyboard" class="h-3.5 w-3.5 shrink-0 opacity-75" />
+                <span class="flex-1">Keyboard shortcuts</span>
+                <kbd class="dot-shell-menu-kbd">?</kbd>
+              </button>
+
+              <button
+                type="button"
+                class="dot-shell-menu-item"
+                role="menuitem"
+                data-test="menu-about"
+                @click="runMenuAction(() => (aboutModalOpen = true))"
+              >
+                <Icon icon="lucide:info" class="h-3.5 w-3.5 shrink-0 opacity-75" />
+                <span class="flex-1">About Dot Apps</span>
+              </button>
+            </div>
+          </div>
+
           <span v-if="viewerEmail" class="dot-shell-viewer-badge" :title="viewerEmail">
             <Icon icon="lucide:user" class="h-3.5 w-3.5 shrink-0 opacity-70" />
             <span class="truncate">{{ viewerEmail }}</span>
           </span>
         </div>
+
+        <!-- Top indeterminate running progress bar -->
+        <div
+          v-if="activeState.streaming || activeState.loadingShell"
+          class="dot-shell-progress-bar dot-progress-bar"
+          aria-hidden="true"
+        />
       </header>
 
       <!-- Active app canvas -->
       <main class="dot-shell-canvas">
-        <DotApp
+        <div
           v-if="activeAppId"
-          ref="dotAppRef"
-          :app-id="activeAppId"
-          :base-url="baseUrl"
-          :sync-url="true"
-          :show-dev-overlay="serverConfig.dev === true"
-          :show-toasts="false"
-          @state-change="onAppStateChange"
-        />
+          class="dot-shell-canvas-inner"
+          :class="{ 'dot-shell-canvas-inner--wide': wideMode }"
+          data-test="shell-canvas-inner"
+        >
+          <DotApp
+            ref="dotAppRef"
+            :app-id="activeAppId"
+            :base-url="baseUrl"
+            :sync-url="true"
+            :show-dev-overlay="serverConfig.dev === true"
+            :show-toasts="false"
+            @state-change="onAppStateChange"
+          />
+        </div>
 
         <div v-else-if="!loadingApps" class="dot-shell-empty-state">
           <div class="dot-shell-starter-card">
@@ -250,24 +443,194 @@
       </main>
     </div>
 
+    <!-- Query Execution Waterfall & Python stdout Inspector Drawer -->
+    <QueryInspectorDrawer
+      :open="inspectorOpen"
+      :queries="activeState.queries || []"
+      :telemetry="activeState.queryTelemetry || {}"
+      :datasets="activeState.datasets || {}"
+      :wall-time-ms="activeState.runWallTimeMs || 0"
+      :streaming="Boolean(activeState.streaming)"
+      :app-title="activeAppTitle"
+      :dark="userStore.isDarkMode"
+      @close="inspectorOpen = false"
+      @rerun="onManualRefresh"
+    />
+
+    <!-- ⌘K Command Palette Modal -->
+    <Teleport to="body">
+      <div
+        v-if="commandPaletteOpen"
+        class="dot-shell-modal-backdrop"
+        :class="{ dark: userStore.isDarkMode }"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+        data-test="command-palette"
+        @click.self="closeCommandPalette"
+      >
+        <div class="dot-shell-palette-panel" @keydown="onPaletteKeydown">
+          <div class="dot-shell-palette-input-row">
+            <Icon icon="lucide:search" class="h-4 w-4 shrink-0 opacity-55" />
+            <input
+              ref="paletteInputRef"
+              v-model="paletteQuery"
+              type="text"
+              class="dot-shell-palette-input"
+              placeholder="Jump to app or run a command…"
+              aria-label="Search apps and commands"
+              data-test="command-palette-input"
+            />
+            <kbd class="dot-shell-menu-kbd">Esc</kbd>
+          </div>
+
+          <div class="dot-shell-palette-list" role="listbox">
+            <div v-if="!paletteItems.length" class="dot-shell-palette-empty">No matching apps or commands</div>
+
+            <template v-for="(section, sIdx) in paletteSections" :key="section.label">
+              <div v-if="section.items.length" class="dot-shell-palette-group">
+                <div class="dot-shell-palette-group-label">{{ section.label }}</div>
+                <button
+                  v-for="item in section.items"
+                  :key="item.key"
+                  type="button"
+                  role="option"
+                  :aria-selected="String(item.flatIndex === paletteIndex)"
+                  class="dot-shell-palette-item"
+                  :class="{ 'dot-shell-palette-item--active': item.flatIndex === paletteIndex }"
+                  :data-test="`palette-item-${item.key}`"
+                  @mouseenter="paletteIndex = item.flatIndex"
+                  @click="executePaletteItem(item)"
+                >
+                  <Icon :icon="item.icon" class="h-3.5 w-3.5 shrink-0 opacity-70" />
+                  <span class="dot-shell-palette-item-label">{{ item.label }}</span>
+                  <span v-if="item.hint" class="dot-shell-palette-item-hint">{{ item.hint }}</span>
+                  <kbd v-if="item.shortcut" class="dot-shell-menu-kbd">{{ item.shortcut }}</kbd>
+                </button>
+              </div>
+              <div v-if="sIdx === 0 && section.items.length && paletteSections[1]?.items.length" class="dot-shell-menu-sep" />
+            </template>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- Keyboard Shortcuts Modal -->
+    <Teleport to="body">
+      <div
+        v-if="shortcutsModalOpen"
+        class="dot-shell-modal-backdrop"
+        :class="{ dark: userStore.isDarkMode }"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Keyboard shortcuts"
+        data-test="shortcuts-modal"
+        @click.self="shortcutsModalOpen = false"
+      >
+        <div class="dot-shell-dialog-panel">
+          <div class="dot-shell-dialog-header">
+            <div class="dot-shell-dialog-title-row">
+              <Icon icon="lucide:keyboard" class="h-4 w-4 opacity-75" />
+              <h2 class="dot-shell-dialog-title">Keyboard shortcuts</h2>
+            </div>
+            <button
+              type="button"
+              class="dot-shell-icon-btn"
+              aria-label="Close shortcuts"
+              @click="shortcutsModalOpen = false"
+            >
+              <Icon icon="lucide:x" class="h-4 w-4" />
+            </button>
+          </div>
+          <div class="dot-shell-shortcuts-grid">
+            <div v-for="sc in shortcutList" :key="sc.keys" class="dot-shell-shortcut-row">
+              <span class="dot-shell-shortcut-desc">{{ sc.label }}</span>
+              <kbd class="dot-shell-shortcut-kbd">{{ sc.keys }}</kbd>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- About Dot Apps Modal -->
+    <Teleport to="body">
+      <div
+        v-if="aboutModalOpen"
+        class="dot-shell-modal-backdrop"
+        :class="{ dark: userStore.isDarkMode }"
+        role="dialog"
+        aria-modal="true"
+        aria-label="About Dot Apps"
+        data-test="about-modal"
+        @click.self="aboutModalOpen = false"
+      >
+        <div class="dot-shell-dialog-panel">
+          <div class="dot-shell-dialog-header">
+            <div class="dot-shell-dialog-title-row">
+              <Icon icon="lucide:layout-dashboard" class="h-4 w-4 opacity-75" />
+              <h2 class="dot-shell-dialog-title">About Dot Apps</h2>
+            </div>
+            <button
+              type="button"
+              class="dot-shell-icon-btn"
+              aria-label="Close About dialog"
+              @click="aboutModalOpen = false"
+            >
+              <Icon icon="lucide:x" class="h-4 w-4" />
+            </button>
+          </div>
+          <div class="dot-shell-about-body">
+            <p class="dot-shell-about-lead">
+              Single-file <code>.app</code> analytics apps powered by Malloy, SQL, and sandboxed Python.
+            </p>
+            <dl class="dot-shell-about-meta">
+              <div class="dot-shell-about-row">
+                <dt>Version</dt>
+                <dd>{{ serverConfig.version ? `v${serverConfig.version}` : 'dev' }}</dd>
+              </div>
+              <div class="dot-shell-about-row">
+                <dt>Runtime mode</dt>
+                <dd>{{ serverConfig.dev === true ? 'Development (hot reload)' : 'Production (self-hosted)' }}</dd>
+              </div>
+              <div class="dot-shell-about-row">
+                <dt>Python sandbox</dt>
+                <dd>{{ serverConfig.python_sandbox || 'subprocess' }}</dd>
+              </div>
+              <div class="dot-shell-about-row">
+                <dt>License</dt>
+                <dd>MIT Open Source</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
     <ToastStack />
   </div>
 </template>
 
 <script setup>
-  import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+  import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
   import { Icon } from '@iconify/vue'
   import DotApp from './DotApp.vue'
   import ToastStack from './ToastStack.vue'
+  import QueryInspectorDrawer from './QueryInspectorDrawer.vue'
   import { useUserStore } from '@/stores/userStore'
+  import { useGlobalStore } from '@/stores/globalStore'
+
+  const WIDE_MODE_STORAGE_KEY = 'dot-apps:wide-mode'
 
   const props = defineProps({
     baseUrl: { type: String, default: '' },
   })
 
   const userStore = useUserStore()
+  const globalStore = useGlobalStore()
   const dotAppRef = ref(null)
   const searchInputRef = ref(null)
+  const appMenuWrapRef = ref(null)
+  const paletteInputRef = ref(null)
 
   const mobileMql =
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -288,7 +651,49 @@
     loadingShell: false,
     dataAsOf: null,
     parseErrors: [],
+    queries: [],
+    queryTelemetry: {},
+    runWallTimeMs: 0,
+    datasets: {},
   })
+
+  function readStoredWideMode() {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage.getItem(WIDE_MODE_STORAGE_KEY) === 'true'
+    } catch {
+      return false
+    }
+  }
+
+  function persistWideMode(val) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(WIDE_MODE_STORAGE_KEY, val ? 'true' : 'false')
+      }
+    } catch {
+      /* storage may be unavailable */
+    }
+  }
+
+  const wideMode = ref(readStoredWideMode())
+  const appMenuOpen = ref(false)
+  const inspectorOpen = ref(false)
+  const commandPaletteOpen = ref(false)
+  const shortcutsModalOpen = ref(false)
+  const aboutModalOpen = ref(false)
+  const paletteQuery = ref('')
+  const paletteIndex = ref(0)
+
+  const shortcutList = [
+    { keys: '⌘K / Ctrl+K', label: 'Open command palette' },
+    { keys: '/', label: 'Focus sidebar app search' },
+    { keys: '[', label: 'Toggle sidebar' },
+    { keys: 'R', label: 'Rerun active app' },
+    { keys: 'C', label: 'Clear cache & rerun' },
+    { keys: 'I', label: 'Toggle Query Inspector' },
+    { keys: '?', label: 'Show keyboard shortcuts' },
+    { keys: 'Esc', label: 'Close dialog, drawer, or menu' },
+  ]
 
   const copiedKey = ref('')
   let copiedTimer = null
@@ -338,6 +743,8 @@
     return activeApp.value?.title || activeAppId.value || ''
   })
 
+  const activeAppFolder = computed(() => (activeApp.value ? folderOf(activeApp.value) : ''))
+
   const activeAppHasLock = computed(() => Boolean(activeApp.value?.has_lock || activeState.value.hasLock))
 
   const freshnessLabel = computed(() => {
@@ -350,6 +757,39 @@
     if (sameDay) return `Data as of ${timeStr}`
     const dateStr = d.toLocaleDateString([], { month: 'short', day: 'numeric' })
     return `Data as of ${dateStr}, ${timeStr}`
+  })
+
+  function formatTelemetryMs(ms) {
+    const n = Number(ms) || 0
+    if (n < 1000) return `${Math.round(n)}ms`
+    return `${(n / 1000).toFixed(1)}s`
+  }
+
+  const telemetryPill = computed(() => {
+    if (!activeAppId.value || activeState.value.streaming) return null
+    const tel = activeState.value.queryTelemetry || {}
+    const entries = Object.values(tel)
+    if (!entries.length) return null
+    const failed = entries.filter(e => e?.status === 'failed').length
+    if (failed > 0) {
+      return {
+        isError: true,
+        label: `${failed} ${failed === 1 ? 'error' : 'errors'}`,
+      }
+    }
+    const completed = entries.filter(e => e?.status === 'completed')
+    const count = completed.length || entries.length
+    let wallMs = Number(activeState.value.runWallTimeMs) || 0
+    if (!wallMs) {
+      for (const e of entries) {
+        const end = (Number(e?.started_offset_ms) || 0) + (Number(e?.execution_time_ms) || 0)
+        if (end > wallMs) wallMs = end
+      }
+    }
+    return {
+      isError: false,
+      label: `${count} ${count === 1 ? 'query' : 'queries'} · ${formatTelemetryMs(wallMs)}`,
+    }
   })
 
   // Fuzzy match: every query token must appear in order (subsequence or substring)
@@ -367,15 +807,47 @@
 
   function folderOf(app) {
     if (app.folder) return String(app.folder)
-    const p = String(app.path || app.id || '')
+    const p = String(app.rel_path || app.path || app.id || '')
     const parts = p.split('/').filter(Boolean)
     return parts.length > 1 ? parts.slice(0, -1).join('/') : ''
   }
 
+  function basenameOf(app) {
+    const raw = String(app?.rel_path || app?.path || app?.id || '')
+    const parts = raw.split('/').filter(Boolean)
+    return parts.length ? parts[parts.length - 1] : raw
+  }
+
+  function numericPrefixOf(app) {
+    const base = basenameOf(app)
+    const m = base.match(/^(\d+)(?:[_\-\s.]|$)/)
+    return m ? Number(m[1]) : null
+  }
+
+  function compareApps(a, b) {
+    const numA = numericPrefixOf(a)
+    const numB = numericPrefixOf(b)
+    if (numA !== null && numB !== null) {
+      if (numA !== numB) return numA - numB
+      const byBase = basenameOf(a).localeCompare(basenameOf(b), undefined, { numeric: true, sensitivity: 'base' })
+      if (byBase !== 0) return byBase
+    } else if (numA !== null) {
+      return -1
+    } else if (numB !== null) {
+      return 1
+    }
+    return String(a.title || a.id || '').localeCompare(String(b.title || b.id || ''), undefined, {
+      numeric: true,
+      sensitivity: 'base',
+    })
+  }
+
+  const sortedApps = computed(() => [...apps.value].sort(compareApps))
+
   const filteredGroups = computed(() => {
     const q = searchQuery.value
     const matched = apps.value.filter(app => {
-      const hay = `${app.title || ''} ${app.id || ''} ${app.path || ''} ${app.description || ''}`
+      const hay = `${app.title || ''} ${app.id || ''} ${app.rel_path || ''} ${app.path || ''} ${app.description || ''}`
       return fuzzyMatch(q, hay)
     })
     const map = new Map()
@@ -388,11 +860,11 @@
       .sort(([a], [b]) => {
         if (!a && b) return -1
         if (a && !b) return 1
-        return a.localeCompare(b)
+        return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
       })
       .map(([folder, items]) => ({
         folder,
-        items: items.sort((a, b) => (a.title || a.id).localeCompare(b.title || b.id)),
+        items: items.sort(compareApps),
       }))
   })
 
@@ -437,6 +909,9 @@
   function selectApp(id, { pushHistory = true } = {}) {
     if (!id) return
     const changed = activeAppId.value !== id
+    if (changed) {
+      globalStore.clearToasts()
+    }
     activeAppId.value = id
     if (isMobile.value) {
       sidebarCollapsed.value = true
@@ -463,6 +938,179 @@
     dotAppRef.value?.refresh({ forceRefresh: true })
   }
 
+  async function onClearCacheAndRerun() {
+    try {
+      await fetch(`${trimmedBase.value}/api/cache/clear`, {
+        method: 'POST',
+        credentials: 'same-origin',
+      })
+    } catch {
+      /* best-effort if server doesn't expose cache clear */
+    }
+    globalStore.notify.info('Cache cleared — rerunning…')
+    dotAppRef.value?.refresh({ forceRefresh: true })
+  }
+
+  async function onCopyShareLink() {
+    if (typeof window === 'undefined') return
+    try {
+      await navigator.clipboard?.writeText(window.location.href)
+      globalStore.notify.success('Share link copied')
+    } catch {
+      globalStore.notify.error('Could not copy share link')
+    }
+  }
+
+  function toggleWideMode() {
+    wideMode.value = !wideMode.value
+    persistWideMode(wideMode.value)
+  }
+
+  function onPrintPdf() {
+    appMenuOpen.value = false
+    if (typeof window !== 'undefined' && typeof window.print === 'function') {
+      window.print()
+    }
+  }
+
+  function runMenuAction(fn) {
+    appMenuOpen.value = false
+    fn?.()
+  }
+
+  // Command Palette items
+  const commandDefinitions = computed(() => [
+    {
+      key: 'cmd-rerun',
+      label: 'Rerun app',
+      icon: 'lucide:refresh-cw',
+      shortcut: 'R',
+      run: onManualRefresh,
+    },
+    {
+      key: 'cmd-clear-cache',
+      label: 'Clear cache & rerun',
+      icon: 'lucide:trash-2',
+      shortcut: 'C',
+      run: onClearCacheAndRerun,
+    },
+    {
+      key: 'cmd-dark-mode',
+      label: userStore.isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+      icon: userStore.isDarkMode ? 'lucide:sun' : 'lucide:moon',
+      run: () => userStore.toggleDarkMode(),
+    },
+    {
+      key: 'cmd-wide-mode',
+      label: wideMode.value ? 'Disable Wide Mode' : 'Enable Wide Mode',
+      icon: wideMode.value ? 'lucide:minimize-2' : 'lucide:maximize-2',
+      run: toggleWideMode,
+    },
+    {
+      key: 'cmd-copy-link',
+      label: 'Copy share link',
+      icon: 'lucide:link',
+      run: onCopyShareLink,
+    },
+    {
+      key: 'cmd-inspector',
+      label: 'Open Query Inspector',
+      icon: 'lucide:activity',
+      shortcut: 'I',
+      run: () => {
+        inspectorOpen.value = true
+      },
+    },
+    {
+      key: 'cmd-print',
+      label: 'Print / Save PDF',
+      icon: 'lucide:printer',
+      run: onPrintPdf,
+    },
+    {
+      key: 'cmd-shortcuts',
+      label: 'Show Keyboard Shortcuts',
+      icon: 'lucide:keyboard',
+      shortcut: '?',
+      run: () => {
+        shortcutsModalOpen.value = true
+      },
+    },
+    {
+      key: 'cmd-about',
+      label: 'About Dot Apps',
+      icon: 'lucide:info',
+      run: () => {
+        aboutModalOpen.value = true
+      },
+    },
+  ])
+
+  const paletteSections = computed(() => {
+    const q = paletteQuery.value
+    const matchedApps = sortedApps.value
+      .filter(app => fuzzyMatch(q, `${app.title || ''} ${app.id || ''} ${app.rel_path || ''}`))
+      .map(app => ({
+        key: `app-${app.id}`,
+        label: app.title || app.id,
+        hint: folderOf(app) || app.id,
+        icon: app.has_lock ? 'lucide:lock' : 'lucide:file-code',
+        run: () => selectApp(app.id),
+      }))
+    const matchedCmds = commandDefinitions.value.filter(cmd => fuzzyMatch(q, cmd.label))
+
+    let idx = 0
+    const appItems = matchedApps.map(item => ({ ...item, flatIndex: idx++ }))
+    const cmdItems = matchedCmds.map(item => ({ ...item, flatIndex: idx++ }))
+    return [
+      { label: 'Apps', items: appItems },
+      { label: 'Commands', items: cmdItems },
+    ]
+  })
+
+  const paletteItems = computed(() => paletteSections.value.flatMap(s => s.items))
+
+  watch(paletteQuery, () => {
+    paletteIndex.value = 0
+  })
+
+  function openCommandPalette() {
+    appMenuOpen.value = false
+    shortcutsModalOpen.value = false
+    aboutModalOpen.value = false
+    paletteQuery.value = ''
+    paletteIndex.value = 0
+    commandPaletteOpen.value = true
+    nextTick(() => paletteInputRef.value?.focus())
+  }
+
+  function closeCommandPalette() {
+    commandPaletteOpen.value = false
+  }
+
+  function executePaletteItem(item) {
+    if (!item) return
+    commandPaletteOpen.value = false
+    item.run?.()
+  }
+
+  function onPaletteKeydown(e) {
+    const list = paletteItems.value
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      if (list.length) paletteIndex.value = (paletteIndex.value + 1) % list.length
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (list.length) paletteIndex.value = (paletteIndex.value - 1 + list.length) % list.length
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      executePaletteItem(list[paletteIndex.value])
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      closeCommandPalette()
+    }
+  }
+
   async function fetchApps() {
     loadingApps.value = true
     try {
@@ -475,7 +1123,8 @@
       if (fromUrl) {
         activeAppId.value = fromUrl
       } else if (!activeAppId.value && list.length > 0) {
-        selectApp(list[0].id, { pushHistory: true })
+        const firstId = filteredGroups.value[0]?.items?.[0]?.id || list[0].id
+        selectApp(firstId, { pushHistory: true })
       }
     } catch {
       /* ignore network hiccups on startup */
@@ -554,6 +1203,7 @@
   function onPopState() {
     const id = parseAppIdFromUrl()
     if (id && id !== activeAppId.value) {
+      globalStore.clearToasts()
       activeAppId.value = id
     } else if (activeAppId.value) {
       dotAppRef.value?.syncParamsFromUrl?.()
@@ -567,23 +1217,121 @@
     }
   }
 
+  function onDocumentClick(e) {
+    if (appMenuOpen.value && appMenuWrapRef.value && !appMenuWrapRef.value.contains(e.target)) {
+      appMenuOpen.value = false
+    }
+  }
+
+  let suppressLeadingSlash = false
+  let suppressSlashTimer = null
+
+  function onSearchInput() {
+    if (suppressLeadingSlash && searchQuery.value === '/') {
+      searchQuery.value = ''
+      suppressLeadingSlash = false
+      clearTimeout(suppressSlashTimer)
+    }
+  }
+
+  function isEditableElement(el) {
+    if (!el || typeof el !== 'object') return false
+    const tag = el.tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+    if (el.isContentEditable) return true
+    if (el.getAttribute?.('contenteditable') === 'true') return true
+    return false
+  }
+
   function onGlobalKeydown(e) {
-    if (
-      e.key === '/' &&
-      !e.metaKey &&
-      !e.ctrlKey &&
-      !e.altKey &&
-      !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)
-    ) {
+    // ⌘K / Ctrl+K always toggles Command Palette
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && String(e.key).toLowerCase() === 'k') {
       e.preventDefault()
+      if (commandPaletteOpen.value) closeCommandPalette()
+      else openCommandPalette()
+      return
+    }
+
+    // Escape always closes active modal / menu / drawer
+    if (e.key === 'Escape') {
+      if (commandPaletteOpen.value) {
+        e.preventDefault()
+        closeCommandPalette()
+      } else if (shortcutsModalOpen.value) {
+        e.preventDefault()
+        shortcutsModalOpen.value = false
+      } else if (aboutModalOpen.value) {
+        e.preventDefault()
+        aboutModalOpen.value = false
+      } else if (appMenuOpen.value) {
+        e.preventDefault()
+        appMenuOpen.value = false
+      } else if (inspectorOpen.value) {
+        e.preventDefault()
+        inspectorOpen.value = false
+      } else if (document.activeElement === searchInputRef.value) {
+        e.preventDefault()
+        searchQuery.value = ''
+        searchInputRef.value?.blur()
+      }
+      return
+    }
+
+    // Guard single-key shortcuts when typing in inputs/textareas/selects/contentEditable
+    if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return
+    if (e.metaKey || e.ctrlKey || e.altKey) return
+
+    if (e.key === '?') {
+      e.preventDefault()
+      commandPaletteOpen.value = false
+      aboutModalOpen.value = false
+      appMenuOpen.value = false
+      shortcutsModalOpen.value = !shortcutsModalOpen.value
+      return
+    }
+
+    if (commandPaletteOpen.value || shortcutsModalOpen.value || aboutModalOpen.value) return
+
+    if (e.key === '/') {
+      e.preventDefault()
+      e.stopPropagation()
       sidebarCollapsed.value = false
-      searchInputRef.value?.focus()
+      suppressLeadingSlash = true
+      clearTimeout(suppressSlashTimer)
+      suppressSlashTimer = window.setTimeout(() => {
+        suppressLeadingSlash = false
+      }, 150)
+      window.setTimeout(() => {
+        if (searchInputRef.value) {
+          searchInputRef.value.focus()
+          if (searchQuery.value === '/') {
+            searchQuery.value = ''
+            searchInputRef.value.value = ''
+          }
+          searchInputRef.value.select?.()
+        }
+      }, 0)
+    } else if (e.key === '[') {
+      e.preventDefault()
+      sidebarCollapsed.value = !sidebarCollapsed.value
+    } else if (e.key === 'r' || e.key === 'R') {
+      if (activeAppId.value && !activeState.value.streaming) {
+        e.preventDefault()
+        onManualRefresh()
+      }
+    } else if (e.key === 'c' || e.key === 'C') {
+      e.preventDefault()
+      onClearCacheAndRerun()
+    } else if (e.key === 'i' || e.key === 'I') {
+      e.preventDefault()
+      inspectorOpen.value = !inspectorOpen.value
     }
   }
 
   onMounted(async () => {
     window.addEventListener('popstate', onPopState)
     window.addEventListener('keydown', onGlobalKeydown)
+    document.addEventListener('click', onDocumentClick)
     mobileMql?.addEventListener?.('change', onMobileChange)
     const initialFromUrl = parseAppIdFromUrl()
     if (initialFromUrl) activeAppId.value = initialFromUrl
@@ -606,6 +1354,7 @@
     mobileMql?.removeEventListener?.('change', onMobileChange)
     window.removeEventListener('popstate', onPopState)
     window.removeEventListener('keydown', onGlobalKeydown)
+    document.removeEventListener('click', onDocumentClick)
   })
 </script>
 
@@ -735,10 +1484,12 @@
     color: inherit;
     font-size: 0.78rem;
     outline: none;
+    transition: border-color 0.14s ease, box-shadow 0.14s ease;
   }
 
   .dot-shell-search-input:focus {
-    border-color: hsl(var(--primary, 38 92% 50%));
+    border-color: hsl(var(--foreground, 24 10% 10%) / 0.35) !important;
+    box-shadow: 0 0 0 2px hsl(var(--foreground, 24 10% 10%) / 0.08) !important;
   }
 
   .dot-shell-search-clear {
@@ -793,6 +1544,11 @@
     opacity: 1;
   }
 
+  .dot-shell-folder-header:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px hsl(var(--foreground, 24 10% 10%) / 0.22);
+  }
+
   .dot-shell-folder-count {
     margin-left: auto;
     font-size: 0.68rem;
@@ -809,6 +1565,7 @@
   }
 
   .dot-shell-app-item {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 0.5rem;
@@ -817,11 +1574,17 @@
     font-size: 0.8125rem;
     color: inherit;
     text-decoration: none;
-    transition: background 0.12s ease;
+    transition: background 0.12s ease, color 0.12s ease;
+    outline: none;
   }
 
   .dot-shell-app-item:hover {
     background: hsl(var(--accent, 60 4.8% 95.9%));
+  }
+
+  .dot-shell-app-item:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 1.5px hsl(var(--foreground, 24 10% 10%) / 0.28);
   }
 
   .dot-shell-app-item--active {
@@ -835,7 +1598,11 @@
   }
 
   .dot-shell-sidebar-footer {
-    padding: 0.6rem 0.875rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.55rem 0.75rem;
     border-top: 1px solid hsl(var(--border, 20 5.9% 90%));
     flex-shrink: 0;
   }
@@ -844,19 +1611,57 @@
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
+    min-width: 0;
     font-size: 0.7rem;
-    opacity: 0.6;
+    opacity: 0.65;
   }
 
   .dot-shell-ws-dot {
     width: 0.45rem;
     height: 0.45rem;
     border-radius: 9999px;
+    flex-shrink: 0;
     background: #a8a29e;
   }
 
   .dot-shell-ws-pill--live .dot-shell-ws-dot {
     background: #10b981;
+  }
+
+  .dot-shell-footer-hints {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex-shrink: 0;
+  }
+
+  .dot-shell-kbd-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.45rem;
+    height: 1.35rem;
+    padding: 0 0.32rem;
+    border-radius: 0.3rem;
+    border: 1px solid hsl(var(--border, 20 5.9% 90%));
+    background: hsl(var(--background, 0 0% 100%));
+    color: inherit;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 0.65rem;
+    font-weight: 500;
+    opacity: 0.72;
+    cursor: pointer;
+    transition: opacity 0.12s ease, background 0.12s ease;
+  }
+
+  .dot-shell-kbd-btn:hover {
+    opacity: 1;
+    background: hsl(var(--accent, 60 4.8% 95.9%));
+  }
+
+  .dot-shell-kbd-btn:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px hsl(var(--foreground, 24 10% 10%) / 0.22);
   }
 
   .dot-shell-main {
@@ -868,6 +1673,7 @@
   }
 
   .dot-shell-topbar {
+    position: relative;
     height: 3.25rem;
     flex-shrink: 0;
     display: flex;
@@ -877,6 +1683,35 @@
     padding: 0 1rem;
     border-bottom: 1px solid hsl(var(--border, 20 5.9% 90%));
     background: hsl(var(--background, 0 0% 100%));
+  }
+
+  .dot-shell-progress-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    z-index: 5;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, hsl(var(--primary, 36 92% 47%)), transparent);
+    background-size: 200% 100%;
+    animation: dot-shell-progress-slide 1.5s ease-in-out infinite;
+  }
+
+  @keyframes dot-shell-progress-slide {
+    0% {
+      background-position: -200% 0;
+    }
+    100% {
+      background-position: 200% 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .dot-shell-progress-bar {
+      animation: none;
+      background: hsl(var(--primary, 36 92% 47%) / 0.4);
+    }
   }
 
   .dot-shell-topbar-left {
@@ -891,15 +1726,35 @@
   .dot-shell-topbar-right {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.45rem;
     flex-shrink: 0;
+  }
+
+  .dot-shell-breadcrumb {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .dot-shell-breadcrumb-folder {
+    font-size: 0.8rem;
+    opacity: 0.55;
+    white-space: nowrap;
+  }
+
+  .dot-shell-breadcrumb-sep {
+    font-size: 0.8rem;
+    opacity: 0.35;
   }
 
   .dot-shell-app-title {
     margin: 0;
     min-width: 0;
-    font-size: 0.9375rem;
-    font-weight: 600;
+    font-size: 0.875rem;
+    font-weight: 500;
+    opacity: 0.88;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -937,6 +1792,45 @@
     color: #34d399;
   }
 
+  .dot-shell-telemetry-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    height: 1.75rem;
+    padding: 0 0.55rem;
+    border-radius: 9999px;
+    border: 1px solid hsl(var(--border, 20 5.9% 90%));
+    background: hsl(var(--muted, 60 4.8% 95.9%) / 0.65);
+    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    font-size: 0.71rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  }
+
+  .dot-shell-telemetry-pill:hover {
+    background: hsl(var(--accent, 60 4.8% 95.9%));
+    color: hsl(var(--foreground, 24 10% 10%));
+  }
+
+  .dot-shell-telemetry-pill:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px hsl(var(--foreground, 24 10% 10%) / 0.22);
+  }
+
+  .dot-shell-telemetry-pill--error {
+    border-color: rgba(239, 68, 68, 0.35);
+    background: rgba(239, 68, 68, 0.1);
+    color: #dc2626;
+    font-weight: 600;
+  }
+
+  :global(.dark) .dot-shell-telemetry-pill--error {
+    color: #f87171;
+  }
+
   .dot-shell-freshness-pill {
     font-size: 0.72rem;
     padding: 0.2rem 0.55rem;
@@ -960,7 +1854,7 @@
     font-weight: 500;
     text-decoration: none;
     cursor: pointer;
-    transition: background 0.12s ease;
+    transition: background 0.12s ease, border-color 0.12s ease;
     white-space: nowrap;
   }
 
@@ -968,20 +1862,31 @@
     background: hsl(var(--accent, 60 4.8% 95.9%));
   }
 
+  .dot-shell-btn:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px hsl(var(--foreground, 24 10% 10%) / 0.22);
+  }
+
   .dot-shell-btn:disabled {
     opacity: 0.55;
     cursor: not-allowed;
   }
 
+  /* Tasteful ghost-outline accent pill for "Ask Dot" so it harmonizes with every app theme */
   .dot-shell-btn--primary {
-    border-color: transparent;
-    background: hsl(var(--primary, 38 92% 50%));
-    color: hsl(var(--primary-foreground, 0 0% 100%));
+    border-radius: 9999px;
+    border-color: hsl(var(--border, 20 5.9% 90%));
+    background: hsl(var(--muted, 60 4.8% 95.9%) / 0.55);
+    color: hsl(var(--foreground, 24 10% 10%));
   }
 
   .dot-shell-btn--primary:hover {
-    opacity: 0.92;
-    background: hsl(var(--primary, 38 92% 50%));
+    background: hsl(var(--accent, 60 4.8% 95.9%));
+    border-color: hsl(var(--foreground, 24 10% 10%) / 0.22);
+  }
+
+  .dot-shell-ask-icon {
+    color: hsl(var(--primary, 36 92% 47%));
   }
 
   .dot-shell-icon-btn {
@@ -1002,6 +1907,105 @@
     background: hsl(var(--accent, 60 4.8% 95.9%));
   }
 
+  .dot-shell-icon-btn:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px hsl(var(--foreground, 24 10% 10%) / 0.22);
+  }
+
+  .dot-shell-menu-wrap {
+    position: relative;
+  }
+
+  .dot-shell-menu-dropdown {
+    position: absolute;
+    top: calc(100% + 0.35rem);
+    right: 0;
+    z-index: 60;
+    min-width: 14.25rem;
+    padding: 0.35rem;
+    border-radius: 0.6rem;
+    border: 1px solid hsl(var(--border, 20 5.9% 90%));
+    background: hsl(var(--popover, 0 0% 100%));
+    color: hsl(var(--popover-foreground, 24 10% 10%));
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+  }
+
+  :global(.dark) .dot-shell-menu-dropdown {
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  }
+
+  .dot-shell-menu-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.42rem 0.55rem;
+    border-radius: 0.4rem;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-size: 0.78rem;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .dot-shell-menu-item:hover:not(:disabled) {
+    background: hsl(var(--accent, 60 4.8% 95.9%));
+  }
+
+  .dot-shell-menu-item:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .dot-shell-menu-sep {
+    height: 1px;
+    margin: 0.25rem 0.3rem;
+    background: hsl(var(--border, 20 5.9% 90%));
+  }
+
+  .dot-shell-menu-kbd {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 0.66rem;
+    padding: 0.08rem 0.34rem;
+    border-radius: 0.28rem;
+    border: 1px solid hsl(var(--border, 20 5.9% 90%));
+    background: hsl(var(--muted, 60 4.8% 95.9%));
+    opacity: 0.7;
+  }
+
+  .dot-shell-switch {
+    width: 1.85rem;
+    height: 1.05rem;
+    border-radius: 9999px;
+    background: hsl(var(--muted-foreground, 24 5% 45%) / 0.35);
+    padding: 2px;
+    display: inline-flex;
+    align-items: center;
+    transition: background 0.15s ease;
+  }
+
+  .dot-shell-switch--on {
+    background: hsl(var(--primary, 36 92% 47%));
+  }
+
+  .dot-shell-switch-thumb {
+    width: 0.8rem;
+    height: 0.8rem;
+    border-radius: 9999px;
+    background: #ffffff;
+    transform: translateX(0);
+    transition: transform 0.15s ease;
+  }
+
+  .dot-shell-switch--on .dot-shell-switch-thumb {
+    transform: translateX(0.8rem);
+  }
+
   .dot-shell-viewer-badge {
     display: inline-flex;
     align-items: center;
@@ -1020,6 +2024,18 @@
     overflow-y: auto;
     padding: 0;
     background: hsl(var(--background, 0 0% 100%));
+  }
+
+  .dot-shell-canvas-inner {
+    width: 100%;
+    max-width: 900px;
+    margin: 0 auto;
+    min-height: 100%;
+    transition: max-width 0.16s ease;
+  }
+
+  .dot-shell-canvas-inner--wide {
+    max-width: 100%;
   }
 
   .dot-shell-empty-state {
@@ -1091,6 +2107,236 @@
     line-height: 1.55;
   }
 
+  /* Modals & Command Palette */
+  .dot-shell-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 9975;
+    background: rgba(12, 10, 9, 0.48);
+    backdrop-filter: blur(3px);
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: min(14vh, 6rem) 1rem 2rem;
+    font-family: Inter, system-ui, -apple-system, sans-serif;
+  }
+
+  .dot-shell-palette-panel,
+  .dot-shell-dialog-panel {
+    width: 100%;
+    max-width: 34rem;
+    border-radius: 0.75rem;
+    border: 1px solid hsl(var(--border, 24 6% 90%));
+    background: hsl(var(--background, 0 0% 100%));
+    color: hsl(var(--foreground, 24 10% 10%));
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.24);
+    overflow: hidden;
+  }
+
+  .dark .dot-shell-palette-panel,
+  .dark .dot-shell-dialog-panel {
+    background: #171412;
+    color: #f5f5f4;
+    border-color: rgba(255, 255, 255, 0.12);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  }
+
+  .dot-shell-palette-input-row {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.75rem 0.9rem;
+    border-bottom: 1px solid hsl(var(--border, 24 6% 90%));
+  }
+
+  .dark .dot-shell-palette-input-row {
+    border-bottom-color: rgba(255, 255, 255, 0.09);
+  }
+
+  .dot-shell-palette-input {
+    flex: 1;
+    border: none !important;
+    background: transparent;
+    color: inherit;
+    font-size: 0.875rem;
+    outline: none !important;
+    box-shadow: none !important;
+  }
+
+  .dot-shell-palette-list {
+    max-height: min(55vh, 24rem);
+    overflow-y: auto;
+    padding: 0.4rem;
+  }
+
+  .dot-shell-palette-empty {
+    padding: 2rem 1rem;
+    text-align: center;
+    font-size: 0.8rem;
+    opacity: 0.55;
+  }
+
+  .dot-shell-palette-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+  }
+
+  .dot-shell-palette-group-label {
+    padding: 0.35rem 0.55rem 0.2rem;
+    font-size: 0.68rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    opacity: 0.52;
+  }
+
+  .dot-shell-palette-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.48rem 0.6rem;
+    border-radius: 0.45rem;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-size: 0.8125rem;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .dot-shell-palette-item--active {
+    background: hsl(var(--accent, 30 15% 93%));
+  }
+
+  .dark .dot-shell-palette-item--active {
+    background: rgba(255, 255, 255, 0.09);
+  }
+
+  .dot-shell-palette-item-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+  }
+
+  .dot-shell-palette-item-hint {
+    font-size: 0.72rem;
+    opacity: 0.55;
+    max-width: 10rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dot-shell-dialog-panel {
+    max-width: 28rem;
+  }
+
+  .dot-shell-dialog-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.8rem 1rem;
+    border-bottom: 1px solid hsl(var(--border, 24 6% 90%));
+  }
+
+  .dark .dot-shell-dialog-header {
+    border-bottom-color: rgba(255, 255, 255, 0.09);
+  }
+
+  .dot-shell-dialog-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .dot-shell-dialog-title {
+    margin: 0;
+    font-size: 0.9rem;
+    font-weight: 600;
+  }
+
+  .dot-shell-shortcuts-grid {
+    padding: 0.75rem 1rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+
+  .dot-shell-shortcut-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.3rem 0;
+    font-size: 0.8125rem;
+  }
+
+  .dot-shell-shortcut-desc {
+    opacity: 0.85;
+  }
+
+  .dot-shell-shortcut-kbd {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 0.72rem;
+    padding: 0.14rem 0.45rem;
+    border-radius: 0.32rem;
+    border: 1px solid hsl(var(--border, 24 6% 90%));
+    background: hsl(var(--muted, 30 10% 96%));
+  }
+
+  .dark .dot-shell-shortcut-kbd {
+    border-color: rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .dot-shell-about-body {
+    padding: 0.9rem 1rem 1.1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    font-size: 0.8125rem;
+  }
+
+  .dot-shell-about-lead {
+    margin: 0;
+    opacity: 0.78;
+    line-height: 1.5;
+  }
+
+  .dot-shell-about-meta {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    border-top: 1px solid hsl(var(--border, 24 6% 90%));
+    padding-top: 0.75rem;
+  }
+
+  .dark .dot-shell-about-meta {
+    border-top-color: rgba(255, 255, 255, 0.09);
+  }
+
+  .dot-shell-about-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  .dot-shell-about-row dt {
+    opacity: 0.6;
+  }
+
+  .dot-shell-about-row dd {
+    margin: 0;
+    font-weight: 500;
+  }
+
   @media (max-width: 640px) {
     .dot-shell-topbar {
       gap: 6px;
@@ -1103,6 +2349,7 @@
     }
 
     .dot-shell-freshness-pill,
+    .dot-shell-telemetry-pill,
     .dot-shell-hide-mobile,
     .dot-shell-viewer-badge {
       display: none;
@@ -1114,6 +2361,56 @@
 
     .dot-shell-lock-pill {
       padding: 0.2rem 0.35rem;
+    }
+  }
+
+  @media print {
+    .dot-shell-sidebar,
+    .dot-shell-topbar,
+    .dot-shell-backdrop,
+    .dot-shell-progress-bar,
+    .dot-shell-menu-dropdown,
+    .dot-shell-modal-backdrop {
+      display: none !important;
+    }
+
+    .dot-shell-root,
+    .dot-shell-main,
+    .dot-shell-canvas,
+    .dot-shell-canvas-inner {
+      display: block !important;
+      height: auto !important;
+      width: auto !important;
+      max-width: none !important;
+      overflow: visible !important;
+      padding: 0 !important;
+    }
+  }
+</style>
+
+<style>
+  @media print {
+    .dot-shell-sidebar,
+    .dot-shell-topbar,
+    .dot-shell-backdrop,
+    .dot-shell-progress-bar,
+    .dot-toast-stack,
+    .dot-shell-modal-backdrop,
+    .dot-inspector-backdrop,
+    .dot-dev-overlay-backdrop {
+      display: none !important;
+    }
+
+    .dot-shell-root,
+    .dot-shell-main,
+    .dot-shell-canvas,
+    .dot-shell-canvas-inner {
+      display: block !important;
+      height: auto !important;
+      width: auto !important;
+      max-width: none !important;
+      overflow: visible !important;
+      padding: 0 !important;
     }
   }
 </style>

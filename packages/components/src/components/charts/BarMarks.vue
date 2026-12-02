@@ -935,6 +935,9 @@
     stroke-linejoin: round;
     pointer-events: none;
   }
+  .dot-bar-value--inside {
+    font-weight: 500;
+  }
   .dot-bar-total {
     font-weight: 600;
   }

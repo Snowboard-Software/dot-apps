@@ -10,6 +10,10 @@ export const useGlobalStore = defineStore('global', () => {
     toasts.value = toasts.value.filter(t => t.id !== id)
   }
 
+  function clearToasts() {
+    toasts.value = []
+  }
+
   function pushToast(type, message, options = {}) {
     if (!message) return null
     const id = nextToastId++
@@ -33,5 +37,6 @@ export const useGlobalStore = defineStore('global', () => {
     toasts,
     notify,
     dismissToast,
+    clearToasts,
   }
 })

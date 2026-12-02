@@ -59,24 +59,30 @@ class QueryMemoCache:
         self._writes = 0
         self._db_path = db_path
         if db_path is not None:
-            db_path.parent.mkdir(parents=True, exist_ok=True)
-            with self._connect() as con:
-                con.execute("PRAGMA journal_mode=WAL")
-                con.execute("PRAGMA synchronous=NORMAL")
-                con.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS query_memo (
-                        cache_key TEXT PRIMARY KEY,
-                        created_ts REAL NOT NULL,
-                        computed_at TEXT NOT NULL,
-                        payload TEXT NOT NULL
-                    )
-                    """
+            self._init_db()
+
+    def _init_db(self) -> None:
+        assert self._db_path is not None
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        with contextlib.closing(sqlite3.connect(self._db_path, timeout=5.0)) as con:
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("PRAGMA synchronous=NORMAL")
+            con.execute(
+                """
+                CREATE TABLE IF NOT EXISTS query_memo (
+                    cache_key TEXT PRIMARY KEY,
+                    created_ts REAL NOT NULL,
+                    computed_at TEXT NOT NULL,
+                    payload TEXT NOT NULL
                 )
-                con.commit()
+                """
+            )
+            con.commit()
 
     def _connect(self):
         assert self._db_path is not None
+        if not self._db_path.exists():
+            self._init_db()
         return contextlib.closing(sqlite3.connect(self._db_path, timeout=5.0))
 
     def get(self, key: str, ttl_s: int) -> DatasetResult | None:

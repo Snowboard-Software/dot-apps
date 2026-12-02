@@ -73,6 +73,176 @@ def _wait_for_healthz(url: str, timeout_s: float = 5.0) -> bool:
     return False
 
 
+def _detect_lan_ip() -> str | None:
+    import socket
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return str(ip)
+    except Exception:
+        pass
+    return None
+
+
+def _pick_available_port(host: str, preferred_port: int, attempts: int = 20) -> int:
+    import socket
+
+    bind_host = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
+    for candidate in range(preferred_port, preferred_port + attempts):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind((bind_host, candidate))
+                return candidate
+            except OSError:
+                continue
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind((bind_host, 0))
+        return int(s.getsockname()[1])
+
+
+def _resolve_bundled_examples() -> Path | None:
+    pkg_dir = Path(__file__).resolve().parent
+    bundled = pkg_dir / "_examples"
+    if bundled.is_dir() and any(bundled.glob("*.app")):
+        return bundled
+    for parent in pkg_dir.parents:
+        cand = parent / "examples"
+        if cand.is_dir() and any(cand.glob("*.app")):
+            return cand
+    return None
+
+
+def _print_server_banner(
+    *,
+    mode_label: str,
+    local_url: str,
+    host: str,
+    port: int,
+    workspace: Path,
+    app_count: int,
+    python_sandbox: str,
+    auth_mode: str = "none",
+    dev_mode: bool = False,
+    extra_note: str | None = None,
+) -> None:
+    use_color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+
+    def _c(text: str, fg: str | None = None, bold: bool = False, dim: bool = False) -> str:
+        if not use_color:
+            return text
+        return typer.style(text, fg=fg, bold=bold, dim=dim)
+
+    typer.echo("")
+    typer.echo(
+        f"  {_c('◆', fg='cyan', bold=True)} {_c('Dot Apps', bold=True)} "
+        f"{_c(f'v{__version__}', dim=True)}  {_c(f'({mode_label})', fg='green' if dev_mode else 'blue')}"
+    )
+    typer.echo("")
+    typer.echo(f"  {_c('➜', fg='green', bold=True)}  {_c('Local:', bold=True)}     {_c(local_url, fg='cyan')}")
+    if host in {"0.0.0.0", "::"}:
+        lan_ip = _detect_lan_ip()
+        if lan_ip:
+            typer.echo(f"  {_c('➜', fg='green', bold=True)}  {_c('Network:', bold=True)}   {_c(f'http://{lan_ip}:{port}', fg='cyan')}")
+    typer.echo(f"  {_c('Workspace:', dim=True)} {workspace}")
+    meta = f"{app_count} app(s) · Python: {python_sandbox}"
+    if not dev_mode:
+        meta += f" · Auth: {auth_mode}"
+    else:
+        meta += " · Hot reload: on"
+    typer.echo(f"  {_c('Runtime:', dim=True)}   {meta}")
+    if dev_mode:
+        typer.echo(f"  {_c('Shortcuts:', dim=True)} R rerun · C clear cache · ⌘K palette · I inspector · ? help")
+    if extra_note:
+        typer.echo(f"  {_c('Note:', fg='yellow')}      {extra_note}")
+    typer.echo("")
+
+
+@cli.command("hello")
+def cmd_hello(
+    host: str = typer.Option("127.0.0.1", help="Bind host"),
+    port: int = typer.Option(8501, help="Preferred bind port (auto-picks next free port if busy)"),
+    no_open: bool = typer.Option(False, "--no-open", help="Do not automatically open the browser"),
+    eject: Optional[Path] = typer.Option(None, "--eject", help="Copy the showcase gallery into a folder and exit"),
+    dot_url: Optional[str] = typer.Option(None, "--dot-url", help="Optional Dot Cloud URL for 'Ask Dot' handoff"),
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="Show full Uvicorn request logs"),
+) -> None:
+    """Launch the built-in 4-app interactive showcase with zero setup (just like `streamlit hello`)."""
+    examples_dir = _resolve_bundled_examples()
+    if examples_dir is None:
+        typer.echo("ERROR: Bundled showcase examples not found in this installation.", err=True)
+        raise typer.Exit(code=1)
+
+    if eject is not None:
+        dest = eject.resolve()
+        if dest.exists() and any(dest.iterdir()):
+            typer.echo(f"ERROR: Target directory is not empty: {dest}", err=True)
+            raise typer.Exit(code=1)
+        shutil.copytree(
+            examples_dir,
+            dest,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns(".dot-apps-cache", "__pycache__", "*.pyc"),
+        )
+        typer.echo(f"Ejected Dot Apps showcase gallery -> {dest}")
+        typer.echo(f"  Run: dot-app dev {eject} --open")
+        return
+
+    import uvicorn
+    from dot_apps.auth import AuthConfig
+    from dot_apps.connectors.malloy_executor import _locate_malloy_engine_script
+    from dot_apps.runtime import AppRuntimeEngine
+    from dot_apps.server import create_app
+
+    chosen_port = _pick_available_port(host, port)
+    malloy_ready = bool(shutil.which("node") and _locate_malloy_engine_script())
+    landing_path = "" if malloy_ready else "/app/02_sql_duckdb_analytics"
+    extra_note = (
+        None
+        if malloy_ready
+        else "Node/malloy-engine not detected — opening DuckDB SQL Explorer first (install Node 20+ for Malloy)."
+    )
+
+    with tempfile.TemporaryDirectory(prefix="dot-apps-hello-") as tmp_cache:
+        engine = AppRuntimeEngine(
+            examples_dir,
+            cache_dir=Path(tmp_cache),
+            python_sandbox="subprocess",
+            dev_mode=True,
+        )
+        apps = engine.list_apps()
+        display_host = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
+        local_url = f"http://{display_host}:{chosen_port}{landing_path}"
+        _print_server_banner(
+            mode_label="hello",
+            local_url=local_url,
+            host=host,
+            port=chosen_port,
+            workspace=examples_dir,
+            app_count=len(apps),
+            python_sandbox="subprocess",
+            dev_mode=True,
+            extra_note=extra_note,
+        )
+        if not no_open:
+            def _open_when_ready() -> None:
+                if _wait_for_healthz(f"http://{display_host}:{chosen_port}/healthz", timeout_s=8.0):
+                    webbrowser.open(local_url)
+
+            threading.Thread(target=_open_when_ready, daemon=True).start()
+
+        app = create_app(engine, auth_config=AuthConfig.from_env("none"), dot_url=dot_url)
+        uvicorn.run(
+            app,
+            host=host,
+            port=chosen_port,
+            log_level="info" if verbose else "warning",
+            access_log=verbose,
+        )
+
+
 @cli.command("dev")
 def cmd_dev(
     path: Path = typer.Argument(Path("."), help="Directory of .app files or a single .app file"),
@@ -88,6 +258,7 @@ def cmd_dev(
     ),
     dot_url: Optional[str] = typer.Option(None, "--dot-url", help="Optional Dot Cloud URL for 'Ask Dot' handoff"),
     open_browser: bool = typer.Option(False, "--open", help="Open the app in your default browser once ready"),
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="Show full Uvicorn request logs"),
 ) -> None:
     """Run local dev server with instant file-watch hot reload and inline error overlay."""
     _require_existing_path(path)
@@ -108,8 +279,16 @@ def cmd_dev(
     apps = engine.list_apps()
     display_host = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
     local_url = f"http://{display_host}:{port}"
-    typer.echo(f"dot-app dev · {len(apps)} app(s) found in {path.resolve()}")
-    typer.echo(f"  Local: {local_url}")
+    _print_server_banner(
+        mode_label="dev",
+        local_url=local_url,
+        host=host,
+        port=port,
+        workspace=path.resolve(),
+        app_count=len(apps),
+        python_sandbox=mode,
+        dev_mode=True,
+    )
 
     if open_browser:
         def _open_when_ready() -> None:
@@ -119,7 +298,13 @@ def cmd_dev(
         threading.Thread(target=_open_when_ready, daemon=True).start()
 
     app = create_app(engine, auth_config=AuthConfig.from_env("none"), dot_url=dot_url)
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    uvicorn.run(
+        app,
+        host=host,
+        port=port,
+        log_level="info" if verbose else "warning",
+        access_log=verbose,
+    )
 
 
 @cli.command("serve")
@@ -162,6 +347,19 @@ def cmd_serve(
         python_sandbox=mode,  # type: ignore[arg-type]
         python_env_allowlist=tuple(python_env),
         default_ttl_s=cache_ttl,
+        dev_mode=False,
+    )
+    apps = engine.list_apps()
+    display_host = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
+    _print_server_banner(
+        mode_label="serve",
+        local_url=f"http://{display_host}:{port}",
+        host=host,
+        port=port,
+        workspace=path.resolve(),
+        app_count=len(apps),
+        python_sandbox=mode,
+        auth_mode=resolved_auth,
         dev_mode=False,
     )
     app = create_app(engine, auth_config=AuthConfig.from_env(resolved_auth), dot_url=dot_url)  # type: ignore[arg-type]
@@ -585,16 +783,87 @@ _STARTER_MALLOY_APP = """<!doctype html>
 """
 
 
+_STARTER_PYTHON_APP = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Interactive Growth Model</title>
+  <theme color="#7C3AED" base="zinc" radius="0.6" space="3" card-style="bordered" />
+
+  <filter name="starting_mrr" type="slider" label="Starting MRR ($k)" min="50" max="500" step="25" default="150" />
+  <filter name="growth_pct" type="slider" label="Monthly Growth (%)" min="1" max="15" step="0.5" default="6" />
+  <filter name="horizon" type="segmented" label="Horizon" options="12,24,36" default="24" />
+
+  <query name="projection" type="python" uses="starting_mrr,growth_pct,horizon">
+import pandas as pd
+from dot import params, save_df
+
+mrr = float(params.get("starting_mrr") or 150) * 1000.0
+rate = float(params.get("growth_pct") or 6.0) / 100.0
+months = int(float(params.get("horizon") or 24))
+
+rows = []
+for m in range(1, months + 1):
+    mrr = mrr * (1.0 + rate)
+    rows.append({"month": f"M{m:02d}", "mrr": round(mrr, 2), "arr": round(mrr * 12.0, 2)})
+save_df(pd.DataFrame(rows))
+  </query>
+
+  <query name="summary" type="python" inputs="projection" uses="starting_mrr">
+import pandas as pd
+from dot import load_df, params, save_df
+
+df = load_df("projection")
+start_arr = float(params.get("starting_mrr") or 150) * 12000.0
+end_arr = float(df["arr"].iloc[-1]) if len(df) else start_arr
+save_df(pd.DataFrame([{
+    "ending_arr": round(end_arr, 2),
+    "ending_mrr": round(end_arr / 12.0, 2),
+    "multiple": round(end_arr / start_arr, 2) if start_arr else 1.0,
+}]))
+  </query>
+</head>
+<body class="space-y-4 p-4">
+  <header class="space-y-1">
+    <h1 class="text-2xl font-semibold tracking-tight">Interactive Growth Model</h1>
+    <p class="text-sm opacity-75">Starter Python app with live sliders and native BI components</p>
+  </header>
+
+  <filter-bar />
+
+  <kpis source="summary">
+    <kpi col="ending_arr" title="Ending ARR" fmt="currency" currency="USD" />
+    <kpi col="ending_mrr" title="Ending MRR" fmt="currency" currency="USD" />
+    <kpi col="multiple" title="Growth Multiple" fmt="decimal" suffix="×" />
+  </kpis>
+
+  <chart source="projection" type="area" title="Projected ARR" x="month" y="arr" fmt="currency" currency="USD" />
+</body>
+</html>
+"""
+
+
 @cli.command("init")
 def cmd_init(
     directory: Path = typer.Argument(Path("."), help="Target directory to scaffold a starter dot-apps workspace"),
-    malloy: bool = typer.Option(False, "--malloy", help="Include a starter Malloy semantic model & app"),
+    template: str = typer.Option("sql", "--template", "-t", help="Starter template: sql | malloy | python"),
+    malloy: bool = typer.Option(False, "--malloy", help="Shortcut for --template malloy"),
     force: bool = typer.Option(False, "--force", help="Overwrite existing starter files"),
 ) -> None:
     """Scaffold a starter .app workspace (`connections.yaml`, sample CSV, and starter app)."""
+    chosen = "malloy" if malloy else template.strip().lower()
+    if chosen not in {"sql", "malloy", "python"}:
+        raise typer.BadParameter("template must be one of: sql, malloy, python")
+
     target = directory.resolve()
     target.mkdir(parents=True, exist_ok=True)
     (target / "data").mkdir(exist_ok=True)
+
+    app_content = {
+        "sql": _STARTER_SQL_APP,
+        "malloy": _STARTER_MALLOY_APP,
+        "python": _STARTER_PYTHON_APP,
+    }[chosen]
 
     files: dict[Path, str] = {
         target / "connections.yaml": (
@@ -605,9 +874,9 @@ def cmd_init(
             "    default: true\n"
         ),
         target / "data" / "sample.csv": _STARTER_CSV,
-        target / "01_overview.app": _STARTER_MALLOY_APP if malloy else _STARTER_SQL_APP,
+        target / "01_overview.app": app_content,
     }
-    if malloy:
+    if chosen == "malloy":
         (target / "malloy").mkdir(exist_ok=True)
         files[target / "malloy" / "sample.malloy"] = _STARTER_MALLOY_MODEL
         files[target / "malloy" / "malloy-config.json"] = (
