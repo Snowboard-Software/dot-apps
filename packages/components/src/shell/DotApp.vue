@@ -53,7 +53,9 @@
           {{ parseErrors.length }} parse {{ parseErrors.length === 1 ? 'error' : 'errors' }} found in the .app source.
         </p>
       </div>
-      <button type="button" class="dot-app-error-retry" @click="overlayDismissed = false">Show details</button>
+      <button v-if="showDevOverlay" type="button" class="dot-app-error-retry" @click="overlayDismissed = false">
+        Show details
+      </button>
     </div>
 
     <DevErrorOverlay
@@ -70,7 +72,7 @@
 </template>
 
 <script setup>
-  import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+  import { computed, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from 'vue'
   import { Icon } from '@iconify/vue'
   import DashboardRenderer from '@/components/dashboard/DashboardRenderer.vue'
   import DevErrorOverlay from './DevErrorOverlay.vue'
@@ -92,7 +94,6 @@
     syncUrl: { type: Boolean, default: false },
     showDevOverlay: { type: Boolean, default: true },
     showToasts: { type: Boolean, default: true },
-    showTooltipLayer: { type: Boolean, default: true },
   })
 
   const emit = defineEmits(['loaded', 'state-change', 'action-completed'])
@@ -114,6 +115,7 @@
     queries,
     theme,
     appTitle,
+    hasLock,
     parseErrors,
     sourceLines,
     filePath,
@@ -125,8 +127,101 @@
     updateParamValues,
     refresh,
     reloadFromDisk,
+    syncParamsFromUrl,
     requestDataset,
   } = runtime
+
+  const trimmedBase = computed(() => String(props.baseUrl || '').replace(/\/+$/, ''))
+  const encodeAppPath = id =>
+    String(id || '')
+      .split('/')
+      .map(encodeURIComponent)
+      .join('/')
+
+  // Persistent per-viewer saved state (`window.dot.store`)
+  const savedState = reactive({})
+  const savedStateError = ref(null)
+  const pendingStateWrites = new Map()
+  let statePersistTimer = null
+  let stateFlushPromise = null
+
+  function resetSavedStateLocal() {
+    clearTimeout(statePersistTimer)
+    statePersistTimer = null
+    pendingStateWrites.clear()
+    savedStateError.value = null
+    for (const key of Object.keys(savedState)) {
+      delete savedState[key]
+    }
+  }
+
+  async function hydrateSavedState(id) {
+    resetSavedStateLocal()
+    if (!id) return
+    try {
+      const res = await fetch(`${trimmedBase.value}/api/apps/${encodeAppPath(id)}/state`, {
+        credentials: 'same-origin',
+      })
+      if (!res.ok || props.appId !== id) return
+      const payload = await res.json().catch(() => null)
+      if (props.appId !== id) return
+      const state = payload?.state && typeof payload.state === 'object' ? payload.state : {}
+      for (const [key, val] of Object.entries(state)) {
+        if (!pendingStateWrites.has(key)) {
+          savedState[key] = val
+        }
+      }
+    } catch {
+      /* state hydration is best-effort */
+    }
+  }
+
+  async function flushSavedState() {
+    clearTimeout(statePersistTimer)
+    statePersistTimer = null
+    if (!pendingStateWrites.size) {
+      return stateFlushPromise || Promise.resolve()
+    }
+    const id = props.appId
+    const base = trimmedBase.value
+    const entries = [...pendingStateWrites.entries()]
+    pendingStateWrites.clear()
+    if (!id) return
+
+    const run = async () => {
+      try {
+        for (const [key, { value, isDelete }] of entries) {
+          const res = await fetch(`${base}/api/apps/${encodeAppPath(id)}/state`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key, value: isDelete ? null : value, delete: !!isDelete }),
+            credentials: 'same-origin',
+          })
+          if (!res.ok) {
+            const errBody = await res.json().catch(() => null)
+            throw new Error(errBody?.detail || errBody?.error || `Failed to persist state (HTTP ${res.status})`)
+          }
+        }
+        savedStateError.value = null
+      } catch (err) {
+        savedStateError.value = err?.message || 'Failed to persist state'
+      }
+    }
+
+    const previous = stateFlushPromise || Promise.resolve()
+    const nextPromise = previous.then(run, run)
+    stateFlushPromise = nextPromise
+    await nextPromise
+    if (stateFlushPromise === nextPromise) stateFlushPromise = null
+  }
+
+  function persistSavedState(key, isDelete = false) {
+    pendingStateWrites.set(key, { value: isDelete ? null : savedState[key], isDelete: !!isDelete })
+    clearTimeout(statePersistTimer)
+    statePersistTimer = setTimeout(() => {
+      flushSavedState()
+    }, 250)
+  }
 
   // Theme & chart color palette providers
   const dashboardThemeStyle = computed(() => {
@@ -194,17 +289,31 @@
   // Install window.dot SDK so authored <script> tags work seamlessly
   let sdkHandle = null
   onMounted(() => {
-    ensureAppUtilitiesLoaded()
+    ensureAppUtilitiesLoaded(props.baseUrl)
     sdkHandle = installAppDataSdk(() => ({
+      appIdentity: props.appId,
       queries: queries.value,
       datasets: datasets.value,
-      params: paramValues.value,
+      artifacts: artifacts.value,
+      document: documentAst.value,
+      theme: theme.value,
+      chartColorPalette: chartColorPalette.value,
+      paramValues: paramValues.value,
+      dataPending: streaming.value,
+      dataError: runtimeError.value,
       setParam: (name, value) => updateParamValues({ ...paramValues.value, [name]: value }),
       requestDataset,
+      savedState,
+      savedStateWritable: true,
+      savedStateError: savedStateError.value,
+      persistSavedState,
+      flushSavedState,
     }))
   })
 
   onBeforeUnmount(() => {
+    clearTimeout(statePersistTimer)
+    statePersistTimer = null
     if (sdkHandle) {
       uninstallAppDataSdk(sdkHandle)
       sdkHandle = null
@@ -220,11 +329,12 @@
 
   // Emit state updates for host shells (AppShell.vue or custom embeds)
   watch(
-    [appTitle, streaming, dataAsOf, loadingShell, parseErrors, filePath],
+    [appTitle, hasLock, streaming, dataAsOf, loadingShell, parseErrors, filePath],
     () => {
       emit('state-change', {
         appId: props.appId,
         title: appTitle.value,
+        hasLock: hasLock.value,
         streaming: streaming.value,
         loadingShell: loadingShell.value,
         dataAsOf: dataAsOf.value,
@@ -240,7 +350,7 @@
     async id => {
       if (!id) return
       overlayDismissed.value = false
-      await loadApp(id)
+      await Promise.all([hydrateSavedState(id), loadApp(id)])
       emit('loaded', { appId: id, title: appTitle.value, document: documentAst.value })
     },
     { immediate: true }
@@ -249,7 +359,9 @@
   defineExpose({
     refresh,
     reloadFromDisk,
+    syncParamsFromUrl,
     appTitle,
+    hasLock,
     streaming,
     loadingShell,
     dataAsOf,

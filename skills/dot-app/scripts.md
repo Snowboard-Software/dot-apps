@@ -145,7 +145,7 @@ dot.component('#custom-el', {
 
 ## Persisting Per-Viewer State: `dot.store`
 
-Apps run in a sandboxed iframe where `localStorage`, `sessionStorage`, `indexedDB`, cookies, and `alert()` are blocked. Use `dot.store` for small per-viewer JSON state (up to 256 KB):
+Standalone `dot-apps` renders directly in the SPA window (not inside an opaque iframe), while Dot Cloud runs apps in a sandboxed iframe where `localStorage`, `sessionStorage`, `indexedDB`, cookies, and `alert()` are blocked. Always use `dot.store` for small per-viewer JSON state (up to 256 KB) — it persists server-side per authenticated viewer (keyed by viewer identity) so your `.app` stays 100% portable between standalone `dot-apps` and Dot Cloud:
 
 ```js
 if (dot.store.persists) {

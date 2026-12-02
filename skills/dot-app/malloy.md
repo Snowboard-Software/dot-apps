@@ -15,7 +15,7 @@ Place a `malloy-config.json` alongside your `.malloy` files (or at the workspace
     },
     "pg": {
       "is": "postgres",
-      "connectionString": { "env": "PG_CONNECTION_STRING" }
+      "connectionString": { "env": "DATABASE_URL" }
     },
     "bq": {
       "is": "bigquery",

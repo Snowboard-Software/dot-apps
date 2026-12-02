@@ -7,16 +7,7 @@
   ],
   "patterns": [
     {
-      "include": "#query-raw-sql"
-    },
-    {
-      "include": "#query-malloy"
-    },
-    {
-      "include": "#query-python"
-    },
-    {
-      "include": "#query-data"
+      "include": "#query-block"
     },
     {
       "include": "#style-block"
@@ -35,9 +26,9 @@
     }
   ],
   "repository": {
-    "query-raw-sql": {
-      "name": "meta.embedded.block.sql.dot-app",
-      "begin": "(<)(query)(?=\\s[^>]*\\btype\\s*=\\s*(['\"])raw-sql\\3)",
+    "query-block": {
+      "name": "meta.tag.block.query.dot-app",
+      "begin": "(<)(query)(?=[\\s>])",
       "beginCaptures": {
         "1": {
           "name": "punctuation.definition.tag.begin.html"
@@ -58,6 +49,48 @@
           "name": "punctuation.definition.tag.end.html"
         }
       },
+      "patterns": [
+        {
+          "include": "#query-body-raw-sql"
+        },
+        {
+          "include": "#query-body-malloy"
+        },
+        {
+          "include": "#query-body-python"
+        },
+        {
+          "include": "#query-body-data"
+        },
+        {
+          "begin": "(>)",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.tag.end.html"
+            }
+          },
+          "end": "(?=</query\\s*>)"
+        },
+        {
+          "include": "#tag-attributes"
+        }
+      ]
+    },
+    "query-body-raw-sql": {
+      "name": "meta.embedded.block.sql.dot-app",
+      "begin": "\\b(type)\\s*(=)\\s*((['\"])raw-sql\\4)",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.other.attribute-name.html"
+        },
+        "2": {
+          "name": "punctuation.separator.key-value.html"
+        },
+        "3": {
+          "name": "string.quoted.html"
+        }
+      },
+      "end": "(?=</query\\s*>)",
       "patterns": [
         {
           "begin": "(>)",
@@ -82,29 +115,21 @@
         }
       ]
     },
-    "query-malloy": {
+    "query-body-malloy": {
       "name": "meta.embedded.block.malloy.dot-app",
-      "begin": "(<)(query)(?=\\s[^>]*\\btype\\s*=\\s*(['\"])(?:raw-)?malloy\\3)",
+      "begin": "\\b(type)\\s*(=)\\s*((['\"])(?:raw-)?malloy\\4)",
       "beginCaptures": {
         "1": {
-          "name": "punctuation.definition.tag.begin.html"
+          "name": "entity.other.attribute-name.html"
         },
         "2": {
-          "name": "entity.name.tag.dot-app.query"
-        }
-      },
-      "end": "(</)(query)\\s*(>)",
-      "endCaptures": {
-        "1": {
-          "name": "punctuation.definition.tag.begin.html"
-        },
-        "2": {
-          "name": "entity.name.tag.dot-app.query"
+          "name": "punctuation.separator.key-value.html"
         },
         "3": {
-          "name": "punctuation.definition.tag.end.html"
+          "name": "string.quoted.html"
         }
       },
+      "end": "(?=</query\\s*>)",
       "patterns": [
         {
           "begin": "(>)",
@@ -126,29 +151,21 @@
         }
       ]
     },
-    "query-python": {
+    "query-body-python": {
       "name": "meta.embedded.block.python.dot-app",
-      "begin": "(<)(query)(?=\\s[^>]*\\btype\\s*=\\s*(['\"])python\\3)",
+      "begin": "\\b(type)\\s*(=)\\s*((['\"])python\\4)",
       "beginCaptures": {
         "1": {
-          "name": "punctuation.definition.tag.begin.html"
+          "name": "entity.other.attribute-name.html"
         },
         "2": {
-          "name": "entity.name.tag.dot-app.query"
-        }
-      },
-      "end": "(</)(query)\\s*(>)",
-      "endCaptures": {
-        "1": {
-          "name": "punctuation.definition.tag.begin.html"
-        },
-        "2": {
-          "name": "entity.name.tag.dot-app.query"
+          "name": "punctuation.separator.key-value.html"
         },
         "3": {
-          "name": "punctuation.definition.tag.end.html"
+          "name": "string.quoted.html"
         }
       },
+      "end": "(?=</query\\s*>)",
       "patterns": [
         {
           "begin": "(>)",
@@ -170,29 +187,21 @@
         }
       ]
     },
-    "query-data": {
+    "query-body-data": {
       "name": "meta.embedded.block.json.dot-app",
-      "begin": "(<)(query)(?=\\s[^>]*\\btype\\s*=\\s*(['\"])data\\3)",
+      "begin": "\\b(type)\\s*(=)\\s*((['\"])data\\4)",
       "beginCaptures": {
         "1": {
-          "name": "punctuation.definition.tag.begin.html"
+          "name": "entity.other.attribute-name.html"
         },
         "2": {
-          "name": "entity.name.tag.dot-app.query"
-        }
-      },
-      "end": "(</)(query)\\s*(>)",
-      "endCaptures": {
-        "1": {
-          "name": "punctuation.definition.tag.begin.html"
-        },
-        "2": {
-          "name": "entity.name.tag.dot-app.query"
+          "name": "punctuation.separator.key-value.html"
         },
         "3": {
-          "name": "punctuation.definition.tag.end.html"
+          "name": "string.quoted.html"
         }
       },
+      "end": "(?=</query\\s*>)",
       "patterns": [
         {
           "begin": "(>)",

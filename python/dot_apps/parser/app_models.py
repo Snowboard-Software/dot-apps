@@ -150,6 +150,7 @@ class DotQuery(BaseModel):
     # the repair-loop controller to point agents at the exact block to
     # edit via edit_file. None when position capture isn't available.
     start_line: Optional[int] = None
+    body_start_line: Optional[int] = Field(default=None, exclude=True)
     end_line: Optional[int] = None
 
 
@@ -164,6 +165,7 @@ class DotNode(BaseModel):
     attrs: dict[str, str] = Field(default_factory=dict)
     children: list[DotNode] = Field(default_factory=list)
     text: Optional[str] = None
+    start_line: Optional[int] = Field(default=None, exclude=True)
 
 
 class DotDocument(BaseModel):

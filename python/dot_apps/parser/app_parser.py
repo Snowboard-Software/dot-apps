@@ -36,7 +36,14 @@ from dot_apps.parser.app_models import (
     visible_params,
 )
 from dot_apps.parser.app_owner import normalize_owner, owner_from_meta_tags, owner_meta_tags
-from dot_apps.parser.app_query_bodies import QueryBodyMask, authored_python, authored_text, mask_query_bodies, restore_query_bodies
+from dot_apps.parser.app_query_bodies import (
+    QueryBodyMask,
+    authored_python,
+    authored_text,
+    find_unclosed_query_lines,
+    mask_query_bodies,
+    restore_query_bodies,
+)
 from dot_apps.parser.app_table_spec import CARD_ATTRS, table_markup_errors, table_query_columns, unread_attrs
 from dot_apps.parser.app_viewer_scope import looks_like_viewer_token, viewer_default_type_error, viewer_token
 from dot_apps.params.model import is_valid_identifier
@@ -702,6 +709,14 @@ def _migrate_v1_in_memory(source: str) -> str:
 def parse_dot_html(source: str, _migrated: bool = False) -> tuple[DotDocument, list[CompilationError]]:
     """Parse a `.app` string into a DotDocument + list of errors."""
     errors: list[CompilationError] = []
+    for line_no, msg in find_unclosed_query_lines(source):
+        errors.append(
+            CompilationError(
+                element="query",
+                message=msg,
+                start_line=line_no,
+            )
+        )
     masked_source, query_mask = mask_query_bodies(source)
     soup = BeautifulSoup(masked_source, "html.parser")
 
@@ -1564,6 +1579,17 @@ def _extract_queries(
             )
 
         start_line = getattr(q, "sourceline", None)
+        body_start_line = start_line
+        if start_line is not None and not q.get("request"):
+            parsed_text = str(q.string if q.string is not None else (q.get_text() or ""))
+            authored = mask.authored(parsed_text)
+            raw_body = parsed_text if authored is None else authored
+            # Opening tag itself can span multiple lines (`<query\n name="x"\n>`)
+            open_tag_prefix = str(q).split(">", 1)[0]
+            open_newlines = open_tag_prefix.count("\n")
+            first_non_ws = len(raw_body) - len(raw_body.lstrip())
+            leading_newlines = raw_body[:first_non_ws].count("\n")
+            body_start_line = start_line + open_newlines + leading_newlines
         end_line: int | None = None
         if start_line is not None:
             rendered = str(q)
@@ -1589,6 +1615,7 @@ def _extract_queries(
                 skips=skips,
                 section=_scope_section_of(q),
                 start_line=start_line,
+                body_start_line=body_start_line,
                 end_line=end_line,
             )
         )
@@ -1765,6 +1792,7 @@ def _parse_node(element: Tag, path: str = "body") -> DotNode:
         attrs=attrs,
         children=children,
         text=text,
+        start_line=getattr(element, "sourceline", None),
     )
 
 
@@ -2798,30 +2826,78 @@ def _validate_on_demand_sources(node: DotNode, lazy_names: set[str], errors: lis
         _validate_on_demand_sources(child, lazy_names, errors)
 
 
+_SWALLOWED_BLOCK_TAGS = frozenset({"chart", "data-table", "kpis", "grid", "row", "tabs", "tab", "filter-bar", "section", "header", "footer"})
+
+
 def _validate_card_sources(
     node: DotNode,
     query_names: set[str],
     errors: list[CompilationError],
+    *,
+    parent_missing_source: str | None = None,
 ) -> None:
-    """Every `source=` on a card must reference a declared query."""
+    """Every `source=` on a card must reference a declared query, with accurate line numbers."""
+    before_err_count = len(errors)
     tag = node.tag
     source = node.attrs.get("source")
     node_id = node.attrs.get("id", "")
     element_ref = f"{tag}#{node_id}" if node_id else tag
+    own_missing_source: str | None = None
 
-    if source and tag in _SOURCE_TAGS:
-        if source not in query_names:
-            suggestion = get_close_matches(source, query_names, n=1, cutoff=0.6)
-            msg = f"references undefined query '{source}'"
-            if suggestion:
-                msg += f" (did you mean '{suggestion[0]}'?)"
+    # Catch missing required `source=` on data-bound cards
+    if tag in {"chart", "data-table"} and not source:
+        errors.append(
+            CompilationError(
+                element=element_ref,
+                attr="source",
+                message=f"<{tag}> is missing required `source=\"...\"` attribute naming a declared <query>.",
+                start_line=node.start_line,
+            )
+        )
+    elif tag == "kpis" and not source:
+        kpi_children = [c for c in node.children if c.tag == "kpi"]
+        if any(not c.attrs.get("source") for c in kpi_children):
             errors.append(
                 CompilationError(
                     element=element_ref,
                     attr="source",
-                    message=msg,
+                    message='<kpis> needs a `source="..."` attribute (or each child <kpi> must specify its own `source`).',
+                    start_line=node.start_line,
                 )
             )
+
+    # Catch unclosed <chart> or <data-table> tags swallowing sibling block elements
+    if tag in {"chart", "data-table"}:
+        for child in node.children:
+            if child.tag in _SWALLOWED_BLOCK_TAGS:
+                errors.append(
+                    CompilationError(
+                        element=element_ref,
+                        message=(
+                            f"Unclosed <{tag}> tag swallowed sibling <{child.tag}> — "
+                            f"close <{tag}> with `/>` or `</{tag}>`."
+                        ),
+                        start_line=node.start_line,
+                    )
+                )
+                break
+
+    if source and tag in _SOURCE_TAGS:
+        if source not in query_names:
+            own_missing_source = source
+            if not (tag == "kpi" and parent_missing_source == source):
+                suggestion = get_close_matches(source, query_names, n=1, cutoff=0.6)
+                msg = f"references undefined query '{source}'"
+                if suggestion:
+                    msg += f" (did you mean '{suggestion[0]}'?)"
+                errors.append(
+                    CompilationError(
+                        element=element_ref,
+                        attr="source",
+                        message=msg,
+                        start_line=node.start_line,
+                    )
+                )
 
     chart_type = node.attrs.get("type")
     if chart_type and tag == "chart" and chart_type not in VALID_CHART_TYPES:
@@ -3118,8 +3194,19 @@ def _validate_card_sources(
             )
         )
 
+    # Stamp node.start_line onto any errors appended for this node that lacked a line number
+    if node.start_line is not None:
+        for err in errors[before_err_count:]:
+            if err.start_line is None:
+                err.start_line = node.start_line
+
     for child in node.children:
-        _validate_card_sources(child, query_names, errors)
+        _validate_card_sources(
+            child,
+            query_names,
+            errors,
+            parent_missing_source=own_missing_source if tag == "kpis" else None,
+        )
 
 
 def _validate_tables(node: DotNode, errors: list[CompilationError]) -> None:
@@ -3127,7 +3214,7 @@ def _validate_tables(node: DotNode, errors: list[CompilationError]) -> None:
     if node.tag == "data-table":
         element = f'data-table[source="{node.attrs.get("source", "")}"]'
         for message in table_markup_errors(node):
-            errors.append(CompilationError(element=element, message=message))
+            errors.append(CompilationError(element=element, message=message, start_line=node.start_line))
         return
     for child in node.children:
         _validate_tables(child, errors)
@@ -3222,6 +3309,7 @@ def _validate_query_inputs(
                         element=f'query[name="{q.name}"]',
                         attr="inputs",
                         message=f"query '{q.name}' depends on undefined query '{inp}'",
+                        start_line=q.start_line,
                     )
                 )
 
@@ -3253,6 +3341,7 @@ def _validate_query_cycles(
                 CompilationError(
                     element=f'query[name="{q.name}"]',
                     message=f"query dependency cycle detected involving '{q.name}'",
+                    start_line=q.start_line,
                 )
             )
             break
@@ -3278,6 +3367,7 @@ def _validate_query_uses_skips(
                         element=f'query[name="{q.name}"]',
                         attr="uses",
                         message=msg,
+                        start_line=q.start_line,
                     )
                 )
         for fname in q.skips:
@@ -3287,6 +3377,7 @@ def _validate_query_uses_skips(
                         element=f'query[name="{q.name}"]',
                         attr="skips",
                         message=f"query '{q.name}' skips undeclared filter '{fname}'",
+                        start_line=q.start_line,
                     )
                 )
 

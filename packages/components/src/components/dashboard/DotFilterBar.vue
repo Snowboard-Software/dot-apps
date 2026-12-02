@@ -361,13 +361,18 @@
         </Popover>
 
         <!-- Date: single day picker -->
-        <Popover v-else-if="param.type === 'date'">
+        <Popover
+          v-else-if="param.type === 'date'"
+          :open="openState[name]"
+          @update:open="openState[name] = $event"
+        >
           <PopoverTrigger as-child>
             <button
               class="dot-filter-pill"
               v-bind="pillSelectionAttrs(name)"
               :class="{ 'dot-filter-active': isActive(name) }"
               :data-test="`filter-${name}`"
+              :aria-expanded="!!openState[name]"
             >
               <span class="dot-filter-label">{{ formatLabel(name) }}</span>
               <span class="dot-filter-value">{{ valueFor(name) || 'Pick date' }}</span>
@@ -396,13 +401,18 @@
         </Popover>
 
         <!-- Date range: two-month range calendar -->
-        <Popover v-else-if="param.type === 'date_range'">
+        <Popover
+          v-else-if="param.type === 'date_range'"
+          :open="openState[name]"
+          @update:open="openState[name] = $event"
+        >
           <PopoverTrigger as-child>
             <button
               class="dot-filter-pill"
               v-bind="pillSelectionAttrs(name)"
               :class="{ 'dot-filter-active': isActive(name) }"
               :data-test="`filter-${name}`"
+              :aria-expanded="!!openState[name]"
             >
               <span class="dot-filter-label">{{ formatLabel(name) }}</span>
               <span class="dot-filter-value">{{ formatDateRange(valueFor(name)) }}</span>
@@ -446,13 +456,18 @@
         </Popover>
 
         <!-- Month / Year picker -->
-        <Popover v-else-if="param.type === 'month'">
+        <Popover
+          v-else-if="param.type === 'month'"
+          :open="openState[name]"
+          @update:open="openState[name] = $event"
+        >
           <PopoverTrigger as-child>
             <button
               class="dot-filter-pill"
               v-bind="pillSelectionAttrs(name)"
               :class="{ 'dot-filter-active': isActive(name) }"
               :data-test="`filter-${name}`"
+              :aria-expanded="!!openState[name]"
             >
               <span class="dot-filter-label">{{ formatLabel(name) }}</span>
               <span class="dot-filter-value">{{ formatMonth(valueFor(name)) }}</span>
@@ -998,6 +1013,16 @@
       },
       handleChange(name, value) {
         this.commit(name, value)
+        const type = this.params[name]?.type
+        if (
+          type === 'select' ||
+          type === 'relative_date' ||
+          type === 'date' ||
+          type === 'month' ||
+          type === 'date_range'
+        ) {
+          this.openState[name] = false
+        }
       },
       // Off is `toggleOffValue`: a plain toggle clears, so an off chip never
       // filters to the false rows (ENG-1889).
@@ -1123,6 +1148,7 @@
         if (!range?.start || !range?.end) return
         const fmt = d => (d ? `${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}` : null)
         this.commit(name, { start: fmt(range.start), end: fmt(range.end) })
+        this.openState[name] = false
       },
       dateRangeAsCalendarValue(name) {
         // Convert {start: "YYYY-MM-DD", end: "YYYY-MM-DD"} to RangeCalendar's

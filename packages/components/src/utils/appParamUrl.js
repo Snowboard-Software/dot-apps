@@ -11,7 +11,7 @@
 const MULTI_VALUE_TYPES = new Set(['multi_select', 'searchable_multi_select'])
 // URL controls, not filters. These ride the same query string.
 // `version` is the app version being looked at (AppPage), not a filter either.
-const RESERVED_KEYS = new Set(['theme', 'refresh', 'auth_checked', 'version', 'env', '__dot_view'])
+const RESERVED_KEYS = new Set(['app', 'theme', 'refresh', 'auth_checked', 'version', 'env', '__dot_view'])
 
 function normalizeType(param) {
   return String(param?.type || '').replace(/-/g, '_')

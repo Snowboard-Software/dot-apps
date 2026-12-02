@@ -62,6 +62,7 @@ WORKDIR /app
 
 COPY pyproject.toml README.md LICENSE ./
 COPY python ./python
+RUN rm -rf ./python/dot_apps/static
 COPY --from=ui-builder /ui-dist ./python/dot_apps/static
 
 RUN if [ -n "${DOT_APPS_EXTRAS}" ]; then \

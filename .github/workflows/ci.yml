@@ -17,12 +17,17 @@ jobs:
       - name: Install malloy-engine dependencies
         working-directory: packages/malloy-engine
         run: npm ci
+      - name: Run malloy-engine tests
+        working-directory: packages/malloy-engine
+        run: npm test
       - name: Install dot-apps (Python 3.12)
         run: |
           uv venv --python 3.12 .venv
           uv pip install --python .venv/bin/python -e ".[dev]"
       - name: Run pytest suite
         run: .venv/bin/pytest -vv
+      - name: Check workspace health with dot-app doctor
+        run: .venv/bin/dot-app doctor ./examples
       - name: Validate example apps (SQL EXPLAIN + Malloy compile + Python AST)
         run: .venv/bin/dot-app validate ./examples
 

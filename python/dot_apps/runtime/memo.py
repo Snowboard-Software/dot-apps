@@ -1,7 +1,8 @@
-"""Per-query TTL memo cache (in-memory + optional SQLite persistence)."""
+"""Per-query TTL memo cache (in-memory + optional SQLite WAL persistence)."""
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -16,6 +17,8 @@ from dot_apps.parser.app_models import DatasetResult
 from dot_apps.parser.json_utils import to_jsonable
 
 _DURATION_RE = re.compile(r"^\s*(\d+)\s*(s|sec|secs|m|min|mins|h|hr|hrs|d|day|days)\s*$", re.IGNORECASE)
+_PRUNE_EVERY_WRITES = 100
+_MAX_DISK_AGE_S = 7 * 86400
 
 
 def parse_refresh_ttl(refresh: str | None, default_s: int = 300) -> int:
@@ -47,16 +50,19 @@ def make_cache_key(parts: dict[str, Any]) -> str:
 
 
 class QueryMemoCache:
-    """Thread-safe TTL cache backed by memory + optional SQLite file."""
+    """Thread-safe TTL cache backed by memory + optional SQLite WAL file."""
 
     def __init__(self, db_path: Path | None = None, max_memory_entries: int = 512):
         self._lock = threading.Lock()
         self._mem: dict[str, tuple[float, str, dict[str, Any]]] = {}
         self._max_mem = max_memory_entries
+        self._writes = 0
         self._db_path = db_path
         if db_path is not None:
             db_path.parent.mkdir(parents=True, exist_ok=True)
-            with sqlite3.connect(db_path) as con:
+            with self._connect() as con:
+                con.execute("PRAGMA journal_mode=WAL")
+                con.execute("PRAGMA synchronous=NORMAL")
                 con.execute(
                     """
                     CREATE TABLE IF NOT EXISTS query_memo (
@@ -67,6 +73,11 @@ class QueryMemoCache:
                     )
                     """
                 )
+                con.commit()
+
+    def _connect(self):
+        assert self._db_path is not None
+        return contextlib.closing(sqlite3.connect(self._db_path, timeout=5.0))
 
     def get(self, key: str, ttl_s: int) -> DatasetResult | None:
         if ttl_s <= 0:
@@ -83,27 +94,25 @@ class QueryMemoCache:
                     return res
                 self._mem.pop(key, None)
 
-        if self._db_path is not None:
-            try:
-                with sqlite3.connect(self._db_path) as con:
-                    row = con.execute(
-                        "SELECT created_ts, computed_at, payload FROM query_memo WHERE cache_key = ?",
-                        (key,),
-                    ).fetchone()
-                if row and (now - float(row[0]) <= ttl_s):
-                    payload = json.loads(row[2])
-                    res = DatasetResult.model_validate(payload)
-                    res.computed_at = row[1]
-                    res.served_from = "memo"
-                    with self._lock:
+            if self._db_path is not None:
+                try:
+                    with self._connect() as con:
+                        row = con.execute(
+                            "SELECT created_ts, computed_at, payload FROM query_memo WHERE cache_key = ?",
+                            (key,),
+                        ).fetchone()
+                    if row and (now - float(row[0]) <= ttl_s):
+                        payload = json.loads(row[2])
+                        res = DatasetResult.model_validate(payload)
+                        res.computed_at = row[1]
+                        res.served_from = "memo"
                         self._mem[key] = (float(row[0]), row[1], payload)
-                    return res
-            except Exception:
-                pass
+                        return res
+                except Exception:
+                    pass
         return None
 
     def put(self, key: str, result: DatasetResult) -> None:
-        # Never cache failed results (transient DB errors must not stick)
         if result.status != "completed":
             return
         now = time.time()
@@ -115,25 +124,30 @@ class QueryMemoCache:
                 self._mem.pop(oldest, None)
             self._mem[key] = (now, computed_at, payload)
 
-        if self._db_path is not None:
-            try:
-                with sqlite3.connect(self._db_path) as con:
-                    con.execute(
-                        """
-                        INSERT OR REPLACE INTO query_memo (cache_key, created_ts, computed_at, payload)
-                        VALUES (?, ?, ?, ?)
-                        """,
-                        (key, now, computed_at, json.dumps(payload)),
-                    )
-            except Exception:
-                pass
+            if self._db_path is not None:
+                self._writes += 1
+                try:
+                    with self._connect() as con:
+                        con.execute(
+                            """
+                            INSERT OR REPLACE INTO query_memo (cache_key, created_ts, computed_at, payload)
+                            VALUES (?, ?, ?, ?)
+                            """,
+                            (key, now, computed_at, json.dumps(payload)),
+                        )
+                        if self._writes % _PRUNE_EVERY_WRITES == 0:
+                            con.execute("DELETE FROM query_memo WHERE created_ts < ?", (now - _MAX_DISK_AGE_S,))
+                        con.commit()
+                except Exception:
+                    pass
 
     def clear(self) -> None:
         with self._lock:
             self._mem.clear()
-        if self._db_path is not None:
-            try:
-                with sqlite3.connect(self._db_path) as con:
-                    con.execute("DELETE FROM query_memo")
-            except Exception:
-                pass
+            if self._db_path is not None:
+                try:
+                    with self._connect() as con:
+                        con.execute("DELETE FROM query_memo")
+                        con.commit()
+                except Exception:
+                    pass

@@ -78,6 +78,21 @@
       order_by: actual desc
     }
   </query>
+
+  <query name="quarterly_pivot" type="malloy" model="malloy/sales.malloy">
+    run: orders -> {
+      where: ($region is null or region ? $region)
+      where: ($segment is null or segment ? $segment)
+      where: ($period is null or order_date ? $period)
+      group_by:
+        region
+        segment
+        order_month
+      aggregate:
+        actual is total_revenue
+      order_by: order_month asc
+    }
+  </query>
 </head>
 <body class="space-y-4 p-4">
   <header class="space-y-1">
@@ -115,14 +130,26 @@
            title="Revenue Mix by Product"/>
   </grid>
 
-  <data-table source="region_segment_pivot" title="Performance Hierarchy (Region → Segment → Product)"
-              group-by="region,segment,product" group-label="Account Mix" sort="actual desc" visible-rows="12">
-    <column col="actual" label="Revenue" fmt="currency" currency="USD"/>
-    <column col="target" label="Target" fmt="currency" currency="USD"/>
-    <column name="vs_target" label="vs Target" formula="actual / target - 1" fmt="percent" color-by="sign"/>
-    <column name="share" label="% Share" formula="actual / total(actual)" fmt="percent" bar/>
-    <column col="profit" label="Gross Profit" fmt="currency" currency="USD"/>
-    <column name="margin" label="Margin" formula="profit / actual" fmt="percent"/>
-  </data-table>
+  <tabs>
+    <tab label="Performance Hierarchy">
+      <data-table source="region_segment_pivot" title="Performance Hierarchy (Region → Segment → Product)"
+                  group-by="region,segment,product" group-label="Account Mix" sort="actual desc" visible-rows="12">
+        <column col="actual" label="Revenue" fmt="currency" currency="USD"/>
+        <column col="target" label="Target" fmt="currency" currency="USD"/>
+        <column name="vs_target" label="vs Target" formula="actual / target - 1" fmt="percent" color-by="sign"/>
+        <column name="share" label="% Share" formula="actual / total(actual)" fmt="percent" bar/>
+        <column col="profit" label="Gross Profit" fmt="currency" currency="USD"/>
+        <column name="margin" label="Margin" formula="profit / actual" fmt="percent"/>
+      </data-table>
+    </tab>
+    <tab label="Quarterly Pivot">
+      <data-table source="quarterly_pivot" title="Quarterly Revenue Pivot (Year → Quarter)"
+                  group-by="region,segment" group-label="Region / Segment"
+                  pivot="order_month:year, order_month:quarter" pivot-expand="all"
+                  pivot-subtotals="true" sort="actual desc" visible-rows="12">
+        <column col="actual" label="Revenue" fmt="currency" currency="USD" units="k"/>
+      </data-table>
+    </tab>
+  </tabs>
 </body>
 </html>

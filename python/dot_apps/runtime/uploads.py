@@ -50,6 +50,18 @@ class UploadStore:
         self.ttl_s = ttl_s
         self._lock = threading.Lock()
         self._records: dict[str, UploadedFileRecord] = {}
+        self._sweep_orphans()
+
+    def _sweep_orphans(self) -> None:
+        """Remove stale files left behind from previous runs."""
+        now = time.time()
+        for fp in self.base_dir.iterdir():
+            if fp.is_file():
+                try:
+                    if now - fp.stat().st_mtime > self.ttl_s:
+                        fp.unlink()
+                except OSError:
+                    pass
 
     def save(self, filename: str, content: bytes, *, owner_key: str = "anonymous") -> UploadedFileRecord:
         if len(content) > MAX_UPLOAD_BYTES:
@@ -82,6 +94,14 @@ class UploadStore:
             return None
         with self._lock:
             rec = self._records.get(uid)
+            if rec is not None and (time.time() - rec.created_at > self.ttl_s):
+                self._records.pop(uid, None)
+                try:
+                    if rec.path.exists():
+                        rec.path.unlink()
+                except OSError:
+                    pass
+                return None
         if rec is None or not rec.path.exists():
             return None
         if owner_key is not None and rec.owner_key != (owner_key or "anonymous"):

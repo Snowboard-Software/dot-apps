@@ -1,7 +1,21 @@
 <template>
   <div class="dot-shell-root" :class="{ dark: userStore.isDarkMode }">
-    <!-- Collapsible sidebar -->
-    <aside class="dot-shell-sidebar" :class="{ 'dot-shell-sidebar--collapsed': sidebarCollapsed }">
+    <!-- Mobile backdrop -->
+    <div
+      v-if="isMobile && !sidebarCollapsed"
+      class="dot-shell-backdrop"
+      aria-hidden="true"
+      @click="sidebarCollapsed = true"
+    />
+
+    <!-- Collapsible sidebar (fixed slide-over drawer on mobile) -->
+    <aside
+      class="dot-shell-sidebar"
+      :class="{
+        'dot-shell-sidebar--collapsed': sidebarCollapsed,
+        'dot-shell-sidebar--mobile': isMobile,
+      }"
+    >
       <div class="dot-shell-brand">
         <div class="dot-shell-brand-mark">
           <Icon icon="lucide:layout-dashboard" class="h-4 w-4" />
@@ -73,17 +87,26 @@
               >
                 <Icon icon="lucide:file-code" class="h-3.5 w-3.5 shrink-0 opacity-60" />
                 <span class="truncate">{{ app.title || app.id }}</span>
+                <Icon
+                  v-if="app.has_lock"
+                  icon="lucide:lock"
+                  class="dot-shell-app-lock h-3 w-3 shrink-0"
+                  title="Zero-LLM replay from sibling .app.lock"
+                />
               </a>
             </li>
           </ul>
         </div>
       </nav>
 
-      <!-- Sidebar footer (live reload status) -->
+      <!-- Sidebar footer (dev hot-reload status or self-hosted version) -->
       <div class="dot-shell-sidebar-footer">
-        <span class="dot-shell-ws-pill" :class="{ 'dot-shell-ws-pill--live': wsConnected }">
+        <span v-if="serverConfig.dev === true" class="dot-shell-ws-pill" :class="{ 'dot-shell-ws-pill--live': wsConnected }">
           <span class="dot-shell-ws-dot" />
-          {{ wsConnected ? 'Hot reload ready' : 'Standalone' }}
+          {{ wsConnected ? 'Hot reload ready' : 'Reconnecting…' }}
+        </span>
+        <span v-else class="dot-shell-ws-pill">
+          Self-hosted<template v-if="serverConfig.version"> · v{{ serverConfig.version }}</template>
         </span>
       </div>
     </aside>
@@ -105,9 +128,18 @@
           </button>
           <h1 class="dot-shell-app-title">{{ activeAppTitle || 'Dot Apps' }}</h1>
 
+          <span
+            v-if="activeAppHasLock"
+            class="dot-shell-lock-pill"
+            title="Zero-LLM replay from sibling .app.lock"
+          >
+            <Icon icon="lucide:lock" class="h-3 w-3 shrink-0" />
+            <span class="dot-shell-hide-mobile">Lockfile</span>
+          </span>
+
           <span v-if="justReloaded" class="dot-shell-reloaded-pill">
             <Icon icon="lucide:check" class="h-3 w-3" />
-            Reloaded
+            <span class="dot-shell-hide-mobile">Reloaded</span>
           </span>
         </div>
 
@@ -122,10 +154,11 @@
             class="dot-shell-btn"
             :disabled="activeState.streaming"
             title="Refresh data"
+            aria-label="Refresh data"
             @click="onManualRefresh"
           >
-            <Icon icon="lucide:refresh-cw" class="h-3.5 w-3.5" :class="{ 'animate-spin': activeState.streaming }" />
-            <span class="hidden sm:inline">Refresh</span>
+            <Icon icon="lucide:refresh-cw" class="h-3.5 w-3.5 shrink-0" :class="{ 'animate-spin': activeState.streaming }" />
+            <span class="dot-shell-hide-mobile hidden sm:inline">Refresh</span>
           </button>
 
           <a
@@ -134,10 +167,12 @@
             target="_blank"
             rel="noopener noreferrer"
             class="dot-shell-btn dot-shell-btn--primary"
+            title="Ask Dot"
+            aria-label="Ask Dot"
           >
-            <Icon icon="lucide:sparkles" class="h-3.5 w-3.5" />
-            <span>Ask Dot</span>
-            <Icon icon="lucide:external-link" class="h-3 w-3 opacity-75" />
+            <Icon icon="lucide:sparkles" class="h-3.5 w-3.5 shrink-0" />
+            <span class="dot-shell-hide-mobile">Ask Dot</span>
+            <Icon icon="lucide:external-link" class="dot-shell-hide-mobile h-3 w-3 opacity-75" />
           </a>
 
           <button
@@ -165,17 +200,52 @@
           :app-id="activeAppId"
           :base-url="baseUrl"
           :sync-url="true"
+          :show-dev-overlay="serverConfig.dev === true"
           :show-toasts="false"
-          :show-tooltip-layer="false"
           @state-change="onAppStateChange"
         />
 
         <div v-else-if="!loadingApps" class="dot-shell-empty-state">
-          <Icon icon="lucide:layout-dashboard" class="h-10 w-10 opacity-30" />
-          <h2 class="text-base font-medium">No app selected</h2>
-          <p class="max-w-sm text-center text-sm opacity-65">
-            Add a <code>.app</code> file to your project directory and it will appear here automatically.
-          </p>
+          <div class="dot-shell-starter-card">
+            <div class="dot-shell-starter-head">
+              <Icon icon="lucide:layout-dashboard" class="h-8 w-8 opacity-40" />
+              <h2 class="text-base font-semibold">No apps yet</h2>
+              <p class="max-w-md text-center text-sm opacity-65">
+                Scaffold a starter project or drop a <code>.app</code> file into your directory — it will appear here
+                automatically.
+              </p>
+            </div>
+
+            <div class="dot-shell-snippet-block">
+              <div class="dot-shell-snippet-header">
+                <span>Quick start CLI</span>
+                <button
+                  type="button"
+                  class="dot-shell-copy-btn"
+                  @click="copySnippet('cli', starterCliCommand)"
+                >
+                  <Icon :icon="copiedKey === 'cli' ? 'lucide:check' : 'lucide:copy'" class="h-3.5 w-3.5" />
+                  <span>{{ copiedKey === 'cli' ? 'Copied' : 'Copy' }}</span>
+                </button>
+              </div>
+              <pre class="dot-shell-snippet-code"><code>{{ starterCliCommand }}</code></pre>
+            </div>
+
+            <div class="dot-shell-snippet-block">
+              <div class="dot-shell-snippet-header">
+                <span>hello.app</span>
+                <button
+                  type="button"
+                  class="dot-shell-copy-btn"
+                  @click="copySnippet('app', starterAppSnippet)"
+                >
+                  <Icon :icon="copiedKey === 'app' ? 'lucide:check' : 'lucide:copy'" class="h-3.5 w-3.5" />
+                  <span>{{ copiedKey === 'app' ? 'Copied' : 'Copy' }}</span>
+                </button>
+              </div>
+              <pre class="dot-shell-snippet-code"><code>{{ starterAppSnippet }}</code></pre>
+            </div>
+          </div>
         </div>
       </main>
     </div>
@@ -199,7 +269,12 @@
   const dotAppRef = ref(null)
   const searchInputRef = ref(null)
 
-  const sidebarCollapsed = ref(false)
+  const mobileMql =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 768px)')
+      : null
+  const isMobile = ref(Boolean(mobileMql?.matches))
+  const sidebarCollapsed = ref(isMobile.value)
   const searchQuery = ref('')
   const collapsedFolders = ref({})
   const apps = ref([])
@@ -208,11 +283,43 @@
   const activeAppId = ref(null)
   const activeState = ref({
     title: '',
+    hasLock: false,
     streaming: false,
     loadingShell: false,
     dataAsOf: null,
     parseErrors: [],
   })
+
+  const copiedKey = ref('')
+  let copiedTimer = null
+  const starterCliCommand = 'dot-app init my-analytics && cd my-analytics && dot-app dev'
+  const starterAppSnippet = `<!doctype html>
+<html>
+<head>
+  <title>Revenue Overview</title>
+  <query name="monthly" type="raw-sql">
+    SELECT '2025-01' AS month, 142000 AS revenue
+    UNION ALL SELECT '2025-02', 168000
+    UNION ALL SELECT '2025-03', 195000
+  </query>
+</head>
+<body>
+  <chart type="line" source="monthly" x="month" y="revenue" fmt="currency" />
+</body>
+</html>`
+
+  async function copySnippet(key, text) {
+    try {
+      await navigator.clipboard?.writeText(text)
+      copiedKey.value = key
+      clearTimeout(copiedTimer)
+      copiedTimer = window.setTimeout(() => {
+        if (copiedKey.value === key) copiedKey.value = ''
+      }, 1800)
+    } catch {
+      /* clipboard may be unavailable in non-secure contexts */
+    }
+  }
 
   const wsConnected = ref(false)
   const justReloaded = ref(false)
@@ -224,11 +331,14 @@
   const trimmedBase = computed(() => (props.baseUrl || '').replace(/\/+$/, ''))
   const viewerEmail = computed(() => serverConfig.value?.viewer?.email || '')
 
+  const activeApp = computed(() => apps.value.find(a => a.id === activeAppId.value) || null)
+
   const activeAppTitle = computed(() => {
     if (activeState.value.title) return activeState.value.title
-    const found = apps.value.find(a => a.id === activeAppId.value)
-    return found?.title || activeAppId.value || ''
+    return activeApp.value?.title || activeAppId.value || ''
   })
+
+  const activeAppHasLock = computed(() => Boolean(activeApp.value?.has_lock || activeState.value.hasLock))
 
   const freshnessLabel = computed(() => {
     const ts = activeState.value.dataAsOf
@@ -328,6 +438,9 @@
     if (!id) return
     const changed = activeAppId.value !== id
     activeAppId.value = id
+    if (isMobile.value) {
+      sidebarCollapsed.value = true
+    }
     if (pushHistory && typeof window !== 'undefined' && window.history?.pushState) {
       const target = hrefForApp(id)
       if (window.location.pathname !== target) {
@@ -442,6 +555,15 @@
     const id = parseAppIdFromUrl()
     if (id && id !== activeAppId.value) {
       activeAppId.value = id
+    } else if (activeAppId.value) {
+      dotAppRef.value?.syncParamsFromUrl?.()
+    }
+  }
+
+  function onMobileChange(e) {
+    isMobile.value = e.matches
+    if (e.matches) {
+      sidebarCollapsed.value = true
     }
   }
 
@@ -462,21 +584,26 @@
   onMounted(async () => {
     window.addEventListener('popstate', onPopState)
     window.addEventListener('keydown', onGlobalKeydown)
+    mobileMql?.addEventListener?.('change', onMobileChange)
     const initialFromUrl = parseAppIdFromUrl()
     if (initialFromUrl) activeAppId.value = initialFromUrl
     await Promise.all([fetchConfig(), fetchApps()])
-    connectReloadSocket()
+    if (serverConfig.value.dev === true) {
+      connectReloadSocket()
+    }
   })
 
   onBeforeUnmount(() => {
     wsDisposed = true
     clearTimeout(reloadTimer)
+    clearTimeout(copiedTimer)
     clearTimeout(wsReconnectTimer)
     try {
       ws?.close()
     } catch {
       /* ignore */
     }
+    mobileMql?.removeEventListener?.('change', onMobileChange)
     window.removeEventListener('popstate', onPopState)
     window.removeEventListener('keydown', onGlobalKeydown)
   })
@@ -493,6 +620,14 @@
     font-family: Inter, system-ui, -apple-system, sans-serif;
   }
 
+  .dot-shell-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    background: rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(2px);
+  }
+
   .dot-shell-sidebar {
     width: 15.5rem;
     flex-shrink: 0;
@@ -500,7 +635,7 @@
     flex-direction: column;
     border-right: 1px solid hsl(var(--border, 20 5.9% 90%));
     background: hsl(var(--muted, 60 4.8% 95.9%) / 0.45);
-    transition: width 0.18s ease, opacity 0.18s ease;
+    transition: width 0.18s ease, transform 0.18s ease, opacity 0.18s ease;
     overflow: hidden;
   }
 
@@ -509,6 +644,45 @@
     border-right-width: 0;
     opacity: 0;
     pointer-events: none;
+  }
+
+  .dot-shell-sidebar--mobile {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 40;
+    width: min(17rem, 85vw);
+    background: hsl(var(--background, 0 0% 100%));
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+    transform: translateX(0);
+  }
+
+  .dot-shell-sidebar--mobile.dot-shell-sidebar--collapsed {
+    width: min(17rem, 85vw);
+    transform: translateX(-100%);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  @media (max-width: 768px) {
+    .dot-shell-sidebar {
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      z-index: 40;
+      width: min(17rem, 85vw);
+      background: hsl(var(--background, 0 0% 100%));
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+    }
+
+    .dot-shell-sidebar--collapsed {
+      width: min(17rem, 85vw);
+      transform: translateX(-100%);
+      opacity: 0;
+      pointer-events: none;
+    }
   }
 
   .dot-shell-brand {
@@ -655,6 +829,11 @@
     font-weight: 600;
   }
 
+  .dot-shell-app-lock {
+    margin-left: auto;
+    opacity: 0.55;
+  }
+
   .dot-shell-sidebar-footer {
     padding: 0.6rem 0.875rem;
     border-top: 1px solid hsl(var(--border, 20 5.9% 90%));
@@ -694,27 +873,51 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem;
+    gap: 0.75rem;
     padding: 0 1rem;
     border-bottom: 1px solid hsl(var(--border, 20 5.9% 90%));
     background: hsl(var(--background, 0 0% 100%));
   }
 
-  .dot-shell-topbar-left,
-  .dot-shell-topbar-right {
+  .dot-shell-topbar-left {
     display: flex;
     align-items: center;
     gap: 0.5rem;
     min-width: 0;
+    flex: 1;
+    overflow: hidden;
+  }
+
+  .dot-shell-topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
   }
 
   .dot-shell-app-title {
     margin: 0;
+    min-width: 0;
     font-size: 0.9375rem;
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .dot-shell-lock-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: 9999px;
+    border: 1px solid hsl(var(--border, 20 5.9% 90%));
+    background: hsl(var(--muted, 60 4.8% 95.9%));
+    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    font-size: 0.7rem;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .dot-shell-reloaded-pill {
@@ -820,11 +1023,97 @@
   }
 
   .dot-shell-empty-state {
-    height: 100%;
+    min-height: 100%;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 0.5rem;
+    padding: 2rem 1rem;
+  }
+
+  .dot-shell-starter-card {
+    width: 100%;
+    max-width: 34rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .dot-shell-starter-head {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .dot-shell-snippet-block {
+    border-radius: 0.625rem;
+    border: 1px solid hsl(var(--border, 20 5.9% 90%));
+    background: hsl(var(--muted, 60 4.8% 95.9%) / 0.55);
+    overflow: hidden;
+  }
+
+  .dot-shell-snippet-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.45rem 0.75rem;
+    border-bottom: 1px solid hsl(var(--border, 20 5.9% 90%));
+    font-size: 0.72rem;
+    font-weight: 600;
+    opacity: 0.75;
+  }
+
+  .dot-shell-copy-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.2rem 0.5rem;
+    border-radius: 0.35rem;
+    border: 1px solid hsl(var(--border, 20 5.9% 90%));
+    background: hsl(var(--background, 0 0% 100%));
+    color: inherit;
+    font-size: 0.7rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .dot-shell-copy-btn:hover {
+    background: hsl(var(--accent, 60 4.8% 95.9%));
+  }
+
+  .dot-shell-snippet-code {
+    margin: 0;
+    padding: 0.75rem 0.875rem;
+    overflow-x: auto;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.76rem;
+    line-height: 1.55;
+  }
+
+  @media (max-width: 640px) {
+    .dot-shell-topbar {
+      gap: 6px;
+      padding: 0 10px;
+    }
+
+    .dot-shell-topbar-left,
+    .dot-shell-topbar-right {
+      gap: 0.35rem;
+    }
+
+    .dot-shell-freshness-pill,
+    .dot-shell-hide-mobile,
+    .dot-shell-viewer-badge {
+      display: none;
+    }
+
+    .dot-shell-btn {
+      padding: 0 0.5rem;
+    }
+
+    .dot-shell-lock-pill {
+      padding: 0.2rem 0.35rem;
+    }
   }
 </style>

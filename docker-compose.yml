@@ -15,7 +15,7 @@ services:
       - ./examples:/workspace/apps:ro
     environment:
       # Warehouse / database connection secrets (referenced from connections.yaml or malloy-config.json)
-      PG_CONNECTION_STRING: ${PG_CONNECTION_STRING:-}
+      DATABASE_URL: ${DATABASE_URL:-}
       BIGQUERY_CREDENTIALS_JSON: ${BIGQUERY_CREDENTIALS_JSON:-}
       SNOWFLAKE_ACCOUNT: ${SNOWFLAKE_ACCOUNT:-}
       SNOWFLAKE_USER: ${SNOWFLAKE_USER:-}

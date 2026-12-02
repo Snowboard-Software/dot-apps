@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import threading
@@ -16,7 +17,9 @@ class AppStateStore:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        with sqlite3.connect(self.db_path) as con:
+        with self._connect() as con:
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("PRAGMA synchronous=NORMAL")
             con.execute(
                 """
                 CREATE TABLE IF NOT EXISTS app_state (
@@ -27,13 +30,18 @@ class AppStateStore:
                 )
                 """
             )
+            con.commit()
+
+    def _connect(self):
+        return contextlib.closing(sqlite3.connect(self.db_path, timeout=5.0))
 
     def get(self, app_id: str, viewer_key: str) -> dict[str, Any]:
-        with self._lock, sqlite3.connect(self.db_path) as con:
-            row = con.execute(
-                "SELECT state_json FROM app_state WHERE app_id = ? AND viewer_key = ?",
-                (app_id, viewer_key),
-            ).fetchone()
+        with self._lock:
+            with self._connect() as con:
+                row = con.execute(
+                    "SELECT state_json FROM app_state WHERE app_id = ? AND viewer_key = ?",
+                    (app_id, viewer_key),
+                ).fetchone()
         if not row:
             return {}
         try:
@@ -52,7 +60,7 @@ class AppStateStore:
             raw = json.dumps(state)
             if len(raw.encode("utf-8")) > MAX_STATE_BYTES:
                 raise ValueError(f"Saved state exceeds {MAX_STATE_BYTES} bytes limit.")
-            with sqlite3.connect(self.db_path) as con:
+            with self._connect() as con:
                 con.execute(
                     """
                     INSERT OR REPLACE INTO app_state (app_id, viewer_key, state_json)
@@ -60,4 +68,5 @@ class AppStateStore:
                     """,
                     (app_id, viewer_key, raw),
                 )
+                con.commit()
             return state

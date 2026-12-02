@@ -116,7 +116,7 @@ See [`controls.md`](./controls.md) for placing controls inline or in a side rail
 
 Place 1–2 declarative children inside `<chart>...</chart>`:
 
-- `<note at="first|last|min|max" of="col" label="Peak · {value}"/>` — point callout (or explicit `x="..." y="..."`)
+- `<note at="first|last|min|max" of="col" text="Peak · {value}"/>` — point callout (or explicit `x="..." y="..."`)
 - `<highlight at="max" of="col" label="{x}: {value}"/>` — emphasized point
 - `<ref-line at="mean|median|min|max|first|last" of="col" label="Avg · {value}"/>` — horizontal or vertical (`x="..."`) reference line
 - `<ref-band x1="2026-03-01" x2="2026-03-31" label="Promo window"/>` (or `y1`/`y2`) — shaded region

@@ -8,6 +8,7 @@
 
   <filter name="region" type="multi-select" label="Region" column="region" table="orders"/>
   <filter name="product" type="select" label="Product" column="product" table="orders"/>
+  <filter name="drill_segment" type="text"/>
 
   <query name="summary" type="raw-sql" connection="warehouse">
     SELECT
@@ -42,6 +43,7 @@
     FROM orders
     WHERE ($region IS NULL OR region IN ($region))
       AND ($product IS NULL OR product = $product)
+      AND ($drill_segment IS NULL OR $drill_segment = '' OR segment = $drill_segment)
     ORDER BY revenue DESC
     LIMIT 50
   </query>
@@ -54,7 +56,7 @@
     </p>
   </header>
 
-  <filter-bar/>
+  <filter-bar filters="region,product"/>
 
   <kpis source="summary">
     <kpi col="total_revenue" title="Revenue" fmt="currency" currency="USD"/>
@@ -68,7 +70,8 @@
       <grid cols="2">
         <chart id="portfolio-treemap" source="portfolio_tree" type="treemap"
                path="region,segment,product" y="revenue" fmt="currency" currency="USD" height="380"
-               title="Revenue Hierarchy"/>
+               title="Revenue Hierarchy"
+               subtitle="Click any tile to inspect live underlying order records from DuckDB."/>
         <chart source="region_product_heat" type="heatmap"
                x="product" y="region" value="margin_pct" fmt="percent-unit" height="380"
                title="Gross Margin % by Region & Product"/>
@@ -83,5 +86,39 @@
       </data-table>
     </tab>
   </tabs>
+
+  <script>
+    dot.tooltip('portfolio-treemap', {
+      drillLabel: 'Inspect DuckDB orders',
+      async render({ point, dot, signal }) {
+        const levels = Object.fromEntries(
+          (point.selection?.hierarchy || []).map(h => [h.column, h.value])
+        );
+        const overrides = {};
+        if (levels.region) overrides.region = [levels.region];
+        if (levels.product) overrides.product = levels.product;
+        if (levels.segment) overrides.drill_segment = levels.segment;
+
+        const res = await dot.query('region_detail', overrides, { signal });
+        return {
+          title: point.title || 'Underlying Orders',
+          description: 'Live order records queried on-demand from DuckDB.',
+          records: {
+            rows: res.rows,
+            truncated: res.truncated,
+            columns: [
+              { key: 'order_id', label: 'Order ID' },
+              { key: 'order_date', label: 'Order Date' },
+              { key: 'region', label: 'Region' },
+              { key: 'segment', label: 'Segment' },
+              { key: 'product', label: 'Product' },
+              { key: 'revenue', label: 'Revenue', fmt: 'currency', currency: 'USD' },
+              { key: 'won_deals', label: 'Won Deals', fmt: 'integer' },
+            ],
+          },
+        };
+      },
+    });
+  </script>
 </body>
 </html>

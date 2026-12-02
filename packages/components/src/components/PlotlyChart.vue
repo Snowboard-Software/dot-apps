@@ -785,21 +785,21 @@
       // chart on a dashboard) lays out once at its start and once when it settles.
       const SETTLE_MS = 150
       let last = 0
-      let trailing = null
+      this._resizeTrailing = null
       let size = ''
       this._resizeObserver = new ResizeObserver(entries => {
         const { width, height } = entries[entries.length - 1].contentRect
         // Hidden (an inactive tab) or unchanged: nothing to lay out.
         if (width < 50 || `${width}x${height}` === size) return
         size = `${width}x${height}`
-        clearTimeout(trailing)
+        clearTimeout(this._resizeTrailing)
         const quiet = Date.now() - last > SETTLE_MS
         last = Date.now()
         if (quiet) {
           this.fitToBox()
           return
         }
-        trailing = setTimeout(() => this.fitToBox(), SETTLE_MS)
+        this._resizeTrailing = setTimeout(() => this.fitToBox(), SETTLE_MS)
       })
       if (this.$refs.outerDiv) {
         this._resizeObserver.observe(this.$refs.outerDiv)
@@ -817,6 +817,7 @@
       // The card outlives this chart (an empty or failed result replaces it).
       if (this.pinCardToolbar) this.cardToolbar.pinned.value = false
       clearTimeout(this._downloadTimer)
+      clearTimeout(this._resizeTrailing)
       if (this._resizeObserver) {
         this._resizeObserver.disconnect()
       }

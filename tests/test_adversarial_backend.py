@@ -896,7 +896,7 @@ def test_cli_validate_export_and_serve_auth_env(tmp_path: Path, monkeypatch):
         captured_apps.append(app)
 
     monkeypatch.setenv("DOT_APPS_AUTH", "proxy")
-    monkeypatch.setattr("dot_apps.cli.uvicorn.run", _fake_uvicorn_run)
+    monkeypatch.setattr("uvicorn.run", _fake_uvicorn_run)
     res_serve = runner.invoke(cli, ["serve", str(rls_dir)])
     assert res_serve.exit_code == 0, res_serve.output
     assert len(captured_apps) == 1

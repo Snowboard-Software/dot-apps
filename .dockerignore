@@ -1,0 +1,8 @@
+.git
+.venv
+**/node_modules
+**/.dot-apps-cache
+.pytest_cache
+packages/components/dist-lib
+**/__pycache__
+.DS_Store

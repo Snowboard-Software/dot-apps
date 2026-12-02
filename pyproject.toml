@@ -8,6 +8,34 @@ version = "0.1.0"
 description = "Open-source, self-hostable interactive data app runtime for .app files (SQL, Malloy, Python, native BI components)"
 readme = "README.md"
 license = "MIT"
+authors = [
+    { name = "Dot / Snowboard Software" },
+]
+keywords = [
+    "bi",
+    "dashboards",
+    "data-apps",
+    "duckdb",
+    "malloy",
+    "plotly",
+    "python",
+    "semantic-layer",
+    "sql",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Web Environment",
+    "Framework :: FastAPI",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
 requires-python = ">=3.11"
 dependencies = [
     "beautifulsoup4>=4.12.0",
@@ -36,11 +64,17 @@ clickhouse = ["clickhouse-connect>=0.8.0"]
 oidc = ["authlib>=1.3.2", "itsdangerous>=2.2.0"]
 dev = ["pytest>=8.3.0", "pytest-asyncio>=0.24.0"]
 
+[project.urls]
+Homepage = "https://github.com/Snowboard-Software/dot-apps"
+Repository = "https://github.com/Snowboard-Software/dot-apps"
+Issues = "https://github.com/Snowboard-Software/dot-apps/issues"
+
 [project.scripts]
 dot-app = "dot_apps.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["python/dot_apps"]
+artifacts = ["python/dot_apps/static/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -6,11 +6,13 @@ import ast
 import hashlib
 import json
 import os
+import re
 import tempfile
+import threading
 import time
 from collections import defaultdict, deque
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait as wait_futures
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,12 +30,13 @@ from dot_apps.connectors import (
     execute_malloy,
     execute_sql,
     get_default_malloy_engine,
+    malloy_model_fingerprint,
 )
 from dot_apps.connectors.sql_executor import infer_column_type
 from dot_apps.lock import AppLock, load_app_lock, verify_lock_entry
 from dot_apps.params.adapters.malloy import insert_params as insert_malloy_params
 from dot_apps.params.model import is_valid_identifier
-from dot_apps.params.rewrite import resolve_param_values, rewrite_params
+from dot_apps.params.rewrite import referenced_param_names, resolve_param_values, rewrite_params
 from dot_apps.parser import (
     ArtifactResult,
     ColumnDef,
@@ -46,6 +49,8 @@ from dot_apps.parser import (
     parse_dot_html,
     visible_params,
 )
+from dot_apps.parser.app_parser import CHART_VIEW_BINDING_ATTRS, native_chart_alias_columns
+from dot_apps.parser.app_table_spec import table_column_problem
 from dot_apps.parser.app_viewer_scope import (
     ViewerScopeError,
     document_with_viewer_defaults,
@@ -232,13 +237,73 @@ def _synthesize_filter_options(doc: DotDocument) -> DotDocument:
     return doc
 
 
-def _collect_chart_cards(node: DotNode) -> list[DotNode]:
-    out: list[DotNode] = []
-    if node.tag == "chart":
-        out.append(node)
+def _collect_nodes(node: DotNode) -> list[DotNode]:
+    out: list[DotNode] = [node]
     for child in node.children:
-        out.extend(_collect_chart_cards(child))
+        out.extend(_collect_nodes(child))
     return out
+
+
+def _collect_chart_cards(node: DotNode) -> list[DotNode]:
+    return [n for n in _collect_nodes(node) if n.tag == "chart"]
+
+
+def _format_exc(exc: Exception) -> str:
+    if isinstance(exc, KeyError) and exc.args:
+        return str(exc.args[0])
+    return str(exc)
+
+
+def _python_emits_output(code: str) -> bool:
+    """Return True if Python query AST calls save_df, save_figure, or set_message."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return True
+    output_fns = {"save_df", "save_figure", "set_message"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            fn = node.func
+            if isinstance(fn, ast.Name) and fn.id in output_fns:
+                return True
+            if isinstance(fn, ast.Attribute) and fn.attr in output_fns:
+                return True
+    return False
+
+
+_SQL_UNGUARDED_EQ_RE = re.compile(
+    r"(?:=|!=|<>|<=?|>=?)\s*\$([a-zA-Z_][a-zA-Z0-9_]*)\b",
+    re.IGNORECASE,
+)
+
+
+def _find_unguarded_unset_sql_params(sql: str, param_defs: dict[str, DotParam]) -> list[str]:
+    """Return param names used in bare `= $p` comparisons when default is None and no NULL guard exists."""
+    skip_types = {"date_range", "relative_date", "multi_select", "searchable_multi_select", "tree", "toggle"}
+    found: list[str] = []
+    for m in _SQL_UNGUARDED_EQ_RE.finditer(sql):
+        pname = m.group(1)
+        pdef = param_defs.get(pname)
+        if pdef is None or pdef.default is not None or pdef.type in skip_types or not pdef.filterable:
+            continue
+        # Check if the query already guards `$p IS NULL` or `COALESCE($p`
+        guard_re = re.compile(
+            rf"(?:\${re.escape(pname)}\s+IS\s+NULL|\bCOALESCE\s*\(\s*\${re.escape(pname)}\b|\bIFNULL\s*\(\s*\${re.escape(pname)}\b)",
+            re.IGNORECASE,
+        )
+        if not guard_re.search(sql) and pname not in found:
+            found.append(pname)
+    return found
+
+
+@dataclass
+class _ParsedCacheEntry:
+    mtime_ns: int
+    size: int
+    entry: AppEntry
+    source: str
+    document: DotDocument
+    parse_errors: list[CompilationError]
 
 
 def _resolve_cache_dir(base_dir: Path, explicit: Path | None) -> Path:
@@ -296,6 +361,7 @@ class AppRuntimeEngine:
         self.apps_root = apps_root.resolve()
         self.base_dir = self.apps_root.parent if self.apps_root.is_file() else self.apps_root
         self.connections_path = connections_path
+        self._registry_lock = threading.RLock()
         self.registry = ConnectionsRegistry.load(self.base_dir, config_path=connections_path)
         self.python_sandbox: PythonSandboxMode = python_sandbox
         self.python_timeout_s = python_timeout_s
@@ -304,30 +370,120 @@ class AppRuntimeEngine:
         self.dev_mode = dev_mode
         self.malloy_engine = malloy_engine or get_default_malloy_engine()
 
+        self._parse_cache_lock = threading.Lock()
+        self._parse_cache: dict[Path, _ParsedCacheEntry] = {}
+
         cdir = _resolve_cache_dir(self.base_dir, cache_dir)
         self.cache_dir = cdir
         self.memo = QueryMemoCache(db_path=None if dev_mode else (cdir / "memo.sqlite"))
         self.uploads = UploadStore(base_dir=cdir / "uploads")
 
+    def _get_registry(self) -> ConnectionsRegistry:
+        with self._registry_lock:
+            return self.registry
+
     def reload_connections(self) -> None:
-        self.registry = ConnectionsRegistry.load(self.base_dir, config_path=self.connections_path)
+        fresh = ConnectionsRegistry.load(self.base_dir, config_path=self.connections_path)
+        with self._registry_lock:
+            self.registry = fresh
+
+    def clear_parse_cache(self) -> None:
+        with self._parse_cache_lock:
+            self._parse_cache.clear()
+
+    def _parse_file_cached(self, fp: Path) -> _ParsedCacheEntry:
+        resolved = fp.resolve()
+        st = resolved.stat()
+        mtime_ns = st.st_mtime_ns
+        size = st.st_size
+        with self._parse_cache_lock:
+            cached = self._parse_cache.get(resolved)
+            if cached is not None and cached.mtime_ns == mtime_ns and cached.size == size:
+                has_lock = Path(f"{resolved}.lock").exists()
+                if cached.entry.has_lock == has_lock:
+                    return cached
+
+        rel = resolved.relative_to(self.base_dir).as_posix()
+        app_id = rel[:-4] if rel.endswith(".app") else rel
+        folder = str(Path(rel).parent.as_posix())
+        if folder == ".":
+            folder = ""
+        try:
+            source = resolved.read_text(encoding="utf-8")
+            doc, errs = parse_dot_html(source)
+            doc = _synthesize_filter_options(doc)
+            title = doc.title or resolved.stem.replace("_", " ").replace("-", " ").title()
+            owner = doc.owner
+            refresh = doc.refresh
+        except Exception as exc:
+            source = ""
+            doc = DotDocument()
+            title = resolved.stem
+            owner = ""
+            refresh = ""
+            errs = [CompilationError(element="app", message=str(exc))]
+        entry = AppEntry(
+            app_id=app_id,
+            path=resolved,
+            rel_path=rel,
+            folder=folder,
+            title=title,
+            owner=owner,
+            refresh=refresh,
+            has_lock=Path(f"{resolved}.lock").exists(),
+            mtime=st.st_mtime,
+            parse_errors=errs,
+        )
+        parsed = _ParsedCacheEntry(
+            mtime_ns=mtime_ns,
+            size=size,
+            entry=entry,
+            source=source,
+            document=doc,
+            parse_errors=errs,
+        )
+        with self._parse_cache_lock:
+            self._parse_cache[resolved] = parsed
+        return parsed
+
+    def _resolve_app_path(self, app_id: str) -> Path:
+        cleaned = (app_id or "").strip().strip("/")
+        if not cleaned or ".." in Path(cleaned).parts:
+            raise FileNotFoundError(f"App '{app_id}' not found")
+        if self.apps_root.is_file():
+            expected_id = self.apps_root.stem
+            if cleaned == expected_id:
+                return self.apps_root
+            raise FileNotFoundError(f"App '{app_id}' not found")
+        candidate = (self.base_dir / f"{cleaned}.app").resolve()
+        if not candidate.is_relative_to(self.base_dir) or _is_ignored(candidate) or not candidate.is_file():
+            raise FileNotFoundError(f"App '{app_id}' not found")
+        return candidate
 
     def list_apps(self) -> list[AppEntry]:
-        return discover_apps(self.apps_root)
+        files: list[Path]
+        if self.apps_root.is_file() and self.apps_root.suffix == ".app":
+            files = [self.apps_root]
+        else:
+            files = [fp for fp in sorted(self.base_dir.rglob("*.app")) if not _is_ignored(fp)]
+        return [self._parse_file_cached(fp).entry for fp in files]
 
     def load_app(self, app_id: str, viewer: dict[str, Any] | None = None) -> LoadedApp:
-        entries = {e.app_id: e for e in self.list_apps()}
-        entry = entries.get(app_id)
-        if entry is None:
-            raise FileNotFoundError(f"App '{app_id}' not found")
-        source = entry.path.read_text(encoding="utf-8")
-        doc, errs = parse_dot_html(source)
-        doc = _synthesize_filter_options(doc)
+        fp = self._resolve_app_path(app_id)
+        parsed = self._parse_file_cached(fp)
+        doc = parsed.document
         has_rls = bool(source_viewer_tokens(doc.config.params))
         if has_rls:
             doc = document_with_viewer_defaults(doc, "local", viewer)
-        lock = load_app_lock(entry.path)
-        return LoadedApp(entry=entry, source=source, document=doc, parse_errors=errs, lock=lock, has_viewer_rls=has_rls)
+        lock = load_app_lock(parsed.entry.path)
+        return LoadedApp(
+            entry=parsed.entry,
+            source=parsed.source,
+            document=doc,
+            parse_errors=list(parsed.parse_errors),
+            lock=lock,
+            has_viewer_rls=has_rls,
+        )
 
     def _effective_params(
         self,
@@ -447,9 +603,10 @@ class AppRuntimeEngine:
 
         # 3. Literal SQL (`raw-sql`)
         if query.kind == "sql":
+            registry = self._get_registry()
             conn = None
             try:
-                conn = self.registry.get(query.connection)
+                conn = registry.get(query.connection)
                 dialect = dialect_for_connection(conn)
                 rendered_sql, _ = rewrite_params(
                     query.body,
@@ -473,7 +630,7 @@ class AppRuntimeEngine:
                 columns, rows, row_count, truncated = execute_sql(
                     conn,
                     rendered_sql,
-                    self.registry,
+                    registry,
                     explain_only=explain_only,
                     working_dir=loaded.entry.path.parent,
                 )
@@ -497,7 +654,7 @@ class AppRuntimeEngine:
                 return DatasetResult(
                     query_name=query.name,
                     status="failed",
-                    error=self.registry.redact_secrets(str(exc), conn=conn),
+                    error=registry.redact_secrets(_format_exc(exc), conn=conn),
                     compiled_query=query.body,
                     query_language="sql",
                     execution_time_ms=int((time.monotonic() - start) * 1000),
@@ -505,15 +662,28 @@ class AppRuntimeEngine:
 
         # 4. Literal Malloy (`type="malloy"`)
         if query.kind == "malloy":
+            registry = self._get_registry()
             conn = None
             try:
-                conn = self.registry.get(query.connection) if query.connection else None
+                conn = registry.get(query.connection) if query.connection else None
                 rendered_malloy, _ = insert_malloy_params(query.body, scoped_param_defs, scoped_values)
+                model_path_eff = query.model or doc.default_model or None
+                model_fp = (
+                    malloy_model_fingerprint(
+                        search_root=loaded.entry.path.parent,
+                        workspace_root=self.base_dir,
+                        model_path=model_path_eff,
+                        conn=conn,
+                    )
+                    if (not explain_only and ttl_s > 0)
+                    else (model_path_eff or "")
+                )
                 cache_key = make_cache_key({
                     "app": loaded.entry.app_id,
                     "q": query.name,
                     "kind": "malloy",
-                    "model": query.model or doc.default_model or "",
+                    "model": model_path_eff or "",
+                    "model_fp": model_fp,
                     "query": rendered_malloy,
                     "viewer": viewer_key,
                 })
@@ -552,7 +722,7 @@ class AppRuntimeEngine:
                 return DatasetResult(
                     query_name=query.name,
                     status="failed",
-                    error=self.registry.redact_secrets(str(exc), conn=conn),
+                    error=registry.redact_secrets(_format_exc(exc), conn=conn),
                     compiled_query=query.body,
                     query_language="malloy",
                     execution_time_ms=int((time.monotonic() - start) * 1000),
@@ -641,7 +811,12 @@ class AppRuntimeEngine:
                 mode=self.python_sandbox,
                 timeout_s=self.python_timeout_s,
                 env_allowlist=self.python_env_allowlist,
+                source_file=loaded.entry.rel_path,
+                start_line=query.body_start_line or query.start_line,
             )
+            if self.dev_mode and run_res.stdout and run_res.stdout.strip():
+                for line in run_res.stdout.rstrip("\n").splitlines():
+                    logger.info(f"[{loaded.entry.app_id}:{query.name}] {line}")
             elapsed_ms = int((time.monotonic() - start) * 1000)
             if not run_res.ok:
                 return DatasetResult(
@@ -723,10 +898,12 @@ class AppRuntimeEngine:
         viewer: dict[str, Any] | None = None,
         refresh: bool = False,
         only_queries: set[str] | None = None,
+        loaded: LoadedApp | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> Iterator[dict[str, Any]]:
-        """Execute query DAG in topological waves, yielding SSE-ready event dicts."""
-        loaded = self.load_app(app_id, viewer=viewer)
-        doc = loaded.document
+        """Execute query DAG dynamically as dependencies finish, yielding SSE-ready event dicts."""
+        loaded_app = loaded if loaded is not None else self.load_app(app_id, viewer=viewer)
+        doc = loaded_app.document
         ttl_s = self._ttl_for_app(doc, refresh)
 
         # Select non-on-demand queries (unless specifically requested)
@@ -748,7 +925,7 @@ class AppRuntimeEngine:
                     selected[inp] = all_by_name[inp]
                     queue_in.append(all_by_name[inp])
 
-        # Topological waves
+        # Dependency graph
         in_degree: dict[str, int] = {name: 0 for name in selected}
         dependents: dict[str, list[str]] = defaultdict(list)
         for name, q in selected.items():
@@ -761,39 +938,63 @@ class AppRuntimeEngine:
         datasets: dict[str, DatasetResult] = {}
         artifacts: dict[str, ArtifactResult] = {}
 
-        while ready:
-            wave = list(ready)
-            ready = []
-            with ThreadPoolExecutor(max_workers=min(8, max(1, len(wave)))) as pool:
-                future_map = {
-                    pool.submit(
+        if selected:
+            max_workers = min(8, max(1, len(selected)))
+            pool = ThreadPoolExecutor(max_workers=max_workers)
+            pending: dict[Future[DatasetResult], str] = {}
+            try:
+                def _submit(qname: str) -> None:
+                    fut = pool.submit(
                         self._execute_query,
-                        loaded,
-                        selected[name],
+                        loaded_app,
+                        selected[qname],
                         param_values or {},
-                        datasets,
+                        dict(datasets),
                         viewer=viewer,
                         ttl_s=ttl_s,
-                    ): name
-                    for name in wave
-                }
-                for fut in as_completed(future_map):
-                    name = future_map[fut]
-                    try:
-                        ds = fut.result()
-                    except Exception as exc:
-                        ds = DatasetResult(query_name=name, status="failed", error=str(exc))
-                    datasets[name] = ds
-                    yield {"type": "dataset", "query_name": name, "dataset": ds.model_dump(mode="json")}
+                    )
+                    pending[fut] = qname
 
-                    for art in self._build_artifacts_for_dataset(doc, ds):
-                        artifacts[art.card_id] = art
-                        yield {"type": "artifact", "card_id": art.card_id, "artifact": art.model_dump(mode="json")}
+                for qname in ready:
+                    if cancel_event is not None and cancel_event.is_set():
+                        break
+                    _submit(qname)
 
-                    for dep in dependents[name]:
-                        in_degree[dep] -= 1
-                        if in_degree[dep] == 0:
-                            ready.append(dep)
+                while pending:
+                    if cancel_event is not None and cancel_event.is_set():
+                        for fut in pending:
+                            fut.cancel()
+                        break
+                    done_futs, _ = wait_futures(
+                        pending.keys(),
+                        timeout=0.25 if cancel_event is not None else None,
+                        return_when=FIRST_COMPLETED,
+                    )
+                    for fut in done_futs:
+                        name = pending.pop(fut)
+                        try:
+                            ds = fut.result()
+                        except Exception as exc:
+                            ds = DatasetResult(query_name=name, status="failed", error=_format_exc(exc))
+                        datasets[name] = ds
+                        if cancel_event is not None and cancel_event.is_set():
+                            continue
+                        yield {"type": "dataset", "query_name": name, "dataset": ds.model_dump(mode="json")}
+
+                        for art in self._build_artifacts_for_dataset(doc, ds):
+                            artifacts[art.card_id] = art
+                            yield {"type": "artifact", "card_id": art.card_id, "artifact": art.model_dump(mode="json")}
+
+                        for dep in dependents[name]:
+                            in_degree[dep] -= 1
+                            if in_degree[dep] == 0:
+                                _submit(dep)
+            finally:
+                cancelled = cancel_event is not None and cancel_event.is_set()
+                pool.shutdown(wait=not cancelled, cancel_futures=cancelled)
+
+        if cancel_event is not None and cancel_event.is_set():
+            return
 
         # Any selected queries never scheduled are blocked by a cyclic `inputs=` dependency
         for name in selected:
@@ -849,6 +1050,7 @@ class AppRuntimeEngine:
             viewer=viewer,
             refresh=refresh or by_name[query_name].trigger == "action",
             only_queries=needed,
+            loaded=loaded,
         ):
             if ev["type"] == "dataset":
                 results[ev["query_name"]] = DatasetResult.model_validate(ev["dataset"])
@@ -882,8 +1084,43 @@ class AppRuntimeEngine:
                     )
                 )
 
-            if run_explain:
-                for q in loaded.document.queries:
+            doc = loaded.document
+            query_columns: dict[str, list[str]] = {}
+
+            for q in doc.queries:
+                if q.kind == "sql":
+                    scoped_defs = visible_params(doc.config.params, q.section)
+                    for pname in _find_unguarded_unset_sql_params(q.body, scoped_defs):
+                        issues.append(
+                            ValidationIssue(
+                                app_id=entry.app_id,
+                                path=entry.rel_path,
+                                severity="warning",
+                                message=(
+                                    f"Query '{q.name}' compares against `${pname}` without a NULL guard and "
+                                    f"filter '{pname}' has no default; when unset it evaluates to `= NULL` (0 rows). "
+                                    f"Guard with `(${pname} IS NULL OR col = ${pname})` or set `default=`."
+                                ),
+                                line=q.start_line,
+                                query=q.name,
+                            )
+                        )
+                elif q.kind == "python":
+                    if not _python_emits_output(q.body):
+                        issues.append(
+                            ValidationIssue(
+                                app_id=entry.app_id,
+                                path=entry.rel_path,
+                                severity="warning",
+                                message=(
+                                    f"Python query '{q.name}' never calls save_df(), save_figure(), or set_message()."
+                                ),
+                                line=q.start_line,
+                                query=q.name,
+                            )
+                        )
+
+                if run_explain:
                     res = self._execute_query(
                         loaded,
                         q,
@@ -902,4 +1139,219 @@ class AppRuntimeEngine:
                                 query=q.name,
                             )
                         )
+                    elif res.columns:
+                        query_columns[q.name] = [c.name for c in res.columns]
+
+            # Card column-binding checks against real query schemas (DuckDB DESCRIBE, Malloy /compile, inline data)
+            all_nodes = _collect_nodes(doc.body)
+            if query_columns:
+                self._validate_card_columns(entry, all_nodes, query_columns, issues)
+
+            # Unused filter check (warnings only)
+            self._validate_unused_filters(entry, loaded, all_nodes, issues)
+
         return issues
+
+    def _validate_card_columns(
+        self,
+        entry: AppEntry,
+        nodes: list[DotNode],
+        query_columns: dict[str, list[str]],
+        issues: list[ValidationIssue],
+    ) -> None:
+        nested_kpis: set[int] = set()
+
+        def _check_kpi(kpi_node: DotNode, parent_src: str = "", fallback_line: int | None = None) -> None:
+            src = (kpi_node.attrs.get("source") or parent_src).strip()
+            cols = query_columns.get(src)
+            if not cols:
+                return
+            cols_lower = {c.lower() for c in cols}
+            shown = ", ".join(cols[:20])
+            for attr in ("col", "delta-col"):
+                cname = (kpi_node.attrs.get(attr) or "").strip()
+                if cname and cname.lower() not in cols_lower:
+                    issues.append(
+                        ValidationIssue(
+                            app_id=entry.app_id,
+                            path=entry.rel_path,
+                            severity="error",
+                            message=(
+                                f"<{kpi_node.tag} {attr}=\"{cname}\"> on source=\"{src}\" not found. "
+                                f"Query returns: {shown}."
+                            ),
+                            line=kpi_node.start_line or fallback_line,
+                            query=src,
+                        )
+                    )
+            spark_src = (kpi_node.attrs.get("spark-source") or src).strip()
+            for spark_attr in ("spark-col", "spark-x", "spark-y", "spark-compare"):
+                spark_col = (kpi_node.attrs.get(spark_attr) or "").strip()
+                if spark_col and spark_src in query_columns:
+                    scols = {c.lower() for c in query_columns[spark_src]}
+                    if spark_col.lower() not in scols:
+                        issues.append(
+                            ValidationIssue(
+                                app_id=entry.app_id,
+                                path=entry.rel_path,
+                                severity="error",
+                                message=(
+                                    f"<{kpi_node.tag} {spark_attr}=\"{spark_col}\"> on spark-source=\"{spark_src}\" not found. "
+                                    f"Query returns: {', '.join(query_columns[spark_src][:20])}."
+                                ),
+                                line=kpi_node.start_line or fallback_line,
+                                query=spark_src,
+                            )
+                        )
+
+        for node in nodes:
+            if node.tag == "kpis":
+                parent_src = (node.attrs.get("source") or "").strip()
+                for child in node.children:
+                    if child.tag == "kpi":
+                        nested_kpis.add(id(child))
+                        _check_kpi(child, parent_src=parent_src, fallback_line=node.start_line)
+
+        for node in nodes:
+            if node.tag == "chart":
+                src = (node.attrs.get("source") or "").strip()
+                cols = query_columns.get(src)
+                if not cols:
+                    continue
+                cols_lower = {c.lower() for c in cols}
+                chart_type = (node.attrs.get("type") or "").strip().lower()
+                expected = list(native_chart_alias_columns(node.attrs))
+                if chart_type in {"kpi", "gauge"}:
+                    for a in ("col", "delta-col", "value", "target"):
+                        v = (node.attrs.get(a) or "").strip()
+                        if v and v not in expected:
+                            expected.append(v)
+                elif chart_type == "heatmap":
+                    for a in ("x", "y", "value", "size"):
+                        v = (node.attrs.get(a) or "").strip()
+                        if v and v not in expected:
+                            expected.append(v)
+                missing = [c for c in expected if c.lower() not in cols_lower]
+                if missing:
+                    shown = ", ".join(cols[:20]) + (f", +{len(cols) - 20} more" if len(cols) > 20 else "")
+                    issues.append(
+                        ValidationIssue(
+                            app_id=entry.app_id,
+                            path=entry.rel_path,
+                            severity="error",
+                            message=(
+                                f"<chart source=\"{src}\"> references missing column(s): {', '.join(missing)}. "
+                                f"Query returns: {shown}."
+                            ),
+                            line=node.start_line,
+                            query=src,
+                        )
+                    )
+            elif node.tag == "markers":
+                src = (node.attrs.get("source") or "").strip()
+                cols = query_columns.get(src)
+                if not cols:
+                    continue
+                cols_lower = {c.lower() for c in cols}
+                expected = [
+                    node.attrs[a].strip()
+                    for a in ("x", "label", "kind", "until")
+                    if (node.attrs.get(a) or "").strip()
+                ]
+                missing = [c for c in expected if c.lower() not in cols_lower]
+                if missing:
+                    shown = ", ".join(cols[:20])
+                    issues.append(
+                        ValidationIssue(
+                            app_id=entry.app_id,
+                            path=entry.rel_path,
+                            severity="error",
+                            message=(
+                                f"<markers source=\"{src}\"> references missing column(s): {', '.join(missing)}. "
+                                f"Query returns: {shown}."
+                            ),
+                            line=node.start_line,
+                            query=src,
+                        )
+                    )
+            elif node.tag == "data-table":
+                src = (node.attrs.get("source") or "").strip()
+                cols = query_columns.get(src)
+                if not cols:
+                    continue
+                prob = table_column_problem(node, cols)
+                if prob:
+                    issues.append(
+                        ValidationIssue(
+                            app_id=entry.app_id,
+                            path=entry.rel_path,
+                            severity="error",
+                            message=f"<data-table source=\"{src}\">: {prob}",
+                            line=node.start_line,
+                            query=src,
+                        )
+                    )
+            elif node.tag == "kpi" and id(node) not in nested_kpis:
+                _check_kpi(node)
+
+    def _validate_unused_filters(
+        self,
+        entry: AppEntry,
+        loaded: LoadedApp,
+        nodes: list[DotNode],
+        issues: list[ValidationIssue],
+    ) -> None:
+        doc = loaded.document
+        if not doc.config.params:
+            return
+        used: set[str] = set()
+        has_open_param_consumer = False
+        lock_by_name = loaded.lock.by_name() if loaded.lock else {}
+        for q in doc.queries:
+            if q.name.startswith(_OPTS_PREFIX):
+                continue
+            used.update(referenced_param_names(q.body))
+            if q.name in lock_by_name and lock_by_name[q.name].compiled:
+                used.update(referenced_param_names(str(lock_by_name[q.name].compiled)))
+            if q.uses:
+                for u in q.uses:
+                    used.add(u.split(":", 1)[0])
+            if q.kind == "python":
+                if not q.uses:
+                    has_open_param_consumer = True
+                for pname in doc.config.params:
+                    base = pname.split(".", 1)[-1]
+                    if re.search(rf"""['"]{re.escape(base)}['"]""", q.body):
+                        used.add(base)
+                        used.add(pname)
+            elif q.kind in {"sql_request", "dbt_sl_request"} and q.name not in lock_by_name:
+                has_open_param_consumer = True
+        for node in nodes:
+            for attr in CHART_VIEW_BINDING_ATTRS + ("view-columns", "when", "condition"):
+                val = (node.attrs.get(attr) or "").strip()
+                if val:
+                    for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", val):
+                        used.add(token)
+            if node.tag == "script" and node.text:
+                for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", node.text):
+                    used.add(token)
+            if node.text and "{{" in node.text:
+                for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", node.text):
+                    used.add(token)
+
+        for key, pdef in doc.config.params.items():
+            if not pdef.filterable:
+                continue
+            base = key.split(".", 1)[-1]
+            if base in used or key in used:
+                continue
+            if pdef.scope != "view" and has_open_param_consumer:
+                continue
+            issues.append(
+                ValidationIssue(
+                    app_id=entry.app_id,
+                    path=entry.rel_path,
+                    severity="warning",
+                    message=f"Filter '{key}' is declared but not referenced by any query or view binding.",
+                )
+            )

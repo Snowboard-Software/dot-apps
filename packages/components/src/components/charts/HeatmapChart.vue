@@ -492,8 +492,8 @@
     const noteBandH = slotHasContent(slots.default)
       ? Math.max(NOTE_BAND_MIN, ...[...noteExtents.values()].map(extent => extent.noteBandHeight || 0))
       : 0
-    const cellW = Math.max(HEATMAP.cellMin, (w - plotX - rightPad) / colCount)
-    const contentWidth = plotX + cellW * colCount + rightPad
+    let cellW = Math.max(HEATMAP.cellMin, (w - plotX - rightPad) / colCount)
+    let effRightPad = rightPad
 
     // Column labels: straight when they fit their cell, turned 45° when they
     // don't, thinned only when even a turned label has no room. Labels the
@@ -502,6 +502,31 @@
     const straightStep = labelStep(cellW)
     const fitsStraight = xWidths.filter(x => x <= cellW * straightStep - 6).length >= xReadings.length * 0.7
     const rotateX = !fitsStraight && !savedAxes.value?.category?.straight
+    if (rotateX && xReadings.length) {
+      // Turned -45° labels extend up-right from their column center; reserve
+      // bounded right padding so the rightmost header isn't truncated at the edge.
+      const maxExtraRight = Math.floor(w * 0.25)
+      for (let pass = 0; pass < 2; pass++) {
+        const step = strictX ? 1 : Math.max(1, Math.ceil(turnedStep(type.size.label) / Math.max(1, cellW)))
+        let overhang = 0
+        for (let index = 0; index < xReadings.length; index += step) {
+          const { index: xi } = xReadings[index]
+          const x = plotX + xi * cellW + cellW / 2 + 4
+          const rightEnd = x + xWidths[index] * TURN + 4
+          const edge = plotX + cellW * colCount + effRightPad
+          if (rightEnd > edge) overhang = Math.max(overhang, rightEnd - edge)
+        }
+        if (overhang <= 0) break
+        const room = Math.max(0, maxExtraRight - (effRightPad - rightPad))
+        const grow = Math.min(Math.ceil(overhang), room)
+        if (grow <= 0) break
+        const nextCellW = (w - plotX - (effRightPad + grow)) / colCount
+        if (nextCellW < HEATMAP.cellMin) break
+        effRightPad += grow
+        cellW = nextCellW
+      }
+    }
+    const contentWidth = plotX + cellW * colCount + effRightPad
     const xStep = strictX
       ? 1
       : rotateX
@@ -646,7 +671,7 @@
     // The ramp's name is drawn at 600 (`.dot-heat-legend-title`); measuring
     // it at 400 made the legend narrower than the words it stands.
     const titleW = title ? measureText(title, type.font.axisTitle) + 20 : 0
-    const legendX = contentWidth - rightPad - LEGEND_W - hiW - 8
+    const legendX = contentWidth - effRightPad - LEGEND_W - hiW - 8
     let legend = null
     if (colorRuler.value?.legend !== false && legendX - loW - 8 >= plotX) {
       legend = { x: legendX, y: plot.y + plot.h + 14, loW, title: legendX - loW - 8 - titleW >= plotX ? title : '' }

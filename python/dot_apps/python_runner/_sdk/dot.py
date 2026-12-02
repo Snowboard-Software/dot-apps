@@ -1,6 +1,6 @@
 """In-query helper SDK importable inside `<query type="python">` blocks:
 
-    from dot import params, load_df, save_df, save_figure, load_file, load_file_df, set_message
+    from dot import params, viewer, load_df, save_df, save_figure, load_file, load_file_df, set_message
 """
 
 from __future__ import annotations
@@ -17,8 +17,40 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+_ACTIVE_WORK_DIR: Path | None = None
+_DEFAULT_QUERY_NAME: str = "result"
+_UPLOAD_FILES: dict[str, dict[str, Any]] = {}
+
+# Mutable dicts updated in-place per run so `from dot import params, viewer` stays valid
+# across warm worker pool invocations.
+params: dict[str, Any] = {}
+viewer: dict[str, Any] = {}
+
+
+def _begin_run(work_dir: Path, meta: dict[str, Any]) -> None:
+    global _ACTIVE_WORK_DIR, _DEFAULT_QUERY_NAME
+    _ACTIVE_WORK_DIR = Path(work_dir)
+    _DEFAULT_QUERY_NAME = str(meta.get("query_name") or "result")
+    params.clear()
+    params.update(meta.get("params") or {})
+    viewer.clear()
+    viewer.update(meta.get("viewer") or {})
+    _UPLOAD_FILES.clear()
+    _UPLOAD_FILES.update(meta.get("uploads") or {})
+
+
+def _end_run() -> None:
+    global _ACTIVE_WORK_DIR, _DEFAULT_QUERY_NAME
+    _ACTIVE_WORK_DIR = None
+    _DEFAULT_QUERY_NAME = "result"
+    params.clear()
+    viewer.clear()
+    _UPLOAD_FILES.clear()
+
 
 def _work_dir() -> Path:
+    if _ACTIVE_WORK_DIR is not None:
+        return _ACTIVE_WORK_DIR
     return Path(os.environ["DOT_APPS_WORK_DIR"])
 
 
@@ -32,18 +64,18 @@ def _outputs_dir() -> Path:
     return d
 
 
-def _load_meta() -> dict[str, Any]:
-    meta_path = _work_dir() / "meta.json"
-    if not meta_path.exists():
-        return {}
-    return json.loads(meta_path.read_text(encoding="utf-8"))
+def _bootstrap_from_env() -> None:
+    raw_wd = os.environ.get("DOT_APPS_WORK_DIR")
+    if not raw_wd:
+        return
+    wd = Path(raw_wd)
+    meta_path = wd / "meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+    _begin_run(wd, meta)
 
 
-_META = _load_meta()
-params: dict[str, Any] = dict(_META.get("params") or {})
-viewer: dict[str, Any] = dict(_META.get("viewer") or {})
-_DEFAULT_QUERY_NAME: str = str(_META.get("query_name") or "result")
-_UPLOAD_FILES: dict[str, dict[str, Any]] = dict(_META.get("uploads") or {})
+# Cold-start compatibility (e.g. Bubblewrap mode or direct script invocation)
+_bootstrap_from_env()
 
 
 def _safe_name(name: str) -> str:
@@ -100,14 +132,25 @@ def _clean_plotly_value(value: Any) -> Any:
 
 def load_df(name: str) -> pd.DataFrame:
     """Load an upstream query's DataFrame declared in `inputs="..."`."""
-    path = _inputs_dir() / f"{_safe_name(name)}.parquet"
-    if not path.exists():
-        available = sorted(p.stem for p in _inputs_dir().glob("*.parquet"))
-        raise FileNotFoundError(
-            f"Input dataset '{name}' not found. Declare it in `inputs=\"{name}\"` on <query>. "
-            f"Available inputs: {available}"
-        )
-    return pd.read_parquet(path)
+    safe = _safe_name(name)
+    feather_path = _inputs_dir() / f"{safe}.feather"
+    if feather_path.exists():
+        return pd.read_feather(feather_path)
+    parquet_path = _inputs_dir() / f"{safe}.parquet"
+    if parquet_path.exists():
+        return pd.read_parquet(parquet_path)
+    json_path = _inputs_dir() / f"{safe}.json"
+    if json_path.exists():
+        return pd.read_json(json_path, orient="records")
+    available = sorted(
+        {p.stem for p in _inputs_dir().glob("*.feather")}
+        | {p.stem for p in _inputs_dir().glob("*.parquet")}
+        | {p.stem for p in _inputs_dir().glob("*.json")}
+    )
+    raise FileNotFoundError(
+        f"Input dataset '{name}' not found. Declare it in `inputs=\"{name}\"` on <query>. "
+        f"Available inputs: {available}"
+    )
 
 
 def save_df(df: pd.DataFrame | list[dict[str, Any]], name: str | None = None) -> None:

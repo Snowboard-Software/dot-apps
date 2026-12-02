@@ -77,7 +77,7 @@ fig.add_trace(go.Scatter(
 ))
 fig.add_trace(go.Scatter(
     x=df["month"], y=df["low"], mode="lines", line=dict(width=0),
-    fill="tonexty", fillcolor="rgba(124, 58, 237, 0.16)",
+    fill="tonexty", fillcolor="rgba(124, 58, 237, 0.22)",
     name="Confidence Band"
 ))
 fig.add_trace(go.Scatter(
@@ -87,6 +87,7 @@ fig.add_trace(go.Scatter(
 ))
 fig.update_layout(
     margin=dict(l=48, r=20, t=24, b=40),
+    xaxis=dict(nticks=8, tickangle=0),
     yaxis=dict(tickprefix="$", tickformat=",.0f"),
     legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
     hovermode="x unified",

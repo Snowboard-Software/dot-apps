@@ -985,6 +985,13 @@ async function loadQuery(runtime, entryPath, query, { restricted, sources, files
   return runner;
 }
 
+function outputFields(resultExplore) {
+  if (!resultExplore?.allFields) return [];
+  return resultExplore.allFields
+    .filter((f) => f.isAtomicField?.())
+    .map((f) => ({ name: f.name, type: f.type }));
+}
+
 export async function compile({
   files, entryPath = "index.malloy", query, secrets, cacheKey, restricted = false, sources, governed,
 }) {
@@ -992,7 +999,14 @@ export async function compile({
   try {
     const runner = await loadQuery(runtime, entryPath, query, { restricted, sources, files, secrets, governed, urlMap });
     const sql = await querySQL(runner, files, secrets);
-    return { sql };
+    let fields = [];
+    try {
+      const preparedResult = await runner.getPreparedResult();
+      fields = outputFields(preparedResult?.resultExplore);
+    } catch {
+      // Optional metadata; compile still succeeds
+    }
+    return { sql, fields };
   } finally {
     await cleanup();
   }
@@ -1006,8 +1020,9 @@ export async function run({
     const runner = await loadQuery(runtime, entryPath, query, { restricted, sources, files, secrets, governed, urlMap });
     const sql = await querySQL(runner, files, secrets);
     const result = await runner.run({ rowLimit: rowLimit ?? DEFAULT_ROW_LIMIT });
+    const fields = outputFields(result?.resultExplore);
     const rows = result.data.toJSON();
-    return { sql, rows, rowCount: rows.length };
+    return { sql, fields, rows, rowCount: rows.length };
   } finally {
     await cleanup();
   }

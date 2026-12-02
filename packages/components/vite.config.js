@@ -6,7 +6,7 @@ import { iconBundlePlugin } from './iconBundlePlugin.js'
 import postcss from './src/postcss.config.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const API_TARGET = process.env.DOT_APPS_API_URL || 'http://localhost:8050'
+const API_TARGET = process.env.DOT_APPS_API_URL || 'http://localhost:8501'
 
 export default defineConfig({
   base: '/',

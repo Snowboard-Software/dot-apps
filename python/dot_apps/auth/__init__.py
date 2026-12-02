@@ -149,7 +149,8 @@ def install_oidc_routes(app: FastAPI, config: AuthConfig) -> None:
     if not config.session_secret:
         raise RuntimeError("DOT_APPS_SESSION_SECRET must be set when auth=oidc")
 
-    app.add_middleware(SessionMiddleware, secret_key=config.session_secret, same_site="lax")
+    https_only = os.environ.get("DOT_APPS_HTTPS_ONLY", "").strip().lower() in {"1", "true", "yes"}
+    app.add_middleware(SessionMiddleware, secret_key=config.session_secret, same_site="lax", https_only=https_only)
     oauth = OAuth()
     oauth.register(
         name="oidc",

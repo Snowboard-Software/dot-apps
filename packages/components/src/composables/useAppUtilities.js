@@ -8,16 +8,17 @@
 
 let injected = false
 
-export function ensureAppUtilitiesLoaded() {
+export function ensureAppUtilitiesLoaded(baseUrl = '') {
   if (injected || typeof document === 'undefined') return
   // Survive HMR / double invocation by checking the DOM, not just the flag.
   if (document.querySelector('link[data-dot-app-utilities]')) {
     injected = true
     return
   }
+  const trimmed = String(baseUrl || '').replace(/\/+$/, '')
   const link = document.createElement('link')
   link.rel = 'stylesheet'
-  link.href = '/app-utilities.css'
+  link.href = `${trimmed}/app-utilities.css`
   link.setAttribute('data-dot-app-utilities', '')
   // Worktrees / dev servers that haven't run `bun run build:app-css` won't
   // have this file — drop the link silently instead of letting the browser

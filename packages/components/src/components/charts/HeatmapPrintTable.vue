@@ -85,10 +85,10 @@
     return {
       background: `hsl(var(${token}) / ${opacity})`,
       color:
-        opacity > 0.55
+        opacity >= 0.48
           ? negative
             ? 'hsl(var(--destructive-foreground))'
-            : 'var(--primary-btn-text, #fff)'
+            : 'hsl(var(--primary-foreground, 0 0% 100%))'
           : 'hsl(var(--foreground))',
     }
   }

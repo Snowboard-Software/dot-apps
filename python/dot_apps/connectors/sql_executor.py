@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-import os
+import atexit
+import itertools
+import re
+import threading
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -15,6 +18,58 @@ from dot_apps.parser.app_models import ColumnDef
 from dot_apps.parser.json_utils import to_jsonable
 
 DEFAULT_MAX_ROWS = 20_000
+_EXPLAIN_LINE_RE = re.compile(r"(LINE\s+\d+:\s*)(?:EXPLAIN|DESCRIBE)\s+", re.IGNORECASE)
+
+
+class _DuckDBPool:
+    """Thread-safe pool of read-only root DuckDB connections (call `.cursor()` per query).
+
+    Read-write file connections are NOT pooled so they never hold exclusive OS file locks
+    against `malloy-engine` or collide with read-only handles on the same `.duckdb` file.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._ro_conns: dict[str, duckdb.DuckDBPyConnection] = {}
+        atexit.register(self.close_all)
+
+    def cursor(self, db_path: str, read_only: bool) -> duckdb.DuckDBPyConnection:
+        if db_path == ":memory:":
+            return duckdb.connect(database=":memory:")
+        if not read_only:
+            # Release any cached RO handle for this file so DuckDB config never clashes
+            stale = None
+            with self._lock:
+                stale = self._ro_conns.pop(db_path, None)
+            if stale is not None:
+                try:
+                    stale.close()
+                except Exception:
+                    pass
+            return duckdb.connect(database=db_path, read_only=False)
+        with self._lock:
+            root = self._ro_conns.get(db_path)
+            if root is None:
+                root = duckdb.connect(database=db_path, read_only=True)
+                self._ro_conns[db_path] = root
+            return root.cursor()
+
+    def close_all(self) -> None:
+        with self._lock:
+            conns = list(self._ro_conns.values())
+            self._ro_conns.clear()
+        for con in conns:
+            try:
+                con.close()
+            except Exception:
+                pass
+
+
+_DUCKDB_POOL = _DuckDBPool()
+
+
+def close_sql_pools() -> None:
+    _DUCKDB_POOL.close_all()
 
 
 def infer_column_type(value: Any) -> str:
@@ -25,6 +80,17 @@ def infer_column_type(value: Any) -> str:
     if isinstance(value, (int, float, Decimal)):
         return "number"
     if isinstance(value, (datetime, date)):
+        return "date"
+    return "text"
+
+
+def _duckdb_type_to_col_type(raw_type: str) -> str:
+    t = (raw_type or "").upper()
+    if any(k in t for k in ("INT", "DECIMAL", "NUMERIC", "DOUBLE", "FLOAT", "REAL", "HUGEINT")):
+        return "number"
+    if "BOOL" in t:
+        return "boolean"
+    if any(k in t for k in ("DATE", "TIME", "TIMESTAMP")):
         return "date"
     return "text"
 
@@ -65,6 +131,11 @@ def dialect_for_connection(conn: ConnectionConfig) -> str:
     return mapping.get(conn.type.lower(), "postgres")
 
 
+def _clean_explain_error(exc: Exception) -> RuntimeError:
+    msg = _EXPLAIN_LINE_RE.sub(r"\1", str(exc))
+    return RuntimeError(msg)
+
+
 def execute_sql(
     conn: ConnectionConfig,
     sql: str,
@@ -101,22 +172,32 @@ def _execute_duckdb(
     if db_path != ":memory:":
         resolved = registry.resolve_path(db_path)
         db_path = str(resolved)
-    con = duckdb.connect(database=db_path, read_only=bool(conn.read_only and db_path != ":memory:"))
+    read_only = bool(conn.read_only and db_path != ":memory:")
+    cur = _DUCKDB_POOL.cursor(db_path, read_only)
     try:
-        # Allow relative Parquet/CSV reads from the app directory or workspace root
         search_dir = str((working_dir or registry.workspace_root).resolve())
-        con.execute("SET file_search_path = ?", [search_dir])
-        stmt = f"EXPLAIN {sql}" if explain_only else sql
-        cur = con.execute(stmt)
+        cur.execute("SET file_search_path = ?", [search_dir])
         if explain_only:
+            try:
+                # DESCRIBE validates syntax + schema and returns exact output column names without running full scan
+                desc_rows = cur.execute(f"DESCRIBE {sql}").fetchall()
+                cols = [ColumnDef(name=str(r[0]), type=_duckdb_type_to_col_type(str(r[1]))) for r in desc_rows]
+                return cols, [], 0, False
+            except Exception as exc:
+                # Fallback to EXPLAIN for statements DESCRIBE doesn't wrap (e.g. PRAGMA / DDL)
+                try:
+                    cur.execute(f"EXPLAIN {sql}")
+                    return [], [], 0, False
+                except Exception as exc2:
+                    raise _clean_explain_error(exc2) from exc
+        res = cur.execute(sql)
+        if res.description is None:
             return [], [], 0, False
-        if cur.description is None:
-            return [], [], 0, False
-        col_names = [d[0] for d in cur.description]
-        raw_rows = cur.fetchmany(row_limit + 1)
+        col_names = [d[0] for d in res.description]
+        raw_rows = res.fetchmany(row_limit + 1)
         return rows_from_cursor_result(col_names, raw_rows, row_limit=row_limit)
     finally:
-        con.close()
+        cur.close()
 
 
 def _execute_postgres(
@@ -143,9 +224,14 @@ def _execute_postgres(
         }
     with psycopg.connect(dsn, **kwargs) if dsn else psycopg.connect(**kwargs) as pg:
         with pg.cursor() as cur:
-            stmt = f"EXPLAIN {sql}" if explain_only else sql
-            cur.execute(stmt)
-            if explain_only or cur.description is None:
+            if explain_only:
+                try:
+                    cur.execute(f"EXPLAIN {sql}")
+                except Exception as exc:
+                    raise _clean_explain_error(exc) from exc
+                return [], [], 0, False
+            cur.execute(sql)
+            if cur.description is None:
                 return [], [], 0, False
             col_names = [d.name for d in cur.description]
             raw_rows = cur.fetchmany(row_limit + 1)
@@ -175,10 +261,11 @@ def _execute_bigquery(
     job_config = bigquery.QueryJobConfig(dry_run=explain_only, use_query_cache=True)
     job = client.query(sql, job_config=job_config)
     if explain_only:
-        return [], [], 0, False
+        cols = [ColumnDef(name=field.name, type="text") for field in (job.schema or [])]
+        return cols, [], 0, False
     result = job.result(max_results=row_limit + 1)
     col_names = [field.name for field in result.schema]
-    raw_rows = [tuple(row.values()) for row in result]
+    raw_rows = [tuple(row.values()) for row in itertools.islice(result, row_limit + 1)]
     return rows_from_cursor_result(col_names, raw_rows, row_limit=row_limit)
 
 
@@ -205,9 +292,14 @@ def _execute_snowflake(
     )
     try:
         cur = sf.cursor()
-        stmt = f"EXPLAIN {sql}" if explain_only else sql
-        cur.execute(stmt)
-        if explain_only or cur.description is None:
+        if explain_only:
+            try:
+                cur.execute(f"EXPLAIN {sql}")
+            except Exception as exc:
+                raise _clean_explain_error(exc) from exc
+            return [], [], 0, False
+        cur.execute(sql)
+        if cur.description is None:
             return [], [], 0, False
         col_names = [d[0] for d in cur.description]
         raw_rows = cur.fetchmany(row_limit + 1)
@@ -235,8 +327,12 @@ def _execute_clickhouse(
         password=conn.password or "",
         database=conn.database or "default",
     )
-    stmt = f"EXPLAIN {sql}" if explain_only else sql
-    res = client.query(stmt)
     if explain_only:
+        try:
+            client.query(f"EXPLAIN {sql}")
+        except Exception as exc:
+            raise _clean_explain_error(exc) from exc
         return [], [], 0, False
-    return rows_from_cursor_result(list(res.column_names), list(res.result_rows), row_limit=row_limit)
+    res = client.query(sql)
+    rows = list(itertools.islice(res.result_rows, row_limit + 1))
+    return rows_from_cursor_result(list(res.column_names), rows, row_limit=row_limit)

@@ -1906,7 +1906,7 @@
   .dot-ntable-edge-cue {
     position: absolute;
     top: 0;
-    z-index: 6;
+    z-index: 8;
     display: none;
     width: 20px;
     pointer-events: none;
@@ -1988,28 +1988,32 @@
   .dot-ntable .dot-ntable-table thead th {
     position: sticky;
     top: var(--dot-ntable-head-top, 0px);
-    z-index: 2;
+    z-index: 5;
+    background-color: var(--dot-ntable-bg, hsl(var(--card, 0 0% 100%)));
   }
   .dot-ntable .dot-ntable-table .dot-ntable-rowhead,
   .dot-ntable .dot-ntable-table .dot-ntable-frozen {
     position: sticky;
     left: 0;
-    z-index: 1;
+    z-index: 2;
+    background-color: var(--dot-ntable-bg, hsl(var(--card, 0 0% 100%)));
   }
   .dot-ntable .dot-ntable-table thead .dot-ntable-corner,
   .dot-ntable .dot-ntable-table thead .dot-ntable-frozen {
     left: 0;
-    z-index: 4;
+    z-index: 7;
+    background-color: var(--dot-ntable-bg, hsl(var(--card, 0 0% 100%)));
   }
   .dot-ntable .dot-ntable-table .dot-ntable-total > th,
   .dot-ntable .dot-ntable-table .dot-ntable-total > td {
     position: sticky;
     bottom: 0;
-    z-index: 1;
+    z-index: 3;
+    background-color: var(--dot-ntable-bg, hsl(var(--card, 0 0% 100%)));
   }
   .dot-ntable .dot-ntable-table .dot-ntable-total > .dot-ntable-rowhead,
   .dot-ntable .dot-ntable-table .dot-ntable-total > .dot-ntable-frozen {
-    z-index: 2;
+    z-index: 4;
   }
   /* A spacer row stands for the rows the virtual window leaves out: its height is the window's
      offset, so nothing a cell rule adds (padding, a border, a legacy `td:last-child::after
@@ -2202,11 +2206,13 @@
     white-space: normal;
     text-align: left;
   }
-  /* Once the box scrolls, the frozen labels end on a hairline; their shadow is the left edge cue. */
+  /* Once the box scrolls, the frozen labels end on a hairline with a soft edge shadow so scrolled columns slide cleanly underneath. */
   .dot-ntable-scroll--x .dot-ntable-corner,
   .dot-ntable-scroll--x .dot-ntable-rowhead,
   .dot-ntable-scroll--x .dot-ntable-frozen {
-    box-shadow: 1px 0 0 var(--dot-ntable-rule);
+    box-shadow:
+      1px 0 0 var(--dot-ntable-rule),
+      4px 0 8px -4px var(--dot-ntable-edge-shade);
   }
   .dot-ntable-rowhead {
     padding-left: calc(var(--dot-ntable-pad-x) / 2 + var(--dot-ntable-depth, 0) * var(--dot-ntable-indent)) !important;

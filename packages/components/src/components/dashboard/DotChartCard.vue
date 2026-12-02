@@ -1103,7 +1103,26 @@
         // Theme-aware font and grid colors (reactive via Pinia store, not DOM sniffing)
         const isDark = useUserStore().isDarkMode
         const fontColor = isDark ? '#e5e5e5' : '#374151'
-        const gridColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'
+        const gridColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.07)'
+
+        // Scrub Plotly Python's default white template so it never blasts white
+        // backgrounds or gridlines through dark mode.
+        if (config.layout.template?.layout) {
+          const tl = config.layout.template.layout
+          tl.plot_bgcolor = 'rgba(0,0,0,0)'
+          tl.paper_bgcolor = 'rgba(0,0,0,0)'
+          tl.font = { ...(tl.font || {}), color: fontColor }
+          for (const key of Object.keys(tl)) {
+            if (/^[xy]axis\d*$/.test(key) && tl[key] && typeof tl[key] === 'object') {
+              tl[key] = {
+                ...tl[key],
+                gridcolor: gridColor,
+                linecolor: gridColor,
+                zerolinecolor: gridColor,
+              }
+            }
+          }
+        }
 
         // Plotly picks hoverlabel bgcolor from trace contrast if only
         // layout-level is set — force per-trace too to keep dark-mode dark.
@@ -1127,15 +1146,15 @@
         // Use cached font family instead of getComputedStyle() which forces
         // a synchronous layout recalculation every time this computed runs
         config.layout.font = { ...config.layout.font, family: this.cachedFontFamily, color: fontColor }
-        if (config.layout.xaxis) {
-          config.layout.xaxis.color = fontColor
-          config.layout.xaxis.gridcolor = gridColor
-          config.layout.xaxis.zerolinecolor = gridColor
-        }
-        if (config.layout.yaxis) {
-          config.layout.yaxis.color = fontColor
-          config.layout.yaxis.gridcolor = gridColor
-          config.layout.yaxis.zerolinecolor = gridColor
+        config.layout.xaxis = config.layout.xaxis || {}
+        config.layout.yaxis = config.layout.yaxis || {}
+        for (const key of Object.keys(config.layout)) {
+          if (/^[xy]axis\d*$/.test(key) && config.layout[key] && typeof config.layout[key] === 'object') {
+            config.layout[key].color = fontColor
+            config.layout[key].gridcolor = gridColor
+            config.layout[key].zerolinecolor = gridColor
+            config.layout[key].linecolor = gridColor
+          }
         }
 
         // Force theme colorway — unless the request specifies custom colors
@@ -1152,10 +1171,12 @@
           // (`darkSeriesColor`), so a metric is one colour on every card.
           const paint = isDark ? darkSeriesColor : null
           config.layout.colorway = paint ? palette.map(paint) : palette
+          // For deterministic Plotly figures (Python save_figure), preserve
+          // author-specified trace colors/fills and only use colorway as fallback.
           // Override trace-level colors the LLM may have set: by series identity,
           // not trace index, so a metric repeating across cards can't change color
           // just because a query returned its rows in a different order.
-          if (config.data) {
+          if (!this.isDeterministicPlotly && config.data) {
             // Trace colors and donut slice colors use the same name registry.
             // Explicit colors= stays positional, as in the native chart kit.
             const shared = isSliceFamilyChart(config.data) ? null : this.sharedSeriesSlots
@@ -1344,7 +1365,7 @@
         }
       }
       this.$nextTick(this._updateFont)
-      const observed = this.$el?.closest('.min-h-screen')
+      const observed = this.$el?.closest('.dot-dashboard-canvas, .min-h-screen')
       if (observed) {
         this._fontObserver = new MutationObserver(this._updateFont)
         this._fontObserver.observe(observed, { attributes: true, attributeFilter: ['style'] })

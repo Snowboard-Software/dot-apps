@@ -1534,7 +1534,7 @@
     // The step decides the decimals, so neighbouring ticks never read alike;
     // in a locale the farthest tick (`reach`) decides the unit of them all.
     const reachOf = ticks => ticks.reduce((m, t) => Math.max(m, Math.abs(t)), 0)
-    const tickOpts = (saved, kit) => (saved ? { locale: readingStyle.value.locale } : kit)
+    const tickOpts = (saved, kit) => (saved?.number ? { locale: readingStyle.value.locale } : kit)
     const leftReach = reachOf(leftTicks)
     const rightReach = reachOf(rightTicks)
     const leftTexts = leftTicks.map(t =>

@@ -89,6 +89,32 @@ def query_body_spans(source: str) -> Iterator[tuple[int, int]]:
         pos = close_tag.start()
 
 
+def find_unclosed_query_lines(source: str) -> list[tuple[int, str]]:
+    """Return `(line_number, message)` for `<query>` tags missing their closing `</query>`."""
+    skipped = [(m.start(), m.end()) for m in _SKIP_REGION.finditer(source)]
+    issues: list[tuple[int, str]] = []
+    pos = 0
+    while (open_tag := _find_outside(_QUERY_OPEN, source, pos, skipped)) is not None:
+        pos = open_tag.end()
+        if open_tag.group().endswith("/>"):
+            continue
+        line_no = source.count("\n", 0, open_tag.start()) + 1
+        close_tag = _find_outside(_QUERY_CLOSE, source, pos, skipped)
+        if close_tag is None:
+            issues.append((line_no, "Unclosed <query> tag — missing closing </query>."))
+            break
+        body = source[pos:close_tag.start()]
+        if re.search(r"<query\b|</head\s*>|<body\b", body, re.IGNORECASE):
+            issues.append(
+                (
+                    line_no,
+                    "Unclosed <query> tag — encountered another <query>, </head>, or <body> before </query>.",
+                )
+            )
+        pos = close_tag.end()
+    return issues
+
+
 def mask_query_bodies(source: str) -> tuple[str, QueryBodyMask]:
     """Replace every `<query>…</query>` body with a token."""
     marker = _MARKER

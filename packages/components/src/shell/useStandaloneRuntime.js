@@ -26,8 +26,10 @@ function readWindowQueryObject() {
   return out
 }
 
-function writeWindowQueryObject(queryObj) {
-  if (typeof window === 'undefined' || !window.history?.replaceState) return
+const HISTORY_COALESCE_MS = 450
+
+function buildWindowTargetUrl(queryObj) {
+  if (typeof window === 'undefined') return ''
   const url = new URL(window.location.href)
   const next = new URLSearchParams()
   // Preserve shell-level query params like ?app=...
@@ -42,8 +44,39 @@ function writeWindowQueryObject(queryObj) {
     }
   }
   const qs = next.toString()
-  const target = `${url.pathname}${qs ? `?${qs}` : ''}${url.hash}`
-  window.history.replaceState(window.history.state, '', target)
+  return `${url.pathname}${qs ? `?${qs}` : ''}${url.hash}`
+}
+
+function currentWindowRelativeUrl() {
+  if (typeof window === 'undefined') return ''
+  return `${window.location.pathname}${window.location.search}${window.location.hash}`
+}
+
+function writeWindowQueryObject(queryObj, { push = false } = {}) {
+  if (typeof window === 'undefined' || !window.history) return false
+  const nextUrl = buildWindowTargetUrl(queryObj)
+  const currentUrl = currentWindowRelativeUrl()
+  if (nextUrl === currentUrl) return false
+  if (push && typeof window.history.pushState === 'function') {
+    window.history.pushState(null, '', nextUrl)
+    return true
+  }
+  if (typeof window.history.replaceState === 'function') {
+    window.history.replaceState(window.history.state, '', nextUrl)
+    return true
+  }
+  return false
+}
+
+function diffParamKeys(prev, next) {
+  const keys = new Set([...Object.keys(prev || {}), ...Object.keys(next || {})])
+  const changed = []
+  for (const k of keys) {
+    if (JSON.stringify(prev?.[k]) !== JSON.stringify(next?.[k])) {
+      changed.push(k)
+    }
+  }
+  return changed.sort().join(',')
 }
 
 /**
@@ -129,6 +162,7 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
 
   let shellAbort = null
   let streamAbort = null
+  let lastHistoryPush = { at: 0, key: null }
 
   const getBase = () => trimBase(typeof baseUrl === 'function' ? baseUrl() : baseUrl)
 
@@ -136,6 +170,7 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
   const queries = computed(() => documentAst.value?.queries || [])
   const theme = computed(() => documentAst.value?.config?.theme || {})
   const appTitle = computed(() => documentAst.value?.title || shell.value?.title || activeAppId.value || '')
+  const hasLock = computed(() => Boolean(shell.value?.has_lock))
 
   function cancelInFlight() {
     if (shellAbort) {
@@ -207,7 +242,7 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
         const json = await res.json()
         if (json?.datasets) datasets.value = { ...datasets.value, ...json.datasets }
         if (json?.artifacts) artifacts.value = { ...artifacts.value, ...json.artifacts }
-        dataAsOf.value = json?.computed_at || new Date().toISOString()
+        dataAsOf.value = json?.data_computed_at || json?.computed_at || new Date().toISOString()
         return
       }
 
@@ -269,6 +304,7 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
   async function loadApp(id, { preserveParams = false, forceRefresh = false } = {}) {
     if (!id) return
     cancelInFlight()
+    lastHistoryPush = { at: 0, key: null }
     activeAppId.value = id
     loadingShell.value = true
     runtimeError.value = null
@@ -339,10 +375,17 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
   }
 
   function updateParamValues(next) {
+    const prev = paramValues.value
+    const keySig = diffParamKeys(prev, next)
     paramValues.value = { ...next }
     if (syncUrl && documentAst.value?.config?.params) {
       const encoded = writeParamValuesToQuery(paramValues.value, documentAst.value.config.params)
-      writeWindowQueryObject(encoded)
+      const now = Date.now()
+      const withinBurst = Boolean(keySig) && keySig === lastHistoryPush.key && now - lastHistoryPush.at < HISTORY_COALESCE_MS
+      const changed = writeWindowQueryObject(encoded, { push: !withinBurst })
+      if (changed) {
+        lastHistoryPush = { at: now, key: keySig }
+      }
     }
     if (activeAppId.value) {
       streamRuntime(activeAppId.value, { paramsOverride: paramValues.value })
@@ -357,6 +400,18 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
   function reloadFromDisk() {
     if (!activeAppId.value) return
     return loadApp(activeAppId.value, { preserveParams: true, forceRefresh: true })
+  }
+
+  function syncParamsFromUrl() {
+    if (!activeAppId.value) return
+    lastHistoryPush = { at: 0, key: null }
+    if (!documentAst.value) {
+      return loadApp(activeAppId.value, { preserveParams: false })
+    }
+    const defs = documentAst.value.config?.params || {}
+    const held = syncUrl ? readParamValuesFromQuery(readWindowQueryObject(), defs) : {}
+    paramValues.value = computeParamDefaults({ document: documentAst.value }, held)
+    return streamRuntime(activeAppId.value, { forceRefresh: false })
   }
 
   async function requestDataset(name, extraParams = {}, { signal } = {}) {
@@ -391,6 +446,7 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
     queries,
     theme,
     appTitle,
+    hasLock,
     parseErrors,
     sourceLines,
     filePath,
@@ -402,6 +458,7 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
     updateParamValues,
     refresh,
     reloadFromDisk,
+    syncParamsFromUrl,
     requestDataset,
     cancelInFlight,
   }

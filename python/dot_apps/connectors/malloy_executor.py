@@ -1,13 +1,19 @@
 """Malloy query execution via the standalone Node `malloy-engine` daemon.
 
-Auto-spawns `packages/malloy-engine/src/server.js` on a loopback port when
-`MALLOY_ENGINE_URL` is not provided, so `dot-app dev` and `dot-app serve` work
-with zero manual sidecar setup.
+Features:
+  - Auto-spawns `packages/malloy-engine/src/server.js` on a loopback port when
+    `MALLOY_ENGINE_URL` is not provided.
+  - Drains subprocess stdout/stderr on daemon threads so OS 64 KB pipes never deadlock.
+  - Passes deterministic `cacheKey` so `malloy-engine` reuses compiled models & warehouse schemas.
+  - Reuses a persistent `httpx.Client` connection pool.
+  - Coerces DuckDB stringified HUGEINT/DECIMAL numeric measures using Malloy field metadata.
 """
 
 from __future__ import annotations
 
 import atexit
+import collections
+import hashlib
 import json
 import os
 import re
@@ -21,12 +27,20 @@ from typing import Any
 import httpx
 from loguru import logger
 
-from dot_apps.connectors.config import ConnectionConfig, ConnectionsRegistry
+from dot_apps.connectors.config import ConnectionConfig
 from dot_apps.connectors.sql_executor import DEFAULT_MAX_ROWS, infer_column_type
 from dot_apps.parser.app_models import ColumnDef
 from dot_apps.parser.json_utils import to_jsonable
 
 _MALLOY_ENV_SECRET_RE = re.compile(r'"env"\s*:\s*"([A-Za-z_][A-Za-z0-9_]*)"')
+_RESERVED_INPUT_RE = re.compile(r"(?:no viable alternative at input|mismatched input)\s+'([A-Za-z_][A-Za-z0-9_]*)'")
+_MALLOY_RESERVED_KEYWORDS = frozenset(
+    "all and as asc avg boolean by case cast compose condition count date day days desc distinct else end exclude "
+    "export extend false filter for from full has hour hours import in include inner internal is json last left like "
+    "max min minute minutes month months not now null number on or pick private public quarter quarters right second "
+    "seconds source sql string sum table then this timestamp timestamptz to true turtle ungrouped virtual week weeks "
+    "when with year years".split()
+)
 
 
 def _find_free_port() -> int:
@@ -40,14 +54,12 @@ def _locate_malloy_engine_script() -> Path | None:
     candidates: list[Path] = []
     if env_dir:
         candidates.append(Path(env_dir) / "src" / "server.js")
-    # Repo layout: python/dot_apps/connectors/malloy_executor.py -> packages/malloy-engine/src/server.js
     here = Path(__file__).resolve()
     for parent in here.parents:
         cand = parent / "packages" / "malloy-engine" / "src" / "server.js"
         candidates.append(cand)
         if cand.exists():
             return cand
-    # Docker standard path
     candidates.append(Path("/opt/malloy-engine/src/server.js"))
     for c in candidates:
         if c.exists():
@@ -55,15 +67,42 @@ def _locate_malloy_engine_script() -> Path | None:
     return None
 
 
+def _drain_stream(stream: Any, ring: collections.deque[str], *, is_stderr: bool) -> None:
+    try:
+        for raw in iter(stream.readline, b""):
+            line = raw.decode("utf-8", errors="replace").rstrip()
+            if line:
+                ring.append(line)
+                if is_stderr:
+                    logger.debug(f"[malloy-engine stderr] {line}")
+    except Exception:
+        pass
+    finally:
+        try:
+            stream.close()
+        except Exception:
+            pass
+
+
 class MalloyEngineManager:
-    """Manages lifecycle of a local loopback `malloy-engine` process (or external URL)."""
+    """Manages lifecycle of a local loopback `malloy-engine` process (or external URL) + HTTP pool."""
 
     def __init__(self, engine_url: str | None = None):
         self._explicit_url = (engine_url or os.environ.get("MALLOY_ENGINE_URL") or "").strip().rstrip("/")
         self._proc: subprocess.Popen[bytes] | None = None
         self._url: str | None = self._explicit_url or None
+        self._stderr_ring: collections.deque[str] = collections.deque(maxlen=40)
+        self._client: httpx.Client | None = None
         self._lock = threading.Lock()
         atexit.register(self.stop)
+
+    def _get_client(self) -> httpx.Client:
+        if self._client is None:
+            self._client = httpx.Client(
+                timeout=120.0,
+                limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+            )
+        return self._client
 
     def ensure_url(self) -> str:
         with self._lock:
@@ -84,39 +123,80 @@ class MalloyEngineManager:
                 "MALLOY_ENGINE_PORT": str(port),
                 "MALLOY_DUCKDB_ALLOW_LOCAL_FILES": os.environ.get("MALLOY_DUCKDB_ALLOW_LOCAL_FILES", "1"),
             }
-            self._proc = subprocess.Popen(
+            self._stderr_ring.clear()
+            proc = subprocess.Popen(
                 ["node", str(script)],
                 cwd=str(script.parent.parent),
                 env=env,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
+            self._proc = proc
+            if proc.stdout:
+                threading.Thread(
+                    target=_drain_stream,
+                    args=(proc.stdout, collections.deque(maxlen=10)),
+                    kwargs={"is_stderr": False},
+                    daemon=True,
+                ).start()
+            if proc.stderr:
+                threading.Thread(
+                    target=_drain_stream,
+                    args=(proc.stderr, self._stderr_ring),
+                    kwargs={"is_stderr": True},
+                    daemon=True,
+                ).start()
+
             url = f"http://127.0.0.1:{port}"
+            client = self._get_client()
             deadline = time.monotonic() + 30.0
             while time.monotonic() < deadline:
-                if self._proc.poll() is not None:
-                    stderr = (self._proc.stderr.read() if self._proc.stderr else b"").decode("utf-8", errors="replace")
-                    raise RuntimeError(f"malloy-engine exited early: {stderr[:500]}")
+                if proc.poll() is not None:
+                    stderr_tail = "\n".join(self._stderr_ring)
+                    raise RuntimeError(f"malloy-engine exited early: {stderr_tail[:500]}")
                 try:
-                    resp = httpx.get(f"{url}/health", timeout=1.0)
+                    resp = client.get(f"{url}/health", timeout=1.0)
                     if resp.status_code == 200:
                         self._url = url
                         logger.info(f"Started local malloy-engine at {url}")
                         return url
                 except Exception:
                     time.sleep(0.15)
-            self.stop()
+            self._stop_unlocked()
             raise RuntimeError("Timed out waiting for local malloy-engine to start")
 
-    def stop(self) -> None:
+    def post(self, path: str, *, json_body: dict[str, Any], headers: dict[str, str]) -> httpx.Response:
+        url = self.ensure_url()
+        with self._lock:
+            client = self._get_client()
+        return client.post(f"{url}{path}", json=json_body, headers=headers)
+
+    def _stop_unlocked(self) -> None:
         proc = self._proc
         self._proc = None
+        if not self._explicit_url:
+            self._url = None
         if proc and proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 proc.kill()
+                try:
+                    proc.wait(timeout=1)
+                except Exception:
+                    pass
+        if self._client is not None:
+            try:
+                self._client.close()
+            except Exception:
+                pass
+            self._client = None
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stop_unlocked()
 
 
 _DEFAULT_ENGINE = MalloyEngineManager()
@@ -129,6 +209,45 @@ def get_default_malloy_engine() -> MalloyEngineManager:
 def _is_within_any(candidate: Path, allowed_roots: list[Path]) -> bool:
     resolved = candidate.resolve()
     return any(resolved.is_relative_to(r.resolve()) for r in allowed_roots)
+
+
+def _format_malloy_error(raw_error: str) -> str:
+    msg = str(raw_error or "Malloy query execution failed")
+    m = _RESERVED_INPUT_RE.search(msg)
+    if m and m.group(1).lower() in _MALLOY_RESERVED_KEYWORDS:
+        kw = m.group(1)
+        msg = f"{msg}\nHint: '{kw}' is a reserved keyword in Malloy — quote it with backticks (e.g. `{kw}`)."
+    return msg
+
+
+def _coerce_malloy_value(value: Any, field_type: str | None) -> Any:
+    """Coerce DuckDB stringified HUGEINT/DECIMAL values when Malloy declares the field as `number`."""
+    if value is None:
+        return None
+    if field_type == "number" and isinstance(value, str):
+        s = value.strip()
+        if s:
+            try:
+                if "." not in s and "e" not in s.lower():
+                    return int(s)
+                f = float(s)
+                if f == f and abs(f) != float("inf"):
+                    return f
+            except (ValueError, OverflowError):
+                pass
+    return to_jsonable(value)
+
+
+def _malloy_type_to_col_type(mtype: str | None, sample: Any) -> str:
+    if mtype == "number":
+        return "number"
+    if mtype in {"date", "timestamp"}:
+        return "date"
+    if mtype == "boolean":
+        return "boolean"
+    if mtype == "string":
+        return "text"
+    return infer_column_type(sample)
 
 
 def _collect_malloy_files(
@@ -151,13 +270,17 @@ def _collect_malloy_files(
     roots.append(search_resolved)
     if (search_resolved / "malloy").is_dir():
         roots.append((search_resolved / "malloy").resolve())
+    if (search_resolved / "models").is_dir():
+        roots.append((search_resolved / "models").resolve())
     if ws_resolved != search_resolved:
         roots.append(ws_resolved)
         if (ws_resolved / "malloy").is_dir():
             roots.append((ws_resolved / "malloy").resolve())
+        if (ws_resolved / "models").is_dir():
+            roots.append((ws_resolved / "models").resolve())
 
     model_root = search_resolved
-    entry_path = "index.malloy"
+    entry_path: str | None = None
     if model_path:
         raw_model_p = Path(model_path)
         if raw_model_p.is_absolute():
@@ -180,8 +303,6 @@ def _collect_malloy_files(
                 found_candidate = candidate
                 found_base = search_resolved.parent.resolve()
         if found_candidate is not None and found_base is not None:
-            # If the model sits inside a subdirectory that has its own malloy-config.json,
-            # anchor model_root at that subdirectory so relative paths in malloy-config.json resolve cleanly.
             if (found_candidate.parent / "malloy-config.json").exists():
                 model_root = found_candidate.parent.resolve()
             elif found_candidate.is_relative_to(found_base):
@@ -191,8 +312,13 @@ def _collect_malloy_files(
             entry_path = found_candidate.relative_to(model_root).as_posix()
         else:
             if escaped or ".." in raw_model_p.parts:
-                raise ValueError(f"Malloy model path '{model_path}' escapes the workspace root.")
-            entry_path = model_path
+                raise ValueError(
+                    f"Malloy model path '{model_path}' escapes the workspace root ({ws_resolved}). "
+                    "Keep models inside the served directory or configure `model_dir` in connections.yaml."
+                )
+            raise FileNotFoundError(
+                f"Malloy model file '{model_path}' not found under {search_resolved}."
+            )
     else:
         for base in roots:
             if (base / "index.malloy").exists():
@@ -204,6 +330,11 @@ def _collect_malloy_files(
                 model_root = base.resolve()
                 entry_path = malloy_files[0].relative_to(model_root).as_posix()
                 break
+        if entry_path is None:
+            raise FileNotFoundError(
+                f"No Malloy model specified (add `model=\"path/to/model.malloy\"` or `<meta name=\"model\">`) "
+                f"and no .malloy files found under {search_resolved}."
+            )
 
     files: dict[str, str] = {}
     for ext in ("*.malloy", "*.malloynb", "malloy-config.json"):
@@ -215,7 +346,6 @@ def _collect_malloy_files(
             rel = fp.relative_to(model_root).as_posix()
             files[rel] = fp.read_text(encoding="utf-8")
 
-    # Auto-generate default DuckDB malloy-config.json pointing at model_root if missing
     if "malloy-config.json" not in files:
         if conn and conn.config_file:
             cfg_p = Path(conn.config_file)
@@ -234,7 +364,6 @@ def _collect_malloy_files(
         }
         files["malloy-config.json"] = json.dumps(default_cfg, indent=2)
     else:
-        # Resolve relative workingDirectory in duckdb config so DuckDB finds CSV/Parquet files
         try:
             parsed_cfg = json.loads(files["malloy-config.json"])
             for cdef in (parsed_cfg.get("connections") or {}).values():
@@ -251,7 +380,6 @@ def _collect_malloy_files(
         except Exception:
             pass
 
-    # Extract secrets referenced by `{"env": "NAME"}` from current env + connection secrets
     secrets: dict[str, str] = {}
     if conn and conn.secrets:
         secrets.update(conn.secrets)
@@ -260,6 +388,37 @@ def _collect_malloy_files(
             secrets[var_name] = os.environ[var_name]
 
     return files, entry_path, secrets
+
+
+def _model_cache_key(entry_path: str, files: dict[str, str]) -> str:
+    h = hashlib.sha256()
+    h.update(entry_path.encode("utf-8"))
+    for k in sorted(files.keys()):
+        h.update(b"\0")
+        h.update(k.encode("utf-8"))
+        h.update(b"\0")
+        h.update(files[k].encode("utf-8"))
+    return h.hexdigest()[:32]
+
+
+def malloy_model_fingerprint(
+    *,
+    search_root: Path,
+    workspace_root: Path | None = None,
+    model_path: str | None = None,
+    conn: ConnectionConfig | None = None,
+) -> str:
+    """Content hash of `.malloy` & `malloy-config.json` files for production memo invalidation."""
+    try:
+        files, entry_path, _ = _collect_malloy_files(
+            search_root,
+            model_path,
+            conn,
+            workspace_root=workspace_root,
+        )
+        return _model_cache_key(entry_path, files)
+    except Exception:
+        return model_path or ""
 
 
 def execute_malloy(
@@ -275,7 +434,6 @@ def execute_malloy(
 ) -> tuple[list[ColumnDef], list[dict[str, Any]], int, bool, str | None]:
     """Compile or run a Malloy query; returns (columns, rows, row_count, truncated, warehouse_sql)."""
     mgr = engine or _DEFAULT_ENGINE
-    url = mgr.ensure_url()
     files, entry_path, secrets = _collect_malloy_files(
         search_root,
         model_path,
@@ -294,11 +452,12 @@ def execute_malloy(
         "entryPath": entry_path,
         "query": query,
         "secrets": secrets,
+        "cacheKey": _model_cache_key(entry_path, files),
     }
     if not compile_only:
         payload["rowLimit"] = row_limit + 1
 
-    resp = httpx.post(f"{url}{endpoint}", json=payload, headers=headers, timeout=120.0)
+    resp = mgr.post(endpoint, json_body=payload, headers=headers)
     if resp.status_code >= 400:
         err_detail = f"Malloy engine returned HTTP {resp.status_code}"
         try:
@@ -307,20 +466,26 @@ def execute_malloy(
                 err_detail = str(err_body["error"])
         except Exception:
             pass
-        raise RuntimeError(err_detail)
+        raise RuntimeError(_format_malloy_error(err_detail))
     data = resp.json()
     if not data.get("ok"):
-        raise RuntimeError(data.get("error") or "Malloy query execution failed")
+        raise RuntimeError(_format_malloy_error(data.get("error") or "Malloy query execution failed"))
 
     warehouse_sql = data.get("sql")
+    field_types: dict[str, str] = {
+        str(f["name"]): str(f.get("type") or "")
+        for f in (data.get("fields") or [])
+        if isinstance(f, dict) and f.get("name")
+    }
     if compile_only:
-        return [], [], 0, False, warehouse_sql
+        cols = [ColumnDef(name=n, type=_malloy_type_to_col_type(t, None)) for n, t in field_types.items()]
+        return cols, [], 0, False, warehouse_sql
 
     raw_rows = data.get("rows") or []
     truncated = len(raw_rows) > row_limit
     sliced = raw_rows[:row_limit]
     dict_rows: list[dict[str, Any]] = []
-    col_order: list[str] = []
+    col_order: list[str] = list(field_types.keys())
     sample_values: dict[str, Any] = {}
     for r in sliced:
         if not isinstance(r, dict):
@@ -329,11 +494,14 @@ def execute_malloy(
         for k, v in r.items():
             if k not in col_order:
                 col_order.append(k)
-            val = to_jsonable(v)
+            val = _coerce_malloy_value(v, field_types.get(k))
             rec[k] = val
             if k not in sample_values and val is not None:
-                sample_values[k] = v
+                sample_values[k] = val
         dict_rows.append(rec)
 
-    columns = [ColumnDef(name=c, type=infer_column_type(sample_values.get(c))) for c in col_order]
+    columns = [
+        ColumnDef(name=c, type=_malloy_type_to_col_type(field_types.get(c), sample_values.get(c)))
+        for c in col_order
+    ]
     return columns, dict_rows, len(dict_rows), truncated, warehouse_sql

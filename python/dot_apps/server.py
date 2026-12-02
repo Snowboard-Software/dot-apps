@@ -6,6 +6,7 @@ import asyncio
 import json
 import mimetypes
 import os
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -16,16 +17,50 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
 from pydantic import BaseModel, Field
+from starlette.middleware.gzip import GZipMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from dot_apps import __version__
 from dot_apps.auth import AuthConfig, install_oidc_routes, resolve_viewer, viewer_owner_key
+from dot_apps.connectors import close_sql_pools
 from dot_apps.parser.app_viewer_scope import ViewerScopeError
 from dot_apps.parser.json_utils import to_jsonable
+from dot_apps.python_runner import shutdown_python_pool
 from dot_apps.runtime import AppRuntimeEngine
 from dot_apps.runtime.uploads import MAX_UPLOAD_BYTES
 from dot_apps.state import AppStateStore
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+_PRECOMPRESSED_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".woff2", ".gz", ".br", ".zip"})
+
+
+class _NonSSEGZipMiddleware:
+    """Apply GZip compression to responses >= 1 KiB while bypassing SSE streams and precompressed binaries."""
+
+    def __init__(self, app: ASGIApp, minimum_size: int = 1024) -> None:
+        self._app = app
+        self._gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            raw_path = str(scope.get("path", "")).rstrip("/")
+            ext = Path(raw_path).suffix.lower()
+            if not raw_path.endswith("/runtime/stream") and ext not in _PRECOMPRESSED_EXTS:
+                await self._gzip(scope, receive, send)
+                return
+        await self._app(scope, receive, send)
+
+
+class _ImmutableStaticFiles(StaticFiles):
+    """StaticFiles with long-lived immutable caching for content-hashed Vite `/assets/*`."""
+
+    async def get_response(self, path: str, scope: Scope):
+        resp = await super().get_response(path, scope)
+        if resp.status_code == 200:
+            resp.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+        return resp
 
 
 class RuntimeRequest(BaseModel):
@@ -101,15 +136,34 @@ def create_app(
                     await watch_task
                 except asyncio.CancelledError:
                     pass
+            try:
+                engine.malloy_engine.stop()
+            except Exception:
+                pass
+            try:
+                shutdown_python_pool()
+            except Exception:
+                pass
+            try:
+                close_sql_pools()
+            except Exception:
+                pass
 
     app = FastAPI(title="Dot Apps", version=__version__, lifespan=lifespan)
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    cors_env = (os.environ.get("DOT_APPS_CORS_ORIGINS") or "").strip()
+    if cors_env:
+        cors_origins = [o.strip() for o in cors_env.split(",") if o.strip()]
+    else:
+        cors_origins = ["*"] if auth.mode == "none" else []
+    if cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=cors_origins,
+            allow_credentials=False,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+    app.add_middleware(_NonSSEGZipMiddleware, minimum_size=1024)
     install_oidc_routes(app, auth)
 
     def _viewer(request: Request) -> dict[str, Any] | None:
@@ -141,7 +195,7 @@ def create_app(
     @app.get("/api/apps")
     async def api_list_apps(request: Request) -> dict[str, Any]:
         _viewer(request)
-        entries = engine.list_apps()
+        entries = await asyncio.to_thread(engine.list_apps)
         return {
             "apps": [
                 {
@@ -163,7 +217,7 @@ def create_app(
     async def api_app_shell(app_id: str, request: Request) -> dict[str, Any]:
         viewer = _viewer(request)
         try:
-            loaded = engine.load_app(app_id, viewer=viewer)
+            loaded = await asyncio.to_thread(engine.load_app, app_id, viewer=viewer)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ViewerScopeError as exc:
@@ -186,7 +240,7 @@ def create_app(
         viewer = _viewer(request)
         # Validate existence/RLS before starting stream so HTTP status is accurate
         try:
-            engine.load_app(app_id, viewer=viewer)
+            loaded = await asyncio.to_thread(engine.load_app, app_id, viewer=viewer)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ViewerScopeError as exc:
@@ -195,6 +249,14 @@ def create_app(
         async def _event_gen():
             queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
             loop = asyncio.get_running_loop()
+            cancel_event = threading.Event()
+
+            def _enqueue(item: dict[str, Any] | None) -> None:
+                if not loop.is_closed():
+                    try:
+                        loop.call_soon_threadsafe(queue.put_nowait, item)
+                    except RuntimeError:
+                        pass
 
             def _produce() -> None:
                 try:
@@ -203,16 +265,20 @@ def create_app(
                         param_values=body.params,
                         viewer=viewer,
                         refresh=body.should_refresh,
+                        loaded=loaded,
+                        cancel_event=cancel_event,
                     ):
-                        loop.call_soon_threadsafe(queue.put_nowait, ev)
+                        if cancel_event.is_set():
+                            break
+                        _enqueue(ev)
                 except Exception as exc:
-                    safe_err = engine.registry.redact_secrets(str(exc))
-                    loop.call_soon_threadsafe(queue.put_nowait, {"type": "error", "error": safe_err})
+                    if not cancel_event.is_set():
+                        safe_err = engine._get_registry().redact_secrets(str(exc))
+                        _enqueue({"type": "error", "error": safe_err})
                 finally:
-                    loop.call_soon_threadsafe(queue.put_nowait, None)
+                    _enqueue(None)
 
-            producer = asyncio.to_thread(_produce)
-            task = asyncio.create_task(producer)
+            task = asyncio.create_task(asyncio.to_thread(_produce))
             try:
                 while True:
                     ev = await queue.get()
@@ -220,6 +286,7 @@ def create_app(
                         break
                     yield f"data: {json.dumps(to_jsonable(ev), allow_nan=False)}\n\n"
             finally:
+                cancel_event.set()
                 await task
 
         return StreamingResponse(
@@ -232,7 +299,7 @@ def create_app(
     async def api_app_runtime(app_id: str, body: RuntimeRequest, request: Request) -> dict[str, Any]:
         viewer = _viewer(request)
         try:
-            engine.load_app(app_id, viewer=viewer)
+            loaded = await asyncio.to_thread(engine.load_app, app_id, viewer=viewer)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ViewerScopeError as exc:
@@ -248,6 +315,7 @@ def create_app(
                     param_values=body.params,
                     viewer=viewer,
                     refresh=body.should_refresh,
+                    loaded=loaded,
                 )
             )
         ):
@@ -328,7 +396,7 @@ def create_app(
     async def api_upload_file(app_id: str, request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
         viewer = _viewer(request)
         try:
-            engine.load_app(app_id, viewer=viewer)
+            await asyncio.to_thread(engine.load_app, app_id, viewer=viewer)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ViewerScopeError as exc:
@@ -348,7 +416,8 @@ def create_app(
             chunks.append(chunk)
         content = b"".join(chunks)
         try:
-            rec = engine.uploads.save(
+            rec = await asyncio.to_thread(
+                engine.uploads.save,
                 file.filename or "upload.csv",
                 content,
                 owner_key=_viewer_key(viewer),
@@ -361,24 +430,26 @@ def create_app(
     async def api_get_state(app_id: str, request: Request) -> dict[str, Any]:
         viewer = _viewer(request)
         try:
-            engine.load_app(app_id, viewer=viewer)
+            await asyncio.to_thread(engine.load_app, app_id, viewer=viewer)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ViewerScopeError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
-        return {"state": state_store.get(app_id, _viewer_key(viewer))}
+        state = await asyncio.to_thread(state_store.get, app_id, _viewer_key(viewer))
+        return {"state": state}
 
     @app.post("/api/apps/{app_id:path}/state")
     async def api_set_state(app_id: str, body: StateUpdateRequest, request: Request) -> dict[str, Any]:
         viewer = _viewer(request)
         try:
-            engine.load_app(app_id, viewer=viewer)
+            await asyncio.to_thread(engine.load_app, app_id, viewer=viewer)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ViewerScopeError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         try:
-            state = state_store.update(
+            state = await asyncio.to_thread(
+                state_store.update,
                 app_id,
                 _viewer_key(viewer),
                 key=body.key,
@@ -392,7 +463,7 @@ def create_app(
     @app.get("/api/apps/{app_id:path}/assets/{asset_path:path}")
     async def api_app_asset(app_id: str, asset_path: str, request: Request) -> FileResponse:
         viewer = _viewer(request)
-        entries = {e.app_id: e for e in engine.list_apps()}
+        entries = {e.app_id: e for e in await asyncio.to_thread(engine.list_apps)}
         resolved_app_id = app_id
         resolved_asset_path = asset_path
         entry = entries.get(resolved_app_id)
@@ -409,7 +480,7 @@ def create_app(
         if entry is None:
             raise HTTPException(status_code=404, detail="App not found")
         try:
-            engine.load_app(resolved_app_id, viewer=viewer)
+            await asyncio.to_thread(engine.load_app, resolved_app_id, viewer=viewer)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ViewerScopeError as exc:
@@ -421,18 +492,21 @@ def create_app(
         media_type, _ = mimetypes.guess_type(str(target))
         return FileResponse(target, media_type=media_type or "application/octet-stream")
 
-    @app.websocket("/ws/reload")
-    async def ws_reload(ws: WebSocket) -> None:
-        await reload_hub.connect(ws)
-        try:
-            while True:
-                await ws.receive_text()
-        except WebSocketDisconnect:
-            reload_hub.disconnect(ws)
+    if engine.dev_mode:
+        @app.websocket("/ws/reload")
+        async def ws_reload(ws: WebSocket) -> None:
+            await reload_hub.connect(ws)
+            try:
+                while True:
+                    await ws.receive_text()
+            except WebSocketDisconnect:
+                pass
+            finally:
+                reload_hub.disconnect(ws)
 
     # Serve prebuilt static SPA if available
     if (spa_dir / "assets").is_dir():
-        app.mount("/assets", StaticFiles(directory=str(spa_dir / "assets")), name="spa-assets")
+        app.mount("/assets", _ImmutableStaticFiles(directory=str(spa_dir / "assets")), name="spa-assets")
 
     @app.get("/{full_path:path}", response_model=None)
     async def serve_spa(full_path: str):
@@ -440,10 +514,11 @@ def create_app(
             return JSONResponse({"detail": "Not found"}, status_code=404)
         direct = (spa_dir / full_path).resolve()
         if full_path and direct.is_relative_to(spa_dir) and direct.is_file():
-            return FileResponse(direct)
+            headers = {"Cache-Control": "public, max-age=86400"} if direct.name == "app-utilities.css" else None
+            return FileResponse(direct, headers=headers)
         index_html = spa_dir / "index.html"
         if index_html.exists():
-            return FileResponse(index_html)
+            return FileResponse(index_html, headers={"Cache-Control": "no-cache"})
         return HTMLResponse(
             "<h1>Dot Apps</h1><p>UI bundle not built yet. Run <code>bun run build</code> in <code>packages/components</code>.</p>",
             status_code=200,
@@ -469,6 +544,7 @@ async def _watch_workspace(engine: AppRuntimeEngine, hub: _ReloadHub) -> None:
             if p.suffix.lower() in exts:
                 relevant.append(p.name)
         if relevant:
+            engine.clear_parse_cache()
             engine.memo.clear()
             if any(name.startswith("connections.") for name in relevant):
                 engine.reload_connections()

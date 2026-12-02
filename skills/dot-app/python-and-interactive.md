@@ -14,22 +14,34 @@
 Inside `<query type="python">`, import helpers from `dot`:
 
 ```python
-from dot import params, load_df, save_df, save_figure, load_file
+from dot import (
+    params,
+    viewer,
+    load_df,
+    save_df,
+    save_figure,
+    load_file,
+    load_file_df,
+    set_message,
+)
 ```
 
 | Helper | Signature & Behavior |
 |---|---|
 | `params` | `dict[str, Any]` of current filter values (typed: `int`/`float` for numbers/sliders, `list[str]` for multi-select, `bool` for toggle, `str`/date for dates, `None` when unset). |
+| `viewer` | `dict[str, Any]` describing the signed-in viewer (`email`, `groups`, `attributes`) when auth or dev RLS env vars are configured; `{}` when anonymous. |
 | `load_df(name)` | Returns a `pandas.DataFrame` from an upstream query listed in `inputs="..."`. |
-| `save_df(df)` | Publishes a `pandas.DataFrame` as this query's tabular result (consumed by `<kpis>`, `<chart>`, `<data-table>`, `{{q.col}}`, or downstream Python queries). |
-| `save_figure(fig)` | Publishes a Plotly `Figure` (or `dict` with `data`/`layout`) rendered by `<chart type="plotly" source="..."/>`. |
-| `load_file(param_name)` | Returns a local file path (or `None` if no file uploaded) for a `<filter name="..." type="file">`. |
+| `save_df(df, name=None)` | Publishes a `pandas.DataFrame` (or list of dicts) as this query's tabular result (consumed by `<kpis>`, `<chart>`, `<data-table>`, `{{q.col}}`, or downstream Python queries). |
+| `save_figure(fig, name=None)` | Publishes a Plotly `Figure` (or `dict` with `data`/`layout`) rendered by `<chart type="plotly" source="..."/>`. |
+| `load_file(param_name)` | Returns a local `pathlib.Path` (or `None` if no file uploaded) for a `<filter name="..." type="file">`. |
+| `load_file_df(param_name)` | Convenience helper that reads an uploaded CSV, Parquet, JSON, or Excel `<filter type="file">` directly into a `pandas.DataFrame` (returns an empty DataFrame when unset). |
+| `set_message(message)` | Attaches a user-facing status/confirmation message rendered as a toast in the UI (especially for `trigger="action"` button queries). |
 
 ### Critical Attributes on `<query type="python">`
 
 - **`uses="p1,p2"`**: List every `<filter>` name this Python query reads from `params` so the runtime knows to re-execute it when those controls change.
 - **`inputs="q1,q2"`**: List every upstream `<query>` name loaded via `load_df(...)` so the DAG executes them first.
-- **`trigger="action"`**: Do not run automatically on page load or filter changes; run only when a `<button action="query_name">` is clicked (or `dot.action("query_name")` is called).
+- **`trigger="action"`**: Do not run automatically on page load or filter changes; run only when a `<button action="query_name">` is clicked. Use `set_message("...")` to surface confirmation feedback as a toast (do not interpolate `{{action_query.col}}` in body HTML).
 
 ### Always Guard Empty DataFrames
 
@@ -188,7 +200,7 @@ save_df(pd.DataFrame([{
 
 ## Example 3: Explicit Actions (`trigger="action"` + `<button action="...">`)
 
-Use `trigger="action"` for side effects, expensive batch recomputations, or write-backs so they run **only** when the user clicks the button — never on load or filter tweak:
+Use `trigger="action"` for side effects, expensive batch recomputations, or write-backs so they run **only** when the user clicks the button — never on load or filter tweak. Call `set_message(...)` to display a confirmation toast in the UI:
 
 ```html
 <head>
@@ -198,24 +210,22 @@ Use `trigger="action"` for side effects, expensive batch recomputations, or writ
   <query name="save_scenario" type="python" trigger="action"
          uses="scenario_name,discount_pct">
 import datetime as dt
-import pandas as pd
-from dot import params, save_df
+from dot import params, viewer, set_message
 
 # Perform side effect (e.g., write to DuckDB/Postgres or call webhook)
-save_df(pd.DataFrame([{
-    "status": f"Saved '{params.get('scenario_name')}' ({params.get('discount_pct')}%) at {dt.datetime.utcnow():%H:%M UTC}"
-}]))
+actor = viewer.get("email") or "local user"
+set_message(
+    f"Saved '{params.get('scenario_name')}' ({params.get('discount_pct')}%) "
+    f"by {actor} at {dt.datetime.now(dt.timezone.utc):%H:%M UTC}."
+)
   </query>
 </head>
 <body class="space-y-4 p-4">
   <filter-bar/>
-  <div class="flex items-center gap-3">
-    <button action="save_scenario" class="px-4 py-2 rounded-lg bg-primary text-white text-sm font-medium">
-      Save scenario
-    </button>
-    <span class="text-sm text-gray-500">{{save_scenario.status}}</span>
-  </div>
+  <button action="save_scenario" class="px-4 py-2 rounded-lg bg-primary text-white text-sm font-medium">
+    Save scenario
+  </button>
 </body>
 ```
 
-> **Production security note**: Deploy with `--python-sandbox=bwrap` (Linux Bubblewrap isolation) or `--no-python` if serving untrusted `.app` files.
+> **Production security note**: Deploy with `--python-sandbox=bwrap` (Linux Bubblewrap isolation) or `--no-python` if serving untrusted `.app` files. By default `<query type="python">` runs in a stripped environment that never leaks warehouse secrets; pass `--python-env VAR_NAME` (repeatable) to explicitly allowlist safe env vars.

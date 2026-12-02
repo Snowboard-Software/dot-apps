@@ -10,28 +10,45 @@ Build interactive BI dashboards, data apps, what-if simulators, and analytical t
 ## Quickstart & Local Workflow
 
 ```bash
-# Start local dev server with instant hot-reload on .app and .malloy edits
-dot-app dev ./apps
+# Scaffold a starter workspace (connections.yaml, sample DuckDB/Malloy/Python app)
+dot-app init ./my-workspace
+
+# Check Python, Node/malloy-engine, connections.yaml, and workspace health
+dot-app doctor ./my-workspace
+
+# Print installed version
+dot-app --version
+
+# Start local dev server with instant hot-reload on .app and .malloy edits (--open launches browser)
+dot-app dev ./my-workspace --open
+
+# Allowlist specific env vars for <query type="python"> (repeatable; other secrets stay stripped)
+dot-app dev ./my-workspace --python-env MY_FEATURE_FLAG
 
 # Validate syntax, bindings, SQL/Malloy compilation, and query schemas (CI-friendly)
-dot-app validate ./apps
+dot-app validate ./my-workspace
 
 # Serve in production
-dot-app serve ./apps --host 0.0.0.0 --port 8501
+dot-app serve ./my-workspace --host 0.0.0.0 --port 8501 --python-env PUBLIC_API_BASE
 ```
 
 ### Project Layout
 
+Keep `connections.yaml`, `models/`, and `.app` files inside the served root so relative paths stay self-contained when running `dot-app dev .` or `dot-app validate .`:
+
 ```text
 my-workspace/
-├── connections.yaml          # Warehouse & DuckDB connections for raw-sql queries
-├── malloy-config.json        # Connection config for .malloy semantic models
+├── connections.yaml          # Warehouse & DuckDB connections for raw-sql & malloy queries
+├── data/
+│   └── sales.duckdb          # Local DuckDB database (optional)
 ├── models/
+│   ├── malloy-config.json    # Connection config for .malloy semantic models
 │   └── sales.malloy          # Shared Malloy sources, joins, dimensions & measures
-└── apps/
-    ├── sales.app             # Declarative dashboard (SQL / Malloy / Python)
-    └── what_if.app           # Interactive Python simulator + Plotly charts
+├── sales.app                 # Declarative dashboard (SQL / Malloy / Python)
+└── what_if.app               # Interactive Python simulator + Plotly charts
 ```
+
+> If you organize `.app` files inside an `apps/` subdirectory with a sibling `models/` directory, `../models/sales.malloy` also works when `connections.yaml` sets `model_dir: models` or you run `dot-app dev .` / `dot-app validate .` from the workspace root.
 
 ### `connections.yaml`
 
@@ -47,7 +64,7 @@ connections:
 
   pg_prod:
     type: postgres
-    dsn: ${PG_CONNECTION_STRING}
+    dsn: ${DATABASE_URL}
 
   bq_analytics:
     type: bigquery
@@ -72,7 +89,7 @@ connections:
     database: events
 ```
 
-Set a file-level default connection in `<head>` with `<meta name="connection" content="warehouse"/>` (and default Malloy model with `<meta name="model" content="../models/sales.malloy"/>`).
+Set a file-level default connection in `<head>` with `<meta name="connection" content="warehouse"/>` (and default Malloy model with `<meta name="model" content="models/sales.malloy"/>`).
 
 ---
 
@@ -219,7 +236,7 @@ An `.app` file is standard HTML with declarative tags:
    - `<meta name="connection" content="...">`: Default SQL connection from `connections.yaml`.
    - `<meta name="model" content="...">`: Default `.malloy` file path (relative to the `.app` file).
    - `<meta name="auto-cross-filter" content="false">`: Optional opt-out from dropdown cross-filtering.
-   - `<theme>`: Visual theme (`color`, `base`, `space`, `radius`, `font`, `card-style`, `title-size`).
+   - `<theme>`: Visual theme (`color`, `base`, `space`, `style`, `radius`, `font`, `card-style`, `title-size`).
    - `<filter>`: App-wide filter or view control declarations.
    - `<query>`: Data queries (`raw-sql`, `malloy`, `python`, `data`).
    - `<style>`, `<link rel="stylesheet">`, `<script src>`: Custom CSS and libraries.
@@ -244,7 +261,7 @@ In standalone `dot-apps`, every query is **deterministic and literal** — no LL
 Common `<query>` attributes:
 - `name` *(required)*: Unique identifier referenced by `source=` on cards and `inputs=` on Python queries.
 - `on-demand="true"`: Skips initial load; runs only when invoked via `dot.query(...)` or `<button action="...">`.
-- `trigger="action"`: Implies `on-demand="true"`; executes only when explicitly triggered by `<button action="name">` or `dot.action("name")`.
+- `trigger="action"`: Implies `on-demand="true"`; executes only when explicitly triggered by `<button action="name">` (call `set_message(...)` in Python to show a confirmation toast).
 - `uses` / `skips`: Explicitly declare which `<filter>` parameters a Python query reads (`uses="growth_rate,horizon"`).
 
 ### Literal SQL Parameter Idioms (Contract A)
@@ -329,6 +346,7 @@ Best practices:
 | `color` | Hex primary (e.g. `#E8960A`, `#0EA5E9`, `#22C55E`, `#8B5CF6`, `#F43F5E`, `#14B8A6`) | `#E8960A` |
 | `base` | `stone`, `neutral`, `zinc`, `slate`, `gray` | `stone` |
 | `space` | `1` (compact) to `5` (airy) | `3` |
+| `style` | Legacy named spacing preset (`Nova`, `Vega`, `Maia`, `Lyra`, `Mira`); prefer `space="1..5"` on new apps | *(none)* |
 | `radius` | `0` to `1.0` (rem) | `0.5` |
 | `font` | `Inter`, `IBM Plex Serif`, `IBM Plex Mono` | `Inter` |
 | `card-style` | `filled`, `bordered`, `transparent` | `filled` |
@@ -362,5 +380,5 @@ Read the relevant reference before authoring specialized features:
 - [`tables.md`](./tables.md) — Flat tables, `group-by` hierarchies, `pivot` matrices, formulas (`total()`, `parent()`, `rank()`), links, status tones, and styling tokens.
 - [`controls.md`](./controls.md) — Data filters, `scope="view"` controls, `view-*` bindings on native charts & tables, `<control for>`, `<section scope="filters">`, and `type="tree"`.
 - [`malloy.md`](./malloy.md) — Literal `<query type="malloy">`, `malloy-config.json`, Malloy `$param` idioms, relative dates, and dropdown options from Malloy sources.
-- [`python-and-interactive.md`](./python-and-interactive.md) — `<query type="python">`, `from dot import params, load_df, save_df, save_figure, load_file`, `<chart type="plotly">`, `<filter type="file">`, and `<button action="...">`.
+- [`python-and-interactive.md`](./python-and-interactive.md) — `<query type="python">`, `from dot import params, viewer, load_df, save_df, save_figure, load_file, load_file_df, set_message`, `<chart type="plotly">`, `<filter type="file">`, and `<button action="...">`.
 - [`scripts.md`](./scripts.md) — `<script>` blocks, `dot.data()`, `dot.onData()`, `dot.tooltip()` hover previews & nested drills, `dot.set()`/`dot.onChange()`, and `dot.store`.

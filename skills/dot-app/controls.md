@@ -45,7 +45,12 @@ For static/historical datasets whose newest rows are months old, prefer a fixed 
 View controls never re-query the backend. Bind them to native `<chart>` elements with `view-*`, to `<data-table>` with `view-columns`, or read them in `<script>` via `dot.state()` / `dot.onChange()`.
 
 ```html
+<!doctype html>
+<html lang="en">
 <head>
+  <title>Regional Sales View Controls</title>
+  <meta name="connection" content="warehouse"/>
+
   <filter name="scale"  type="segmented" scope="view" options="Linear,Log" default="Linear"
           disabled-when="basis!=Raw"/>
   <filter name="window" type="segmented" scope="view" options="3M,6M,1Y,All" default="All"/>
@@ -54,6 +59,26 @@ View controls never re-query the backend. Bind them to native `<chart>` elements
   <filter name="series" type="pills"     scope="view" options="North,South,East,West"
           default="North,South,East,West"/>
   <filter name="metric" type="segmented" scope="view" options="Revenue,Units" default="Revenue"/>
+
+  <query name="daily_sales" type="raw-sql">
+    SELECT
+      CAST(order_date AS DATE) AS day,
+      region,
+      SUM(revenue) AS revenue
+    FROM orders
+    GROUP BY 1, 2
+    ORDER BY 1, 2
+  </query>
+
+  <query name="summary" type="raw-sql">
+    SELECT
+      region,
+      SUM(revenue) AS revenue,
+      SUM(units) AS units
+    FROM orders
+    GROUP BY 1
+    ORDER BY revenue DESC
+  </query>
 </head>
 <body class="space-y-4 p-4">
   <filter-bar/>
@@ -69,6 +94,7 @@ View controls never re-query the backend. Bind them to native `<chart>` elements
     <column col="units" name="Units" label="Units" fmt="integer"/>
   </data-table>
 </body>
+</html>
 ```
 
 | Binding | Target | Behavior |
