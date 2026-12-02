@@ -2,7 +2,7 @@
   "name": "@getdot/app-components",
   "version": "0.1.0",
   "description": "Standalone Dot Apps native component library and SPA viewer shell",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "main": "./dist-lib/dot-app-components.js",
   "module": "./dist-lib/dot-app-components.js",
   "exports": {

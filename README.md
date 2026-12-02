@@ -1,7 +1,7 @@
 # Dot Apps (`dot-apps`)
 
 [![CI](https://github.com/Snowboard-Software/dot-apps/actions/workflows/ci.yml/badge.svg)](https://github.com/Snowboard-Software/dot-apps/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776ab.svg)](https://www.python.org/)
 [![Node 20+ (optional for Malloy)](https://img.shields.io/badge/node-20%2B%20optional%20for%20Malloy-339933.svg)](https://nodejs.org/)
 
@@ -117,12 +117,12 @@ Press **`I`** (or click the telemetry pill in the header) to inspect the live DA
 | Capability | Streamlit | Dot Apps (`.app`) |
 | --- | --- | --- |
 | **Execution model & view transforms** | Every widget interaction re-runs the entire Python script top-to-bottom | Declarative query DAG runs only affected queries in parallel over SSE; `scope="view"` controls (log/linear scale, smoothing, rebase 100, % change) transform data instantly in the browser with **zero server roundtrips** |
-| **Shared semantic layer** | DIY SQL strings & metric glue duplicated across scripts | Native `<query type="malloy">` with parameter binding and bundled MIT `malloy-engine` — define business logic once in `.malloy`, reuse across every app and Dot Cloud |
+| **Shared semantic layer** | DIY SQL strings & metric glue duplicated across scripts | Native `<query type="malloy">` with parameter binding and bundled `malloy-engine` — define business logic once in `.malloy`, reuse across every app and Dot Cloud |
 | **Python security boundary** | App code executes inside the web server process with full host env & DB secrets | `<query type="python">` runs in a persistent warm worker pool (~5–90ms updates) with warehouse credentials stripped by default (`--python-env` allowlist), plus optional Linux `bwrap` isolation or `--no-python` |
 | **Row-level security & auth** | DIY or commercial enterprise tier | Built-in `--auth proxy` (Cloudflare Access, GCP IAP, OAuth2-Proxy) and `--auth oidc` map viewer identity to `${user_email}` / `${attr.*}` RLS defaults with per-viewer cache and upload isolation |
 | **Authoring & diffability** | Imperative Python scripts with boilerplate chart layout code | Clean single-file declarative HTML diffable in Git, with 13+ native SVG/Vue charts, hierarchical `group-by` & `pivot` tables, KPI sparklines, and unified light/dark themes |
 | **Lockfiles & AI handoff** | No deterministic lock format for AI-generated reports | Full `.app` + `.app.lock` deterministic offline replay (`dot-app lock`) + context-aware **Ask Dot** handoff |
-| **Open-source contributions** | External PRs currently paused upstream | **MIT licensed** and open to community issues and pull requests |
+| **Open-source contributions** | External PRs currently paused upstream | **Apache 2.0 licensed** and open to community issues and pull requests |
 
 ---
 
@@ -320,4 +320,4 @@ import "@getdot/app-components/style.css";
 - **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, test suites, and PR guidelines.
 - **Security:** See [SECURITY.md](SECURITY.md) for vulnerability reporting and security boundaries.
 - **Changelog:** See [CHANGELOG.md](CHANGELOG.md) for release history.
-- **License:** MIT — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **License:** Apache 2.0 — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

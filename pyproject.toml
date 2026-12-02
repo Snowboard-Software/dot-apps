@@ -7,7 +7,7 @@ name = "dot-apps"
 version = "0.1.0"
 description = "Open-source, self-hostable interactive data app runtime for .app files (SQL, Malloy, Python, native BI components)"
 readme = "README.md"
-license = "MIT"
+license = "Apache-2.0"
 authors = [
     { name = "Dot / Snowboard Software" },
 ]
@@ -28,7 +28,7 @@ classifiers = [
     "Framework :: FastAPI",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
+    "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",

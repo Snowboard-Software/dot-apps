@@ -598,7 +598,7 @@
               </div>
               <div class="dot-shell-about-row">
                 <dt>License</dt>
-                <dd>MIT Open Source</dd>
+                <dd>Apache 2.0 Open Source</dd>
               </div>
             </dl>
           </div>

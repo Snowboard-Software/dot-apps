@@ -39,7 +39,7 @@ Dot Apps (`dot-apps`) incorporates and depends on open-source software. Below ar
 ## D3 (`d3-color`, `d3-format`, `d3-hierarchy`, `d3-shape`, `d3-time-format`)
 
 - **Repository:** https://github.com/d3/d3
-- **License:** ISC License (MIT-compatible permissive license)
+- **License:** ISC License (permissive open-source license)
 - **Usage:** Treemap layout, SVG path generators, color spaces, and numeric/time formatting in native charts.
 
 ---

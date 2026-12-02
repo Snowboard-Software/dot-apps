@@ -11,7 +11,7 @@ dot-apps/
 ├── python/dot_apps/          # FastAPI runtime, CLI, parser, SQL/Malloy/Python executors, auth/RLS
 ├── packages/
 │   ├── components/           # @getdot/app-components (Vue 3 BI components & SPA viewer shell)
-│   └── malloy-engine/        # Bundled MIT Node.js Malloy compile/execute engine
+│   └── malloy-engine/        # Bundled Node.js Malloy compile/execute engine
 ├── examples/                 # 4-app showcase workspace (Malloy, DuckDB SQL, Python, Dot Cloud lock)
 ├── skills/dot-app/           # Coding-agent authoring skill for .app files
 ├── vscode-extension/         # VS Code / Cursor syntax highlighting & snippets

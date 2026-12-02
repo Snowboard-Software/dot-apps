@@ -4,7 +4,7 @@
   "description": "Syntax highlighting, embedded SQL/Malloy/Python/JSON support, and authoring snippets for Dot Apps (.app) files.",
   "version": "0.1.0",
   "publisher": "getdot",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "engines": {
     "vscode": "^1.85.0"
   },
