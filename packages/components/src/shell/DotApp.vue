@@ -86,6 +86,7 @@
   import { createSeriesSlotsProvider } from '@/utils/appSeriesColors'
   import { ensureFontLoaded, fontFamilyCSS } from '@/utils/fontLoader'
   import { installAppDataSdk, replayListenersSoon, uninstallAppDataSdk } from '@/utils/appDataSdk'
+  import { isStaticBundleMode } from '@/utils/staticBundle'
   import { useUserStore } from '@/stores/userStore'
 
   const props = defineProps({
@@ -160,7 +161,7 @@
 
   async function hydrateSavedState(id) {
     resetSavedStateLocal()
-    if (!id) return
+    if (!id || isStaticBundleMode()) return
     try {
       const res = await fetch(`${trimmedBase.value}/api/apps/${encodeAppPath(id)}/state`, {
         credentials: 'same-origin',
@@ -182,7 +183,8 @@
   async function flushSavedState() {
     clearTimeout(statePersistTimer)
     statePersistTimer = null
-    if (!pendingStateWrites.size) {
+    if (!pendingStateWrites.size || isStaticBundleMode()) {
+      pendingStateWrites.clear()
       return stateFlushPromise || Promise.resolve()
     }
     const id = props.appId

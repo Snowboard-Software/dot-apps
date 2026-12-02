@@ -2,14 +2,15 @@
   <div class="dot-shell-root" :class="{ dark: userStore.isDarkMode }">
     <!-- Mobile backdrop -->
     <div
-      v-if="isMobile && !sidebarCollapsed"
+      v-if="!hideSidebar && isMobile && !sidebarCollapsed"
       class="dot-shell-backdrop"
       aria-hidden="true"
       @click="sidebarCollapsed = true"
     />
 
-    <!-- Collapsible sidebar (fixed slide-over drawer on mobile) -->
+    <!-- Collapsible sidebar (fixed slide-over drawer on mobile; hidden for single-app static snapshots) -->
     <aside
+      v-if="!hideSidebar"
       class="dot-shell-sidebar"
       :class="{
         'dot-shell-sidebar--collapsed': sidebarCollapsed,
@@ -103,8 +104,11 @@
 
       <!-- Sidebar footer (status + shortcut hints) -->
       <div class="dot-shell-sidebar-footer">
+        <span v-if="isStaticMode" class="dot-shell-ws-pill">
+          <span class="truncate">Static snapshot</span>
+        </span>
         <span
-          v-if="serverConfig.dev === true"
+          v-else-if="serverConfig.dev === true"
           class="dot-shell-ws-pill"
           :class="{ 'dot-shell-ws-pill--live': wsConnected }"
         >
@@ -146,7 +150,7 @@
       <header class="dot-shell-topbar">
         <div class="dot-shell-topbar-left">
           <button
-            v-if="sidebarCollapsed"
+            v-if="!hideSidebar && sidebarCollapsed"
             type="button"
             class="dot-shell-icon-btn"
             aria-label="Open sidebar"
@@ -165,7 +169,17 @@
           </div>
 
           <span
-            v-if="activeAppHasLock"
+            v-if="isStaticMode"
+            class="dot-shell-static-pill"
+            data-test="static-snapshot-pill"
+            :title="staticExportedTooltip"
+          >
+            <Icon icon="lucide:archive" class="h-3 w-3 shrink-0" />
+            <span>Static snapshot</span>
+          </span>
+
+          <span
+            v-if="!isStaticMode && activeAppHasLock"
             class="dot-shell-lock-pill"
             title="Zero-LLM replay from sibling .app.lock"
           >
@@ -203,7 +217,7 @@
           </span>
 
           <button
-            v-if="activeAppId"
+            v-if="activeAppId && !isStaticMode"
             type="button"
             class="dot-shell-btn"
             :disabled="activeState.streaming"
@@ -220,7 +234,7 @@
           </button>
 
           <a
-            v-if="serverConfig.dot_url"
+            v-if="serverConfig.dot_url && !isStaticMode"
             :href="askDotHref"
             target="_blank"
             rel="noopener noreferrer"
@@ -259,43 +273,60 @@
             </button>
 
             <div v-if="appMenuOpen" class="dot-shell-menu-dropdown" role="menu" data-test="app-menu-dropdown">
-              <button
-                type="button"
-                class="dot-shell-menu-item"
-                role="menuitem"
-                data-test="menu-rerun"
-                :disabled="!activeAppId || activeState.streaming"
-                @click="runMenuAction(onManualRefresh)"
-              >
-                <Icon icon="lucide:refresh-cw" class="h-3.5 w-3.5 shrink-0 opacity-75" />
-                <span class="flex-1">Rerun app</span>
-                <kbd class="dot-shell-menu-kbd">R</kbd>
-              </button>
+              <template v-if="!isStaticMode">
+                <button
+                  type="button"
+                  class="dot-shell-menu-item"
+                  role="menuitem"
+                  data-test="menu-rerun"
+                  :disabled="!activeAppId || activeState.streaming"
+                  @click="runMenuAction(onManualRefresh)"
+                >
+                  <Icon icon="lucide:refresh-cw" class="h-3.5 w-3.5 shrink-0 opacity-75" />
+                  <span class="flex-1">Rerun app</span>
+                  <kbd class="dot-shell-menu-kbd">R</kbd>
+                </button>
 
-              <button
-                type="button"
-                class="dot-shell-menu-item"
-                role="menuitem"
-                data-test="menu-clear-cache"
-                @click="runMenuAction(onClearCacheAndRerun)"
-              >
-                <Icon icon="lucide:trash-2" class="h-3.5 w-3.5 shrink-0 opacity-75" />
-                <span class="flex-1">Clear cache &amp; rerun</span>
-                <kbd class="dot-shell-menu-kbd">C</kbd>
-              </button>
+                <button
+                  type="button"
+                  class="dot-shell-menu-item"
+                  role="menuitem"
+                  data-test="menu-clear-cache"
+                  @click="runMenuAction(onClearCacheAndRerun)"
+                >
+                  <Icon icon="lucide:trash-2" class="h-3.5 w-3.5 shrink-0 opacity-75" />
+                  <span class="flex-1">Clear cache &amp; rerun</span>
+                  <kbd class="dot-shell-menu-kbd">C</kbd>
+                </button>
 
-              <button
-                type="button"
-                class="dot-shell-menu-item"
-                role="menuitem"
-                data-test="menu-copy-link"
-                @click="runMenuAction(onCopyShareLink)"
-              >
-                <Icon icon="lucide:link" class="h-3.5 w-3.5 shrink-0 opacity-75" />
-                <span class="flex-1">Copy share link</span>
-              </button>
+                <button
+                  type="button"
+                  class="dot-shell-menu-item"
+                  role="menuitem"
+                  data-test="menu-copy-link"
+                  @click="runMenuAction(onCopyShareLink)"
+                >
+                  <Icon icon="lucide:link" class="h-3.5 w-3.5 shrink-0 opacity-75" />
+                  <span class="flex-1">Copy share link</span>
+                </button>
 
-              <div class="dot-shell-menu-sep" role="separator" />
+                <a
+                  v-if="serverConfig.dot_url"
+                  :href="deployDotHref"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="dot-shell-menu-item"
+                  role="menuitem"
+                  data-test="menu-deploy-dot"
+                  @click="appMenuOpen = false"
+                >
+                  <Icon icon="lucide:cloud-upload" class="h-3.5 w-3.5 shrink-0 opacity-75" />
+                  <span class="flex-1">Deploy to Dot Cloud</span>
+                  <Icon icon="lucide:external-link" class="h-3 w-3 shrink-0 opacity-50" />
+                </a>
+
+                <div class="dot-shell-menu-sep" role="separator" />
+              </template>
 
               <button
                 type="button"
@@ -391,8 +422,8 @@
             ref="dotAppRef"
             :app-id="activeAppId"
             :base-url="baseUrl"
-            :sync-url="true"
-            :show-dev-overlay="serverConfig.dev === true"
+            :sync-url="!isStaticMode"
+            :show-dev-overlay="!isStaticMode && serverConfig.dev === true"
             :show-toasts="false"
             @state-change="onAppStateChange"
           />
@@ -590,7 +621,15 @@
               </div>
               <div class="dot-shell-about-row">
                 <dt>Runtime mode</dt>
-                <dd>{{ serverConfig.dev === true ? 'Development (hot reload)' : 'Production (self-hosted)' }}</dd>
+                <dd>
+                  {{
+                    isStaticMode
+                      ? 'Static snapshot (offline)'
+                      : serverConfig.dev === true
+                        ? 'Development (hot reload)'
+                        : 'Production (self-hosted)'
+                  }}
+                </dd>
               </div>
               <div class="dot-shell-about-row">
                 <dt>Python sandbox</dt>
@@ -618,6 +657,7 @@
   import QueryInspectorDrawer from './QueryInspectorDrawer.vue'
   import { useUserStore } from '@/stores/userStore'
   import { useGlobalStore } from '@/stores/globalStore'
+  import { getStaticBundle, resolveStaticAppsList, resolveStaticConfig } from '@/utils/staticBundle'
 
   const WIDE_MODE_STORAGE_KEY = 'dot-apps:wide-mode'
 
@@ -640,10 +680,20 @@
   const sidebarCollapsed = ref(isMobile.value)
   const searchQuery = ref('')
   const collapsedFolders = ref({})
-  const apps = ref([])
-  const loadingApps = ref(true)
-  const serverConfig = ref({})
-  const activeAppId = ref(null)
+  const initialStaticBundle = getStaticBundle()
+  const isStaticMode = ref(Boolean(initialStaticBundle))
+  const apps = ref(initialStaticBundle ? resolveStaticAppsList(initialStaticBundle) : [])
+  const loadingApps = ref(!initialStaticBundle)
+  const serverConfig = ref(initialStaticBundle ? resolveStaticConfig(initialStaticBundle) : {})
+  const activeAppId = ref(
+    initialStaticBundle
+      ? initialStaticBundle.active_app_id || initialStaticBundle.activeAppId || apps.value[0]?.id || null
+      : null
+  )
+  const hideSidebar = computed(() => isStaticMode.value && apps.value.length <= 1)
+  if (hideSidebar.value) {
+    sidebarCollapsed.value = true
+  }
   const activeState = ref({
     title: '',
     hasLock: false,
@@ -748,6 +798,19 @@
   const activeAppFolder = computed(() => (activeApp.value ? folderOf(activeApp.value) : ''))
 
   const activeAppHasLock = computed(() => Boolean(activeApp.value?.has_lock || activeState.value.hasLock))
+
+  const deployDotHref = computed(() => {
+    const rawUrl = serverConfig.value?.dot_url
+    return rawUrl ? String(rawUrl).replace(/\/+$/, '') : ''
+  })
+
+  const staticExportedTooltip = computed(() => {
+    const raw = serverConfig.value?.exported_at || activeState.value.dataAsOf || ''
+    if (!raw) return 'Offline static snapshot'
+    const d = new Date(raw)
+    if (Number.isNaN(d.getTime())) return `Exported ${raw}`
+    return `Exported ${d.toLocaleString()}`
+  })
 
   function formatFilterValue(val) {
     if (val === null || val === undefined || val === '') return null
@@ -984,13 +1047,17 @@
     if (isMobile.value) {
       sidebarCollapsed.value = true
     }
-    if (pushHistory && typeof window !== 'undefined' && window.history?.pushState) {
+    if (!isStaticMode.value && pushHistory && typeof window !== 'undefined' && window.history?.pushState) {
       const target = hrefForApp(id)
       if (window.location.pathname !== target) {
-        window.history.pushState({ appId: id }, '', target)
+        try {
+          window.history.pushState({ appId: id }, '', target)
+        } catch {
+          /* ignore restricted origins */
+        }
       }
     }
-    if (!changed) {
+    if (!changed && !isStaticMode.value) {
       dotAppRef.value?.refresh({ forceRefresh: true })
     }
   }
@@ -1003,10 +1070,12 @@
   }
 
   function onManualRefresh() {
+    if (isStaticMode.value) return
     dotAppRef.value?.refresh({ forceRefresh: true })
   }
 
   async function onClearCacheAndRerun() {
+    if (isStaticMode.value) return
     try {
       await fetch(`${trimmedBase.value}/api/cache/clear`, {
         method: 'POST',
@@ -1048,20 +1117,38 @@
 
   // Command Palette items
   const commandDefinitions = computed(() => [
-    {
-      key: 'cmd-rerun',
-      label: 'Rerun app',
-      icon: 'lucide:refresh-cw',
-      shortcut: 'R',
-      run: onManualRefresh,
-    },
-    {
-      key: 'cmd-clear-cache',
-      label: 'Clear cache & rerun',
-      icon: 'lucide:trash-2',
-      shortcut: 'C',
-      run: onClearCacheAndRerun,
-    },
+    ...(!isStaticMode.value
+      ? [
+          {
+            key: 'cmd-rerun',
+            label: 'Rerun app',
+            icon: 'lucide:refresh-cw',
+            shortcut: 'R',
+            run: onManualRefresh,
+          },
+          {
+            key: 'cmd-clear-cache',
+            label: 'Clear cache & rerun',
+            icon: 'lucide:trash-2',
+            shortcut: 'C',
+            run: onClearCacheAndRerun,
+          },
+          ...(serverConfig.value?.dot_url
+            ? [
+                {
+                  key: 'cmd-deploy-dot',
+                  label: 'Deploy to Dot Cloud',
+                  icon: 'lucide:cloud-upload',
+                  run: () => {
+                    if (typeof window !== 'undefined' && deployDotHref.value) {
+                      window.open(deployDotHref.value, '_blank', 'noopener,noreferrer')
+                    }
+                  },
+                },
+              ]
+            : []),
+        ]
+      : []),
     {
       key: 'cmd-dark-mode',
       label: userStore.isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode',
@@ -1361,6 +1448,7 @@
     if (commandPaletteOpen.value || shortcutsModalOpen.value || aboutModalOpen.value) return
 
     if (e.key === '/') {
+      if (hideSidebar.value) return
       e.preventDefault()
       e.stopPropagation()
       sidebarCollapsed.value = false
@@ -1380,16 +1468,19 @@
         }
       }, 0)
     } else if (e.key === '[') {
+      if (hideSidebar.value) return
       e.preventDefault()
       sidebarCollapsed.value = !sidebarCollapsed.value
     } else if (e.key === 'r' || e.key === 'R') {
-      if (activeAppId.value && !activeState.value.streaming) {
+      if (!isStaticMode.value && activeAppId.value && !activeState.value.streaming) {
         e.preventDefault()
         onManualRefresh()
       }
     } else if (e.key === 'c' || e.key === 'C') {
-      e.preventDefault()
-      onClearCacheAndRerun()
+      if (!isStaticMode.value) {
+        e.preventDefault()
+        onClearCacheAndRerun()
+      }
     } else if (e.key === 'i' || e.key === 'I') {
       e.preventDefault()
       inspectorOpen.value = !inspectorOpen.value
@@ -1401,6 +1492,22 @@
     window.addEventListener('keydown', onGlobalKeydown)
     document.addEventListener('click', onDocumentClick)
     mobileMql?.addEventListener?.('change', onMobileChange)
+
+    const bundle = getStaticBundle()
+    if (bundle) {
+      isStaticMode.value = true
+      serverConfig.value = resolveStaticConfig(bundle)
+      apps.value = resolveStaticAppsList(bundle)
+      loadingApps.value = false
+      if (!activeAppId.value && apps.value.length > 0) {
+        activeAppId.value = bundle.active_app_id || bundle.activeAppId || apps.value[0].id
+      }
+      if (hideSidebar.value) {
+        sidebarCollapsed.value = true
+      }
+      return
+    }
+
     const initialFromUrl = parseAppIdFromUrl()
     if (initialFromUrl) activeAppId.value = initialFromUrl
     await Promise.all([fetchConfig(), fetchApps()])
@@ -1828,7 +1935,8 @@
     white-space: nowrap;
   }
 
-  .dot-shell-lock-pill {
+  .dot-shell-lock-pill,
+  .dot-shell-static-pill {
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
@@ -2018,6 +2126,7 @@
     font-size: 0.78rem;
     font-weight: 500;
     text-align: left;
+    text-decoration: none;
     cursor: pointer;
   }
 

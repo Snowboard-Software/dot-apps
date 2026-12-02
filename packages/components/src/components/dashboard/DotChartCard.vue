@@ -124,6 +124,8 @@
         :dataset="dataset"
         :children="node.children"
         :datasets="datasets"
+        :select-handler="clickFilterSelectHandler"
+        :drill-label="clickFilterSpec ? `Filter by ${clickFilterSpec.filterName}` : ''"
         card-toolbar
       />
       <NativeChartSkeleton v-else @vue:mounted="awaitTurn" @vue:before-unmount="giveUpTurn" />
@@ -133,7 +135,13 @@
          with a colored fill behind the label/value row. Opt-in via
          <chart type="bar-h" variant="pills"> -->
     <div v-else-if="isPillBarH" class="dot-pill-bars">
-      <div v-for="(p, i) in pillRows" :key="i" class="dot-pill" :class="`dot-pill-${p.sign}`">
+      <div
+        v-for="(p, i) in pillRows"
+        :key="i"
+        class="dot-pill"
+        :class="[`dot-pill-${p.sign}`, { 'dot-pill--clickable': Boolean(clickFilterSpec) }]"
+        @click="clickFilterSpec && handleClickFilter({ x: p.label, label: p.label, row: p.row })"
+      >
         <div class="dot-pill-fill" :style="{ width: p.pct + '%' }"></div>
         <div class="dot-pill-label">{{ p.label }}</div>
         <div class="dot-pill-value">{{ p.formatted }}</div>
@@ -150,6 +158,7 @@
         :can-edit="false"
         :auto-height="true"
         :theme-override="{ transparent: true }"
+        @point-click="handleClickFilter"
       />
       <div v-else class="dot-card-empty">No chart figure returned</div>
     </div>
@@ -274,6 +283,7 @@
   import { CARD_EDIT } from './layout/editorKey'
   import { CHART_STILL } from '@/components/charts/chartContext'
   import { newErrorCode, trackChartError } from '@/utils/errorTracking'
+  import { parseClickFilter, extractChartFilterValue, toggleClickFilterValue } from '@/utils/clickFilter'
 
   const DOT_COLORS = PALETTE_PRESETS.Dot
 
@@ -523,6 +533,12 @@
       chartColors() {
         const val = this.chartColorPaletteRef
         return isRef(val) ? val.value : val
+      },
+      clickFilterSpec() {
+        return parseClickFilter(this.node.attrs?.['click-filter'])
+      },
+      clickFilterSelectHandler() {
+        return this.clickFilterSpec ? point => this.handleClickFilter(point) : null
       },
       /** App-wide slots for series that repeat across cards (null standalone). */
       sharedSeriesSlots() {
@@ -774,6 +790,7 @@
             num,
             pct,
             sign,
+            row: r,
             formatted: (colorBy === 'sign' && num > 0 ? '+' : '') + formatKpi(num, { fmt, currency }),
           }
         })
@@ -1497,6 +1514,17 @@
       handleAlertChart() {
         this.$emit('alert-card', { cardId: this.node.attrs?.id || this.node.attrs?.source })
       },
+      handleClickFilter(point) {
+        const spec = this.clickFilterSpec
+        if (!spec) return
+        const val = extractChartFilterValue(point, {
+          filterName: spec.filterName,
+          sourceField: spec.sourceField,
+          dataset: this.dataset,
+        })
+        const next = toggleClickFilterValue(this.paramValues, this.appParams, spec.filterName, val)
+        if (next) this.$emit('update:paramValues', next)
+      },
     },
   }
 </script>
@@ -1629,6 +1657,13 @@
     overflow: hidden;
     font-size: 12px;
     min-height: 30px;
+  }
+  .dot-pill--clickable {
+    cursor: pointer;
+    transition: filter 120ms ease;
+  }
+  .dot-pill--clickable:hover {
+    filter: brightness(0.96);
   }
   .dot-pill-fill {
     position: absolute;

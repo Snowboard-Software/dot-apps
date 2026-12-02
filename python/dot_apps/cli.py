@@ -1,9 +1,10 @@
-"""CLI entrypoint for `dot-app` (`dev`, `serve`, `validate`, `export`, `init`, `doctor`)."""
+"""CLI entrypoint for `dot-app` (`dev`, `serve`, `validate`, `export`, `impact`, `search`, `init`, `doctor`)."""
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -492,9 +493,12 @@ def cmd_validate(
                             "app_id": i.app_id,
                             "path": i.path,
                             "severity": i.severity,
+                            "code": i.code,
                             "line": i.line,
                             "query": i.query,
                             "message": i.message,
+                            "suggestion": i.suggestion,
+                            "fix": i.fix,
                         }
                         for i in issues
                     ],
@@ -505,9 +509,13 @@ def cmd_validate(
     else:
         for i in issues:
             loc = f"{i.path}:{i.line}" if i.line else i.path
-            q = f" [{i.query}]" if i.query else ""
-            tag = "ERROR" if i.severity == "error" else "WARN"
-            typer.echo(f"{tag} {loc}{q}: {i.message}", err=(i.severity == "error" or strict))
+            q = f" ({i.query})" if i.query else ""
+            prefix = f"[{i.code}]" if i.code else ("ERROR" if i.severity == "error" else "WARN")
+            is_err = i.severity == "error" or strict
+            typer.echo(f"{prefix} {loc}{q} — {i.message}", err=is_err)
+            hint = i.fix or (f"Did you mean '{i.suggestion}'?" if i.suggestion else None)
+            if hint:
+                typer.echo(f"  Hint: {hint}", err=is_err)
         if not failing:
             suffix = f" ({len(warnings)} warning(s))" if warnings else ""
             typer.echo(f"OK: validated {len(apps)} app(s) with 0 errors{suffix}.")
@@ -523,15 +531,28 @@ def cmd_validate(
 @cli.command("export")
 def cmd_export(
     app_file: Path = typer.Argument(..., help="Path to a .app file"),
-    output: Path = typer.Option(Path("export.pdf"), "--output", "-o", help="Output .pdf or .json path"),
+    output: Path = typer.Option(Path("export.pdf"), "--output", "-o", help="Output .html, .pdf, or .json path"),
+    fmt: str = typer.Option("auto", "--format", help="Output format: auto | html | json | pdf"),
     connections: Optional[Path] = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
     filters: list[str] = typer.Option([], "--filter", "-f", help="Filter override as key=value"),
     allow_partial: bool = typer.Option(False, "--allow-partial", help="Still succeed when one or more queries fail"),
 ) -> None:
-    """Export an app snapshot as JSON data or headless PDF (requires Playwright/Chromium for PDF)."""
+    """Export an app snapshot as a self-contained static HTML report, JSON data, or headless PDF."""
     if not app_file.is_file() or app_file.suffix != ".app":
         typer.echo(f"ERROR: App file not found or not a .app file: {app_file}", err=True)
         raise typer.Exit(code=1)
+
+    chosen_fmt = fmt.strip().lower()
+    if chosen_fmt not in {"auto", "html", "json", "pdf"}:
+        raise typer.BadParameter("format must be one of: auto, html, json, pdf")
+    if chosen_fmt == "auto":
+        ext = output.suffix.lower()
+        if ext in {".html", ".htm"}:
+            chosen_fmt = "html"
+        elif ext == ".json":
+            chosen_fmt = "json"
+        else:
+            chosen_fmt = "pdf"
 
     param_values: dict[str, Any] = {}
     for spec in filters:
@@ -546,6 +567,7 @@ def cmd_export(
             param_values[key] = val
 
     from dot_apps.connectors import close_sql_pools
+    from dot_apps.export import build_static_html
     from dot_apps.python_runner import shutdown_python_pool
     from dot_apps.runtime import AppRuntimeEngine
 
@@ -574,7 +596,7 @@ def cmd_export(
                 raise typer.Exit(code=1)
 
             output.parent.mkdir(parents=True, exist_ok=True)
-            if output.suffix.lower() == ".json":
+            if chosen_fmt == "json":
                 output.write_text(
                     json.dumps(
                         {
@@ -592,13 +614,24 @@ def cmd_export(
                 typer.echo(f"Exported JSON snapshot -> {output}")
                 return
 
+            if chosen_fmt == "html":
+                html_doc = build_static_html(
+                    loaded,
+                    datasets=datasets,
+                    artifacts=artifacts,
+                    param_values=param_values,
+                )
+                output.write_text(html_doc, encoding="utf-8")
+                typer.echo(f"Exported standalone HTML report -> {output}")
+                return
+
             # PDF export via Playwright if installed
             try:
                 from playwright.sync_api import sync_playwright
             except ImportError:
                 typer.echo(
                     "PDF export requires Playwright (`pip install playwright && playwright install chromium`). "
-                    "Use `-o snapshot.json` for JSON export.",
+                    "Use `-o report.html` for standalone HTML export or `-o snapshot.json` for JSON export.",
                     err=True,
                 )
                 raise typer.Exit(code=1)
@@ -1142,15 +1175,561 @@ def cmd_lock_eject(
     typer.echo(f"Ejected {len(ejected)} locked query(s) ({', '.join(ejected)}) into literal SQL/Malloy in {app_file.name}.")
 
 
+_CI_WORKFLOW_YML = """name: Validate Dot Apps
+
+on:
+  pull_request:
+    paths:
+      - "**/*.app"
+      - "**/*.malloy"
+      - "**/*.sql"
+      - "**/*.py"
+      - "**/connections.yaml"
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dot-apps
+        run: pip install dot-apps
+      - name: Validate .app files
+        run: dot-app validate --strict .
+"""
+
+
+def _write_ci_workflow(target: Path, *, force: bool = False) -> tuple[Path, bool]:
+    wf_path = target / ".github" / "workflows" / "dot-apps-validate.yml"
+    if wf_path.exists() and not force:
+        return wf_path, False
+    wf_path.parent.mkdir(parents=True, exist_ok=True)
+    wf_path.write_text(_CI_WORKFLOW_YML, encoding="utf-8")
+    return wf_path, True
+
+
+def _workspace_root_for(root: Path) -> Path:
+    if not root.is_file():
+        return root
+    cur = root.parent
+    while True:
+        if (cur / "connections.yaml").is_file() or any(
+            (cur / d).is_dir() for d in ("malloy", "models", "data", "queries")
+        ) or (cur / ".git").exists():
+            return cur
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    return root.parent
+
+
+def _make_snippet(text: str, needle: str, radius: int = 55) -> str:
+    flat = " ".join(text.split())
+    idx = flat.lower().find(needle.lower())
+    if idx < 0:
+        return flat[: radius * 2]
+    start = max(0, idx - radius)
+    end = min(len(flat), idx + len(needle) + radius)
+    prefix = "..." if start > 0 else ""
+    suffix = "..." if end < len(flat) else ""
+    return f"{prefix}{flat[start:end]}{suffix}"
+
+
+@cli.command("impact")
+def cmd_impact(
+    field: str = typer.Argument(..., help="Column, metric, filter, or identifier to trace"),
+    path: Path = typer.Argument(Path("."), help="Workspace directory or single .app file to scan"),
+    as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output"),
+) -> None:
+    """Trace every reference to a column/metric/identifier across .app files, src= files, and .malloy models."""
+    _require_existing_path(path)
+    from dot_apps.parser import parse_dot_html
+    from dot_apps.parser.app_table_spec import _column_defs, _levels, _sort_target, link_placeholders
+    from dot_apps.runtime.engine import (
+        _INTERP_WITH_FMT_RE,
+        _collect_nodes,
+        _is_ignored,
+        discover_apps,
+        resolve_query_src_path,
+    )
+
+    root = path.resolve()
+    ws_root = _workspace_root_for(root)
+    field_re = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(field)}(?![A-Za-z0-9_])", re.IGNORECASE)
+    field_lower = field.lower()
+
+    def _matches_ident(val: str | None) -> bool:
+        if not val:
+            return False
+        s = val.strip()
+        return s.lower() == field_lower or bool(field_re.search(s))
+
+    entries = discover_apps(root)
+    grouped: list[dict[str, Any]] = []
+    seen_malloy: set[Path] = set()
+    referenced_malloy: list[Path] = []
+
+    for entry in entries:
+        matches: list[dict[str, Any]] = []
+        src = entry.path.read_text(encoding="utf-8")
+        doc, _ = parse_dot_html(src)
+
+        if doc.default_model:
+            for base in (entry.path.parent, ws_root):
+                cand = (base / doc.default_model).resolve()
+                if cand.is_file() and cand not in seen_malloy:
+                    referenced_malloy.append(cand)
+                    break
+
+        # 1. Queries (inline bodies + external src= files)
+        for q in doc.queries:
+            if q.model:
+                for base in (entry.path.parent, ws_root):
+                    cand = (base / q.model).resolve()
+                    if cand.is_file() and cand not in seen_malloy:
+                        referenced_malloy.append(cand)
+                        break
+            if q.src:
+                resolved_src, err = resolve_query_src_path(entry.path, ws_root, q.src)
+                if resolved_src is not None and not err:
+                    ext_text = resolved_src.read_text(encoding="utf-8")
+                    for lineno, line in enumerate(ext_text.splitlines(), start=1):
+                        if field_re.search(line):
+                            matches.append(
+                                {
+                                    "location": "query",
+                                    "target": q.name,
+                                    "src": q.src,
+                                    "line": lineno,
+                                    "detail": line.strip()[:140],
+                                }
+                            )
+            elif q.body:
+                base_line = q.body_start_line or q.start_line or 1
+                for idx, line in enumerate(q.body.splitlines()):
+                    if field_re.search(line):
+                        matches.append(
+                            {
+                                "location": "query",
+                                "target": q.name,
+                                "line": base_line + idx,
+                                "detail": line.strip()[:140],
+                            }
+                        )
+            for attr_name, attr_val in (
+                ("lead-table", q.lead_table),
+                ("source", q.source),
+            ):
+                if _matches_ident(attr_val):
+                    matches.append(
+                        {
+                            "location": "query",
+                            "target": q.name,
+                            "line": q.start_line,
+                            "detail": f'<query name="{q.name}" {attr_name}="{attr_val}">',
+                        }
+                    )
+            for token in q.uses + q.skips:
+                parts = [p.strip() for p in token.split(":")]
+                if any(p.lower() == field_lower for p in parts):
+                    matches.append(
+                        {
+                            "location": "query",
+                            "target": q.name,
+                            "line": q.start_line,
+                            "detail": f'<query name="{q.name}" ... "{token}">',
+                        }
+                    )
+
+        # 2. Filters
+        for key, pdef in doc.config.params.items():
+            matched_attrs: list[str] = []
+            if (pdef.name or "").lower() == field_lower:
+                matched_attrs.append("name")
+            if _matches_ident(pdef.column):
+                matched_attrs.append(f'column="{pdef.column}"')
+            if _matches_ident(pdef.options_column):
+                matched_attrs.append(f'options="{pdef.options_column}"')
+            if _matches_ident(pdef.table):
+                matched_attrs.append(f'table="{pdef.table}"')
+            if _matches_ident(pdef.lead_table):
+                matched_attrs.append(f'lead-table="{pdef.lead_table}"')
+            if _matches_ident(pdef.source):
+                matched_attrs.append(f'source="{pdef.source}"')
+            if pdef.levels and any(lv.lower() == field_lower for lv in pdef.levels):
+                matched_attrs.append(f'levels="{",".join(pdef.levels)}"')
+            if matched_attrs:
+                matches.append(
+                    {
+                        "location": "filter",
+                        "target": key,
+                        "line": None,
+                        "detail": f'<filter name="{key}"> ({", ".join(matched_attrs)})',
+                    }
+                )
+
+        # 3. Body nodes: charts, kpis, data-tables, inline citations
+        for node in _collect_nodes(doc.body):
+            if node.tag == "chart":
+                src_attr = node.attrs.get("source", "")
+                for attr in (
+                    "x", "y", "series", "size", "value", "col", "delta-col",
+                    "target", "path", "role", "facet", "lower", "upper",
+                    "tooltip-extra", "click-filter", "source",
+                ):
+                    raw_val = (node.attrs.get(attr) or "").strip()
+                    if not raw_val:
+                        continue
+                    tokens: list[str] = []
+                    if attr in {"y", "path"}:
+                        tokens = [t.strip() for t in raw_val.split(",") if t.strip()]
+                    elif attr == "tooltip-extra":
+                        tokens = [t.partition(":")[0].strip() for t in raw_val.split(",") if t.strip()]
+                    elif attr == "click-filter":
+                        tokens = [t.strip() for t in raw_val.split(":") if t.strip()]
+                    else:
+                        tokens = [raw_val]
+                    if any(t.lower() == field_lower for t in tokens):
+                        matches.append(
+                            {
+                                "location": "chart",
+                                "target": attr,
+                                "line": node.start_line,
+                                "detail": f'<chart source="{src_attr}" {attr}="{raw_val}">',
+                            }
+                        )
+            elif node.tag == "kpi":
+                src_attr = node.attrs.get("source", "")
+                for attr in (
+                    "col", "delta-col", "target", "share-of",
+                    "spark-x", "spark-y", "spark-col", "spark-compare", "source",
+                ):
+                    raw_val = (node.attrs.get(attr) or "").strip()
+                    if raw_val and raw_val.lower() == field_lower:
+                        matches.append(
+                            {
+                                "location": "kpi",
+                                "target": attr,
+                                "line": node.start_line,
+                                "detail": f'<kpi source="{src_attr}" {attr}="{raw_val}">',
+                            }
+                        )
+            elif node.tag == "data-table":
+                src_attr = node.attrs.get("source", "")
+                for attr in ("group-by", "pivot"):
+                    for lvl_name, _ in _levels(node.attrs.get(attr)):
+                        if lvl_name.lower() == field_lower:
+                            matches.append(
+                                {
+                                    "location": "table",
+                                    "target": attr,
+                                    "line": node.start_line,
+                                    "detail": f'<data-table source="{src_attr}" {attr}="{node.attrs.get(attr, "")}">',
+                                }
+                            )
+                sort_target, _ = _sort_target(node.attrs.get("sort"))
+                if sort_target and sort_target.lower() == field_lower:
+                    matches.append(
+                        {
+                            "location": "table",
+                            "target": "sort",
+                            "line": node.start_line,
+                            "detail": f'<data-table source="{src_attr}" sort="{node.attrs.get("sort", "")}">',
+                        }
+                    )
+                cf = (node.attrs.get("click-filter") or "").strip()
+                if cf and any(p.strip().lower() == field_lower for p in cf.split(":")):
+                    matches.append(
+                        {
+                            "location": "table",
+                            "target": "click-filter",
+                            "line": node.start_line,
+                            "detail": f'<data-table source="{src_attr}" click-filter="{cf}">',
+                        }
+                    )
+                if src_attr.lower() == field_lower:
+                    matches.append(
+                        {
+                            "location": "table",
+                            "target": "source",
+                            "line": node.start_line,
+                            "detail": f'<data-table source="{src_attr}">',
+                        }
+                    )
+                for cdef in _column_defs(node):
+                    for cattr in ("col", "name"):
+                        cval = (cdef.attrs.get(cattr) or "").strip()
+                        if cval and cval.lower() == field_lower:
+                            matches.append(
+                                {
+                                    "location": "table",
+                                    "target": f"column.{cattr}",
+                                    "line": cdef.start_line or node.start_line,
+                                    "detail": f'<column {cattr}="{cval}">',
+                                }
+                            )
+                    formula = cdef.attrs.get("formula") or ""
+                    if formula and field_re.search(formula):
+                        matches.append(
+                            {
+                                "location": "table",
+                                "target": "column.formula",
+                                "line": cdef.start_line or node.start_line,
+                                "detail": f'<column formula="{formula}">',
+                            }
+                        )
+                    if "link" in cdef.attrs:
+                        try:
+                            placeholders, _ = link_placeholders(cdef.attrs["link"])
+                        except ValueError:
+                            placeholders = []
+                        if any(p.lower() == field_lower for p in placeholders):
+                            matches.append(
+                                {
+                                    "location": "table",
+                                    "target": "column.link",
+                                    "line": cdef.start_line or node.start_line,
+                                    "detail": f'<column link="{cdef.attrs["link"]}">',
+                                }
+                            )
+
+            if node.text and "{{" in node.text:
+                for m in _INTERP_WITH_FMT_RE.finditer(node.text):
+                    qname, cname = m.group(1), m.group(2)
+                    if qname.lower() == field_lower or cname.lower() == field_lower:
+                        matches.append(
+                            {
+                                "location": "citation",
+                                "target": f"{qname}.{cname}",
+                                "line": node.start_line,
+                                "detail": m.group(0),
+                            }
+                        )
+
+        if matches:
+            grouped.append(
+                {
+                    "path": entry.rel_path,
+                    "app_id": entry.app_id,
+                    "matches": matches,
+                }
+            )
+
+    # 4. .malloy files in workspace
+    malloy_files: list[Path] = []
+    if root.is_dir():
+        malloy_files = [fp for fp in sorted(root.rglob("*.malloy")) if not _is_ignored(fp)]
+    else:
+        malloy_files = referenced_malloy + [
+            fp for fp in sorted(root.parent.glob("*.malloy")) if not _is_ignored(fp)
+        ]
+
+    for mfp in malloy_files:
+        resolved_m = mfp.resolve()
+        if resolved_m in seen_malloy or not resolved_m.is_file():
+            continue
+        seen_malloy.add(resolved_m)
+        m_matches: list[dict[str, Any]] = []
+        for lineno, line in enumerate(resolved_m.read_text(encoding="utf-8").splitlines(), start=1):
+            if field_re.search(line):
+                m_matches.append(
+                    {
+                        "location": "malloy",
+                        "target": resolved_m.name,
+                        "line": lineno,
+                        "detail": line.strip()[:140],
+                    }
+                )
+        if m_matches:
+            rel_m = (
+                resolved_m.relative_to(ws_root).as_posix()
+                if resolved_m.is_relative_to(ws_root)
+                else resolved_m.name
+            )
+            grouped.append(
+                {
+                    "path": rel_m,
+                    "app_id": None,
+                    "matches": m_matches,
+                }
+            )
+
+    total = sum(len(g["matches"]) for g in grouped)
+    if as_json:
+        typer.echo(
+            json.dumps(
+                {
+                    "field": field,
+                    "total_matches": total,
+                    "files": grouped,
+                },
+                indent=2,
+            )
+        )
+        return
+
+    if not grouped:
+        typer.echo(f"No references to '{field}' found.")
+        return
+
+    typer.echo(f"Impact analysis for '{field}': {total} reference(s) across {len(grouped)} file(s)")
+    for g in grouped:
+        typer.echo(f"\n{g['path']}")
+        for m in g["matches"]:
+            line_str = f":{m['line']}" if m.get("line") else ""
+            src_str = f" ({m['src']})" if m.get("src") else ""
+            typer.echo(f"  [{m['location']}]{src_str}{line_str} {m['detail']}")
+
+
+@cli.command("search")
+def cmd_search(
+    term: str = typer.Argument(..., help="Case-insensitive search term"),
+    path: Path = typer.Argument(Path("."), help="Workspace directory or single .app file to search"),
+    as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output"),
+) -> None:
+    """Search across app titles, filenames, headings/markdown, component titles, and query names/bodies."""
+    _require_existing_path(path)
+    from dot_apps.parser import parse_dot_html
+    from dot_apps.runtime.engine import _collect_nodes, discover_apps, resolve_query_src_path
+
+    root = path.resolve()
+    ws_root = _workspace_root_for(root)
+    needle = term.lower()
+    entries = discover_apps(root)
+    results: list[dict[str, Any]] = []
+
+    for entry in entries:
+        matches: list[dict[str, Any]] = []
+        src = entry.path.read_text(encoding="utf-8")
+        doc, _ = parse_dot_html(src)
+
+        if needle in entry.rel_path.lower():
+            matches.append({"field": "filename", "line": None, "snippet": entry.rel_path})
+        if doc.title and needle in doc.title.lower():
+            matches.append({"field": "title", "line": None, "snippet": doc.title})
+
+        for node in _collect_nodes(doc.body):
+            if node.tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+                text = node.text or " ".join(c.text or "" for c in node.children if c.text)
+                if text and needle in text.lower():
+                    matches.append(
+                        {"field": "heading", "line": node.start_line, "snippet": _make_snippet(text, term)}
+                    )
+            elif node.tag == "md" and node.text:
+                for idx, line in enumerate(node.text.splitlines()):
+                    if needle in line.lower():
+                        ln = (node.start_line + idx) if node.start_line else None
+                        matches.append(
+                            {"field": "markdown", "line": ln, "snippet": _make_snippet(line, term)}
+                        )
+            elif node.tag in {"chart", "kpi", "kpis", "data-table", "tab", "section"}:
+                for attr in ("title", "subtitle", "label", "description"):
+                    val = node.attrs.get(attr)
+                    if val and needle in val.lower():
+                        matches.append(
+                            {
+                                "field": "component",
+                                "line": node.start_line,
+                                "snippet": f'<{node.tag} {attr}="{val}">',
+                            }
+                        )
+            elif node.text and node.tag not in {"script", "style"} and needle in node.text.lower():
+                matches.append(
+                    {"field": "text", "line": node.start_line, "snippet": _make_snippet(node.text, term)}
+                )
+
+        for q in doc.queries:
+            if needle in q.name.lower():
+                matches.append(
+                    {"field": "query", "line": q.start_line, "snippet": f'<query name="{q.name}" type="{q.kind}">'}
+                )
+            body_text = q.body
+            base_line = q.body_start_line or q.start_line or 1
+            if q.src:
+                resolved_src, err = resolve_query_src_path(entry.path, ws_root, q.src)
+                if resolved_src is not None and not err:
+                    body_text = resolved_src.read_text(encoding="utf-8")
+                    base_line = 1
+            if body_text and needle in body_text.lower():
+                for idx, line in enumerate(body_text.splitlines()):
+                    if needle in line.lower():
+                        matches.append(
+                            {
+                                "field": "query",
+                                "line": base_line + idx,
+                                "snippet": f"[{q.name}] {_make_snippet(line, term)}",
+                            }
+                        )
+                        break
+
+        if matches:
+            results.append(
+                {
+                    "app_id": entry.app_id,
+                    "path": entry.rel_path,
+                    "title": entry.title,
+                    "matches": matches,
+                }
+            )
+
+    total = sum(len(r["matches"]) for r in results)
+    if as_json:
+        typer.echo(
+            json.dumps(
+                {
+                    "term": term,
+                    "total_matches": total,
+                    "results": results,
+                },
+                indent=2,
+            )
+        )
+        return
+
+    if not results:
+        typer.echo(f"No matches for '{term}'.")
+        return
+
+    typer.echo(f"Search '{term}': {total} match(es) across {len(results)} app(s)")
+    for r in results:
+        typer.echo(f"\n{r['path']} — {r['title']}")
+        for m in r["matches"]:
+            line_str = f":{m['line']}" if m.get("line") else ""
+            typer.echo(f"  [{m['field']}]{line_str} {m['snippet']}")
+
+
 @cli.command("init")
 def cmd_init(
-    directory: Path = typer.Argument(Path("."), help="Target directory to scaffold a starter dot-apps workspace"),
+    directory: Path = typer.Argument(
+        Path("."),
+        help="Target directory to scaffold a starter workspace (or 'ci' to create the GitHub Actions validation workflow)",
+    ),
+    target_dir: Optional[Path] = typer.Argument(
+        None,
+        help="Optional target directory when running `dot-app init ci [path]`",
+    ),
     template: str = typer.Option("sql", "--template", "-t", help="Starter template: sql | malloy | python"),
     malloy: bool = typer.Option(False, "--malloy", help="Shortcut for --template malloy"),
     with_skill: bool = typer.Option(False, "--with-skill", help="Also install .agents/skills/dot-app/ for coding agents"),
+    ci: bool = typer.Option(False, "--ci", help="Also create .github/workflows/dot-apps-validate.yml"),
     force: bool = typer.Option(False, "--force", help="Overwrite existing starter files"),
 ) -> None:
-    """Scaffold a starter .app workspace (`connections.yaml`, sample CSV, and starter app)."""
+    """Scaffold a starter .app workspace (`connections.yaml`, sample CSV, starter app) or CI workflow (`init ci`)."""
+    if str(directory).strip() == "ci":
+        target = (target_dir or Path(".")).resolve()
+        target.mkdir(parents=True, exist_ok=True)
+        wf_path, wrote = _write_ci_workflow(target, force=force)
+        rel = str(wf_path.relative_to(target))
+        if wrote:
+            typer.echo(f"Created GitHub Actions CI workflow -> {wf_path}")
+            typer.echo(f"  + {rel}")
+        else:
+            typer.echo(f"  = {rel} (kept existing; pass --force to overwrite)")
+        return
+
     chosen = "malloy" if malloy else template.strip().lower()
     if chosen not in {"sql", "malloy", "python"}:
         raise typer.BadParameter("template must be one of: sql, malloy, python")
@@ -1202,6 +1781,14 @@ def cmd_init(
     if with_skill:
         skill_dest = _install_skill_to(target / ".agents" / "skills" / "dot-app", force=force)
         created.append(str(skill_dest.relative_to(target)))
+
+    if ci:
+        wf_path, wrote = _write_ci_workflow(target, force=force)
+        rel_wf = str(wf_path.relative_to(target))
+        if wrote:
+            created.append(rel_wf)
+        else:
+            skipped.append(rel_wf)
 
     typer.echo(f"Initialized Dot Apps workspace in {target}")
     for rel in created:

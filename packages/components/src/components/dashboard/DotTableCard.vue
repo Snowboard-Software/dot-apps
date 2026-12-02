@@ -33,6 +33,8 @@
           :view-values="viewValues"
           :name="node.attrs?.title || ''"
           :actions-target="`#${actionsId}`"
+          :clickable-rows="Boolean(clickFilterSpec)"
+          @row-click="handleRowClick"
         />
         <div v-else class="dot-card-empty">No data</div>
       </div>
@@ -46,6 +48,7 @@
   import TableCardSkeleton from './TableCardSkeleton.vue'
   import { cardMixin } from './cardMixin.js'
   import CardWrapper from './CardWrapper.vue'
+  import { parseClickFilter, extractTableFilterValue, toggleClickFilterValue } from '@/utils/clickFilter'
 
   const PANE_LABELS = { data: 'Data' }
 
@@ -101,6 +104,22 @@
       },
       fillsCard() {
         return Boolean(this.node.attrs?.height || this.node.attrs?.['chart-height'])
+      },
+      clickFilterSpec() {
+        return parseClickFilter(this.node.attrs?.['click-filter'])
+      },
+    },
+    methods: {
+      handleRowClick(row) {
+        const spec = this.clickFilterSpec
+        if (!spec) return
+        const val = extractTableFilterValue(row, {
+          filterName: spec.filterName,
+          sourceField: spec.sourceField,
+          columns: this.tableDataset?.columns || [],
+        })
+        const next = toggleClickFilterValue(this.paramValues, this.appParams, spec.filterName, val)
+        if (next) this.$emit('update:paramValues', next)
       },
     },
   }

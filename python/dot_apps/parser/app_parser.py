@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 import re
+import textwrap
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from difflib import get_close_matches
@@ -41,6 +42,7 @@ from dot_apps.parser.app_query_bodies import (
     authored_python,
     authored_text,
     find_unclosed_query_lines,
+    mask_markdown_bodies,
     mask_query_bodies,
     restore_query_bodies,
 )
@@ -301,7 +303,7 @@ TOOLTIP_ATTRS: tuple[str, ...] = ("tooltip-extra", "tooltip-sort", "tooltip-max"
 # `chart_attribute_unknown` advisory cannot disagree about what a chart reads;
 # tests/fixtures/native_chart_contract.json carries it to the kit, whose spec
 # checks every entry against the props `nativeChart` builds, both ways.
-_DRAWN_ATTRS = frozenset({"fmt", "currency", "controls"})
+_DRAWN_ATTRS = frozenset({"fmt", "currency", "controls", "click-filter"})
 _CARTESIAN_ATTRS = _DRAWN_ATTRS | frozenset(
     {"x", "y", "series", "x-type", "orientation", "top", "show-values", "legend", "colors", *TOOLTIP_ATTRS}
 )
@@ -691,8 +693,58 @@ VALID_MAP_CHART_FORMATS = frozenset({"percent-ratio", "percent-unit", "percent-p
 # KPI tile density variants: `mini` packs 5-8 tiles per row (compact number,
 # pure sparkline, detail moves to hover); `default` is the standard tile.
 VALID_KPI_SIZES = frozenset({"default", "mini"})
-VALID_CARD_STYLE = frozenset({"filled", "bordered", "transparent"})
+VALID_CARD_STYLE = frozenset({"filled", "bordered", "transparent", "outline", "elevated", "flat"})
 VALID_TITLE_SIZE = frozenset({"sm", "md", "lg"})
+
+# Named theme presets (`<theme preset="editorial | executive | vivid | stark | mono"/>`).
+# Explicit attributes on `<theme>` override the preset defaults.
+THEME_PRESETS: dict[str, dict[str, Any]] = {
+    "editorial": {
+        "color": "#0F766E",
+        "base": "stone",
+        "space": 3,
+        "style": "editorial",
+        "radius": 0.5,
+        "font": "Inter",
+        "card_style": "outline",
+    },
+    "executive": {
+        "color": "#1D4ED8",
+        "base": "slate",
+        "space": 4,
+        "style": "executive",
+        "radius": 0.5,
+        "font": "IBM Plex Sans",
+        "card_style": "elevated",
+    },
+    "vivid": {
+        "color": "#7C3AED",
+        "base": "zinc",
+        "space": 3,
+        "style": "modern",
+        "radius": 0.75,
+        "font": "Inter",
+        "card_style": "outline",
+    },
+    "stark": {
+        "color": "#111827",
+        "base": "neutral",
+        "space": 2,
+        "style": "minimal",
+        "radius": 0.25,
+        "font": "Inter",
+        "card_style": "flat",
+    },
+    "mono": {
+        "color": "#059669",
+        "base": "zinc",
+        "space": 2,
+        "style": "compact",
+        "radius": 0.25,
+        "font": "JetBrains Mono",
+        "card_style": "outline",
+    },
+}
 
 # KPI value color presets for `<kpi value-color="...">`. Default is foreground (near-black).
 VALID_KPI_VALUE_COLORS = frozenset({"default", "primary", "muted"})
@@ -718,6 +770,7 @@ def parse_dot_html(source: str, _migrated: bool = False) -> tuple[DotDocument, l
             )
         )
     masked_source, query_mask = mask_query_bodies(source)
+    masked_source, md_mask = mask_markdown_bodies(masked_source)
     soup = BeautifulSoup(masked_source, "html.parser")
 
     title = _extract_title(soup)
@@ -735,7 +788,7 @@ def parse_dot_html(source: str, _migrated: bool = False) -> tuple[DotDocument, l
     )
 
     body_tag = soup.find("body")
-    body_node = _parse_node(body_tag) if body_tag else DotNode(tag="body")
+    body_node = _parse_node(body_tag, md_mask=md_mask) if body_tag else DotNode(tag="body")
     # Hoist <script>/<style>/<link> from <head> to the front of <body> so the
     # frontend's DotHtmlAsset (which only mounts body children) actually
     # injects them. Without this, an agent following standard HTML convention
@@ -745,7 +798,7 @@ def parse_dot_html(source: str, _migrated: bool = False) -> tuple[DotDocument, l
     if head_tag:
         hoisted = []
         for child in head_tag.find_all(["script", "style", "link"], recursive=False):
-            hoisted.append(_parse_node(child, f"hoisted/{len(hoisted)}"))
+            hoisted.append(_parse_node(child, f"hoisted/{len(hoisted)}", md_mask=md_mask))
         if hoisted:
             body_node.children = hoisted + body_node.children
     _propagate_kpi_source(body_node)
@@ -1121,6 +1174,36 @@ def _extract_theme(soup: BeautifulSoup, config: DotConfig, errors: list[Compilat
     theme_tag = soup.find("theme")
     if not theme_tag:
         return
+    theme_line = getattr(theme_tag, "sourceline", None)
+
+    preset_raw = theme_tag.get("preset")
+    preset_key = preset_raw.strip().lower() if isinstance(preset_raw, str) and preset_raw.strip() else None
+    preset_defaults: dict[str, Any] = {}
+    if preset_key is not None:
+        if preset_key in THEME_PRESETS:
+            preset_defaults = THEME_PRESETS[preset_key]
+        else:
+            matches = get_close_matches(preset_key, sorted(THEME_PRESETS), n=1, cutoff=0.5)
+            suggestion = matches[0] if matches else None
+            did_you_mean = f" Did you mean '{suggestion}'?" if suggestion else ""
+            errors.append(
+                CompilationError(
+                    element="theme",
+                    attr="preset",
+                    message=(
+                        f"unknown theme preset '{preset_raw}', valid: {', '.join(sorted(THEME_PRESETS))}.{did_you_mean}"
+                    ),
+                    start_line=theme_line,
+                    code="ERR-THEME-PRESET",
+                    suggestion=suggestion,
+                    fix=(
+                        f'Change preset="{preset_raw}" to preset="{suggestion}".'
+                        if suggestion
+                        else f"Use one of: {', '.join(sorted(THEME_PRESETS))}."
+                    ),
+                )
+            )
+
     radius_raw = theme_tag.get("radius")
     try:
         radius = float(radius_raw) if radius_raw is not None else None
@@ -1140,6 +1223,7 @@ def _extract_theme(soup: BeautifulSoup, config: DotConfig, errors: list[Compilat
                     element="theme",
                     attr="space",
                     message=f"invalid space '{space_raw}', valid: 1 (compact) to 5 (airy)",
+                    start_line=theme_line,
                 )
             )
             space = None
@@ -1181,6 +1265,7 @@ def _extract_theme(soup: BeautifulSoup, config: DotConfig, errors: list[Compilat
                     element="theme",
                     attr="viz",
                     message=f"invalid viz text {level!r}, valid: 1 (fine) to 5 (presentation)",
+                    start_line=theme_line,
                 )
             )
             viz.pop("text")
@@ -1192,6 +1277,7 @@ def _extract_theme(soup: BeautifulSoup, config: DotConfig, errors: list[Compilat
                 element="theme",
                 attr="card-style",
                 message=(f"unknown card-style '{card_style}', valid: {', '.join(sorted(VALID_CARD_STYLE))}"),
+                start_line=theme_line,
             )
         )
         card_style = None
@@ -1203,19 +1289,20 @@ def _extract_theme(soup: BeautifulSoup, config: DotConfig, errors: list[Compilat
                 element="theme",
                 attr="title-size",
                 message=(f"unknown title-size '{title_size}', valid: {', '.join(sorted(VALID_TITLE_SIZE))}"),
+                start_line=theme_line,
             )
         )
         title_size = None
 
     config.theme = DotTheme(
-        preset=theme_tag.get("preset"),
-        color=theme_tag.get("color"),
-        space=space,
-        style=theme_tag.get("style"),
-        radius=radius,
-        base=theme_tag.get("base"),
-        font=theme_tag.get("font"),
-        card_style=card_style,
+        preset=preset_key if preset_key in THEME_PRESETS else preset_raw,
+        color=theme_tag.get("color") or preset_defaults.get("color"),
+        space=space if space is not None else (preset_defaults.get("space") if space_raw is None else None),
+        style=theme_tag.get("style") or preset_defaults.get("style"),
+        radius=radius if radius is not None else (preset_defaults.get("radius") if radius_raw is None else None),
+        base=theme_tag.get("base") or preset_defaults.get("base"),
+        font=theme_tag.get("font") or preset_defaults.get("font"),
+        card_style=card_style or preset_defaults.get("card_style"),
         title_size=title_size,
         inherit_org_brand=_bool_attr(theme_tag.get("inherit-org-brand")),
         viz=viz,
@@ -1525,7 +1612,8 @@ def _extract_queries(
             continue
         query_names.add(name)
 
-        body = _query_body(q, name, canonical_kind, errors, mask)
+        src = (q.get("src") or "").strip() or None
+        body = _query_body(q, name, canonical_kind, errors, mask, src=src)
         explicit_lead = q.get("lead-table")
         # Distinguish "attr absent" (None) from "attr present and empty"
         # (""). Empty-string is an intentional opt-out of the file
@@ -1556,11 +1644,11 @@ def _extract_queries(
             )
 
         # Compatibility rule for `type="malloy"`: literal Malloy syntax (`run:`,
-        # `query:`, `source:`, `import`) or explicit `model=` runs directly as
-        # kind="malloy"; NL prose with `lead-table=` (Dot Cloud authored) stays
-        # `sql_request` so sibling `.app.lock` templates execute cleanly.
+        # `query:`, `source:`, `import`) or explicit `model=` or external `src=`
+        # runs directly as kind="malloy"; NL prose with `lead-table=` (Dot Cloud
+        # authored) stays `sql_request` so sibling `.app.lock` templates execute cleanly.
         if canonical_kind == "malloy" and raw_type == "malloy":
-            if q.get("request") or (not model and not _MALLOY_LITERAL_RE.match(body or "") and lead_table):
+            if not src and (q.get("request") or (not model and not _MALLOY_LITERAL_RE.match(body or "") and lead_table)):
                 canonical_kind = "sql_request"
 
         # Kind-specific validation.
@@ -1602,6 +1690,7 @@ def _extract_queries(
                 kind=canonical_kind,
                 declared_query_type=_DECLARED_QUERY_TYPES.get(raw_type),
                 body=body,
+                src=src,
                 # `params` is populated by the compiler at materialize time from
                 # file-level filters + per-query `uses`/`skips`. Parser emits [].
                 params=[],
@@ -1622,21 +1711,42 @@ def _extract_queries(
     return queries, query_names
 
 
-def _query_body(q: Tag, name: str, kind: str, errors: list[CompilationError], mask: QueryBodyMask) -> str:
+def _query_body(
+    q: Tag,
+    name: str,
+    kind: str,
+    errors: list[CompilationError],
+    mask: QueryBodyMask,
+    *,
+    src: str | None = None,
+) -> str:
     """Return the prose/code body of a `<query>` tag.
 
     Prose queries can carry the body as either the tag's text content OR a
-    `request=` attribute. When both are present the attribute wins, but
-    emit a warning so the author doesn't lose content silently. Only a
-    Python body sheds its markup's indentation, since only Python reads it;
-    every other kind's text feeds memo keys and template signatures as
-    stripped.
+    `request=` attribute. External reusable queries carry `src="path/to/file"`
+    and an empty inline body; specifying both `src=` and inline content is an error.
     """
     request_attr = q.get("request")
     parsed_text = str(q.string if q.string is not None else (q.get_text() or ""))
     authored = mask.authored(parsed_text)
     text = parsed_text if authored is None else authored
     content_text = authored_python(text) if kind == "python" else authored_text(text)
+    if src:
+        if content_text or request_attr:
+            errors.append(
+                CompilationError(
+                    element=f'query[name="{name}"]',
+                    attr="src",
+                    message=(
+                        f"query '{name}' specifies both `src=\"{src}\"` and an inline body; "
+                        "use either `src=\"...\"` or an inline body, not both."
+                    ),
+                    start_line=getattr(q, "sourceline", None),
+                    code="ERR-QUERY-SRC",
+                    fix="Remove the inline query body or remove the `src` attribute.",
+                )
+            )
+        return ""
     if request_attr and content_text:
         errors.append(
             CompilationError(
@@ -1724,12 +1834,13 @@ def _coerce_filter_default(canonical_type: str, raw: str | None):
     return raw
 
 
-def _parse_node(element: Tag, path: str = "body") -> DotNode:
+def _parse_node(element: Tag, path: str = "body", *, md_mask: QueryBodyMask | None = None) -> DotNode:
     """Recursively parse a body element into a DotNode tree.
 
     Declarations (`<theme>`, `<filter>`, `<query>`) and document metadata
     (`<meta>`, `<title>`) are skipped; `<script>`/`<style>`/`<link>` are
-    kept as nodes and mounted client-side by DotHtmlAsset.
+    kept as nodes and mounted client-side by DotHtmlAsset. `<md>` and
+    `<markdown>` normalize to tag `"md"` with dedented raw markdown text.
 
     `path` is the node's structural position (e.g. ``body/0/2``). It
     yields a stable `DotNode.id`, so the frontend keys vnodes by identity
@@ -1745,6 +1856,20 @@ def _parse_node(element: Tag, path: str = "body") -> DotNode:
             attrs[key] = ""
         else:
             attrs[key] = str(value)
+
+    if element.name in ("md", "markdown"):
+        parsed_text = str(element.string if element.string is not None else element.decode_contents())
+        authored = md_mask.authored(parsed_text) if md_mask is not None else None
+        raw_md = parsed_text if authored is None else authored
+        dedented_md = textwrap.dedent(raw_md).strip()
+        return DotNode(
+            id=f"{path}:md",
+            tag="md",
+            attrs=attrs,
+            children=[],
+            text=dedented_md,
+            start_line=getattr(element, "sourceline", None),
+        )
 
     children: list[DotNode] = []
     raw_text_parts: list[str] = []  # NavigableString raw bytes — strip only at finalization
@@ -1779,7 +1904,7 @@ def _parse_node(element: Tag, path: str = "body") -> DotNode:
                     children.append(_text_node(_normalize_inline(chunk), path, len(children)))
                 raw_text_parts = []
             text_only = False
-            children.append(_parse_node(child, f"{path}/{len(children)}"))
+            children.append(_parse_node(child, f"{path}/{len(children)}", md_mask=md_mask))
 
     # Leaf node with text-only content keeps the legacy `text=` shape so the
     # `v-if="node.text"` renderer path stays simple. Strip here matches the
@@ -1839,7 +1964,7 @@ def _propagate_kpi_source(node: DotNode) -> None:
         _propagate_kpi_source(child)
 
 
-_INTERPOLATION_RE = re.compile(r"\{\{\s*(\w+)\s*\.\s*(\w+)\s*\}\}")
+_INTERPOLATION_RE = re.compile(r"\{\{\s*(\w+)\s*\.\s*(\w+)(?:\s*\|\s*[^}]+)?\s*\}\}")
 
 
 def is_literal_target(value: str) -> bool:
@@ -2221,11 +2346,25 @@ def _validate_kpi_sparkline(
     spark_y = node.attrs.get("spark-y")
 
     if spark_source and spark_source not in query_names:
-        suggestion = get_close_matches(spark_source, query_names, n=1, cutoff=0.6)
+        matches = get_close_matches(spark_source, sorted(query_names), n=1, cutoff=0.5)
+        suggestion = matches[0] if matches else None
         msg = f"references undefined query '{spark_source}'"
         if suggestion:
-            msg += f" (did you mean '{suggestion[0]}'?)"
-        errors.append(CompilationError(element=element_ref, attr="spark-source", message=msg))
+            msg += f" — Did you mean '{suggestion}'?"
+        errors.append(
+            CompilationError(
+                element=element_ref,
+                attr="spark-source",
+                message=msg,
+                code="ERR-QUERY-REF",
+                suggestion=suggestion,
+                fix=(
+                    f'Change spark-source="{spark_source}" to spark-source="{suggestion}".'
+                    if suggestion
+                    else f'Declare <query name="{spark_source}" ...> in <head>.'
+                ),
+            )
+        )
 
     if spark_source:
         for attr, value, role in (("spark-x", spark_x, "ordering"), ("spark-y", spark_y, "value")):
@@ -2886,26 +3025,46 @@ def _validate_card_sources(
         if source not in query_names:
             own_missing_source = source
             if not (tag == "kpi" and parent_missing_source == source):
-                suggestion = get_close_matches(source, query_names, n=1, cutoff=0.6)
+                matches = get_close_matches(source, sorted(query_names), n=1, cutoff=0.5)
+                suggestion = matches[0] if matches else None
                 msg = f"references undefined query '{source}'"
                 if suggestion:
-                    msg += f" (did you mean '{suggestion[0]}'?)"
+                    msg += f" — Did you mean '{suggestion}'?"
                 errors.append(
                     CompilationError(
                         element=element_ref,
                         attr="source",
                         message=msg,
                         start_line=node.start_line,
+                        code="ERR-QUERY-REF",
+                        suggestion=suggestion,
+                        fix=(
+                            f'Change source="{source}" to source="{suggestion}".'
+                            if suggestion
+                            else f'Declare <query name="{source}" ...> in <head>.'
+                        ),
                     )
                 )
 
     chart_type = node.attrs.get("type")
     if chart_type and tag == "chart" and chart_type not in VALID_CHART_TYPES:
+        matches = get_close_matches(chart_type.strip().lower(), sorted(VALID_CHART_TYPES), n=1, cutoff=0.5)
+        suggestion = matches[0] if matches else None
+        did_you_mean = f" Did you mean '{suggestion}'?" if suggestion else ""
         errors.append(
             CompilationError(
                 element=element_ref,
                 attr="type",
-                message=(f"unknown chart type '{chart_type}', valid: {', '.join(sorted(VALID_CHART_TYPES))}"),
+                message=(
+                    f"unknown chart type '{chart_type}', valid: {', '.join(sorted(VALID_CHART_TYPES))}.{did_you_mean}"
+                ),
+                code="ERR-CHART-TYPE",
+                suggestion=suggestion,
+                fix=(
+                    f'Change type="{chart_type}" to type="{suggestion}".'
+                    if suggestion
+                    else f"Use one of: {', '.join(sorted(VALID_CHART_TYPES))}."
+                ),
             )
         )
 
@@ -3240,11 +3399,26 @@ def _validate_filter_bar_scopes(
     def _check(ref: str, element: str, attr: str, kind: str) -> None:
         if not ref or ref in filter_names:
             return
-        suggestion = get_close_matches(ref, filter_names, n=1, cutoff=0.6)
+        matches = get_close_matches(ref, sorted(filter_names), n=1, cutoff=0.5)
+        suggestion = matches[0] if matches else None
         msg = f"{kind} references undefined filter '{ref}'"
         if suggestion:
-            msg += f" (did you mean '{suggestion[0]}'?)"
-        errors.append(CompilationError(element=element, attr=attr, message=msg))
+            msg += f" — Did you mean '{suggestion}'?"
+        errors.append(
+            CompilationError(
+                element=element,
+                attr=attr,
+                message=msg,
+                start_line=node.start_line,
+                code="ERR-FILTER-REF",
+                suggestion=suggestion,
+                fix=(
+                    f"Use '{suggestion}' instead of '{ref}'."
+                    if suggestion
+                    else f'Declare <filter name="{ref}" ... /> in <head>.'
+                ),
+            )
+        )
 
     if node.tag == "filter-bar":
         raw = node.attrs.get("filters")
@@ -3283,15 +3457,23 @@ def _validate_filter_option_queries(
     for pname, pdef in params.items():
         oq = getattr(pdef, "options_query", None)
         if oq and oq not in query_names:
-            suggestion = get_close_matches(oq, query_names, n=1, cutoff=0.6)
+            matches = get_close_matches(oq, sorted(query_names), n=1, cutoff=0.5)
+            suggestion = matches[0] if matches else None
             msg = f"filter '{pname}' options-query references undefined query '{oq}'"
             if suggestion:
-                msg += f" (did you mean '{suggestion[0]}'?)"
+                msg += f" — Did you mean '{suggestion}'?"
             errors.append(
                 CompilationError(
                     element=f'filter[name="{pname}"]',
                     attr="options-query",
                     message=msg,
+                    code="ERR-QUERY-REF",
+                    suggestion=suggestion,
+                    fix=(
+                        f'Change options-query="{oq}" to options-query="{suggestion}".'
+                        if suggestion
+                        else f'Declare <query name="{oq}" ...> in <head>.'
+                    ),
                 )
             )
 
@@ -3304,12 +3486,24 @@ def _validate_query_inputs(
     for q in queries:
         for inp in q.inputs:
             if inp not in query_names:
+                matches = get_close_matches(inp, sorted(query_names), n=1, cutoff=0.5)
+                suggestion = matches[0] if matches else None
+                msg = f"query '{q.name}' depends on undefined query '{inp}'"
+                if suggestion:
+                    msg += f" — Did you mean '{suggestion}'?"
                 errors.append(
                     CompilationError(
                         element=f'query[name="{q.name}"]',
                         attr="inputs",
-                        message=f"query '{q.name}' depends on undefined query '{inp}'",
+                        message=msg,
                         start_line=q.start_line,
+                        code="ERR-QUERY-REF",
+                        suggestion=suggestion,
+                        fix=(
+                            f"Use '{suggestion}' in inputs= instead of '{inp}'."
+                            if suggestion
+                            else f'Declare <query name="{inp}" ...> in <head>.'
+                        ),
                     )
                 )
 
@@ -3358,26 +3552,46 @@ def _validate_query_uses_skips(
         for token in q.uses:
             fname = token.split(":", 1)[0].strip()
             if fname and fname not in filter_names:
-                suggestion = get_close_matches(fname, filter_names, n=1, cutoff=0.6)
+                matches = get_close_matches(fname, sorted(filter_names), n=1, cutoff=0.5)
+                suggestion = matches[0] if matches else None
                 msg = f"query '{q.name}' uses undeclared filter '{fname}'"
                 if suggestion:
-                    msg += f" (did you mean '{suggestion[0]}'?)"
+                    msg += f" — Did you mean '{suggestion}'?"
                 errors.append(
                     CompilationError(
                         element=f'query[name="{q.name}"]',
                         attr="uses",
                         message=msg,
                         start_line=q.start_line,
+                        code="ERR-FILTER-REF",
+                        suggestion=suggestion,
+                        fix=(
+                            f"Use '{suggestion}' in uses= instead of '{fname}'."
+                            if suggestion
+                            else f'Declare <filter name="{fname}" ... /> in <head>.'
+                        ),
                     )
                 )
         for fname in q.skips:
             if fname and fname not in filter_names:
+                matches = get_close_matches(fname, sorted(filter_names), n=1, cutoff=0.5)
+                suggestion = matches[0] if matches else None
+                msg = f"query '{q.name}' skips undeclared filter '{fname}'"
+                if suggestion:
+                    msg += f" — Did you mean '{suggestion}'?"
                 errors.append(
                     CompilationError(
                         element=f'query[name="{q.name}"]',
                         attr="skips",
-                        message=f"query '{q.name}' skips undeclared filter '{fname}'",
+                        message=msg,
                         start_line=q.start_line,
+                        code="ERR-FILTER-REF",
+                        suggestion=suggestion,
+                        fix=(
+                            f"Use '{suggestion}' in skips= instead of '{fname}'."
+                            if suggestion
+                            else f'Declare <filter name="{fname}" ... /> in <head>.'
+                        ),
                     )
                 )
 

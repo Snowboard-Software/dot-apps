@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait as wait_futures
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from difflib import get_close_matches
 from pathlib import Path
 from typing import Any
 
@@ -56,7 +57,7 @@ from dot_apps.parser import (
     visible_params,
 )
 from dot_apps.parser.app_parser import CHART_VIEW_BINDING_ATTRS, native_chart_alias_columns
-from dot_apps.parser.app_table_spec import table_column_problem
+from dot_apps.parser.app_table_spec import _column_defs, _levels, table_column_problem
 from dot_apps.parser.app_viewer_scope import (
     ViewerScopeError,
     document_with_viewer_defaults,
@@ -70,6 +71,76 @@ from dot_apps.runtime.uploads import UploadStore
 
 _OPTS_PREFIX = "_opts_"
 _OPTIONS_LIMIT = 10_000
+
+VALID_PIPE_FORMATTERS = frozenset(
+    {
+        "currency",
+        "currency_whole",
+        "currency_compact",
+        "percent",
+        "percent_ratio",
+        "percent-ratio",
+        "integer",
+        "number",
+        "compact",
+        "date",
+        "raw",
+    }
+)
+_DECIMAL_PIPE_RE = re.compile(r"^decimal:[0-6]$")
+_INTERP_WITH_FMT_RE = re.compile(
+    r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)(?:\s*\|\s*([^}]+?))?\s*\}\}"
+)
+
+
+def is_valid_pipe_formatter(fmt: str) -> bool:
+    """Return True if `fmt` is a supported `{{query.col | fmt}}` pipe formatter."""
+    cleaned = fmt.strip()
+    return cleaned in VALID_PIPE_FORMATTERS or bool(_DECIMAL_PIPE_RE.fullmatch(cleaned))
+
+
+def resolve_query_src_path(app_path: Path, workspace_root: Path, src_raw: str) -> tuple[Path | None, str | None]:
+    """Safely resolve a `<query src="...">` path relative to `app_path.parent` (fallback `workspace_root`).
+
+    Enforces strict path-traversal containment within `workspace_root` or `app_path.parent`.
+    """
+    src_clean = (src_raw or "").strip()
+    if not src_clean:
+        return None, "Empty `src` attribute on <query>."
+
+    ws_root = workspace_root.resolve()
+    app_dir = app_path.resolve().parent
+    raw_path = Path(src_clean)
+
+    if raw_path.is_absolute():
+        return None, (
+            f"Path traversal blocked: external query `src=\"{src_raw}\"` must be a relative path "
+            "inside the workspace."
+        )
+
+    def _is_contained(p: Path) -> bool:
+        return p.is_relative_to(ws_root) or p.is_relative_to(app_dir)
+
+    cand_app = (app_dir / raw_path).resolve()
+    if not _is_contained(cand_app):
+        return None, (
+            f"Path traversal blocked: external query `src=\"{src_raw}\"` resolves outside the workspace."
+        )
+    if cand_app.is_file():
+        return cand_app, None
+
+    cand_ws = (ws_root / raw_path).resolve()
+    if not _is_contained(cand_ws):
+        return None, (
+            f"Path traversal blocked: external query `src=\"{src_raw}\"` resolves outside the workspace."
+        )
+    if cand_ws.is_file():
+        return cand_ws, None
+
+    return None, (
+        f"External query file not found: '{src_raw}' "
+        f"(searched relative to '{app_dir.name}/' and workspace root)."
+    )
 
 
 @dataclass
@@ -105,6 +176,9 @@ class ValidationIssue:
     message: str
     line: int | None = None
     query: str | None = None
+    code: str | None = None
+    suggestion: str | None = None
+    fix: str | None = None
 
 
 def _is_ignored(path: Path) -> bool:
@@ -311,6 +385,7 @@ class _ParsedCacheEntry:
     source: str
     document: DotDocument
     parse_errors: list[CompilationError]
+    dep_stats: tuple[tuple[Path, int, int], ...] = ()
 
 
 def _resolve_cache_dir(base_dir: Path, explicit: Path | None) -> Path:
@@ -414,6 +489,52 @@ class AppRuntimeEngine:
         with self._parse_cache_lock:
             self._parse_cache.clear()
 
+    def _hydrate_external_queries(
+        self,
+        app_path: Path,
+        doc: DotDocument,
+        errors: list[CompilationError],
+    ) -> tuple[tuple[Path, int, int], ...]:
+        """Resolve `<query src="...">` files into `query.body` with strict workspace containment."""
+        dep_stats: list[tuple[Path, int, int]] = []
+        for q in doc.queries:
+            if not q.src:
+                continue
+            resolved_path, err_msg = resolve_query_src_path(app_path, self.workspace_root, q.src)
+            if err_msg or resolved_path is None:
+                q.src_error = err_msg or f"Failed to resolve external query '{q.src}'."
+                errors.append(
+                    CompilationError(
+                        element=f'query[name="{q.name}"]',
+                        attr="src",
+                        message=f"Query '{q.name}': {q.src_error}",
+                        start_line=q.start_line,
+                        code="ERR-QUERY-SRC",
+                        fix=f"Verify '{q.src}' exists inside the workspace and uses a relative path without '..' escaping the root.",
+                    )
+                )
+                continue
+            try:
+                content = resolved_path.read_text(encoding="utf-8")
+                st = resolved_path.stat()
+                dep_stats.append((resolved_path, st.st_mtime_ns, st.st_size))
+                q.body = content.rstrip("\n") if q.kind == "python" else content.strip()
+                if q.kind == "python":
+                    q.body_start_line = 1
+            except OSError as exc:
+                q.src_error = f"Could not read external query file '{q.src}': {exc}"
+                errors.append(
+                    CompilationError(
+                        element=f'query[name="{q.name}"]',
+                        attr="src",
+                        message=f"Query '{q.name}': {q.src_error}",
+                        start_line=q.start_line,
+                        code="ERR-QUERY-SRC",
+                        fix=f"Check file permissions and encoding for '{q.src}'.",
+                    )
+                )
+        return tuple(dep_stats)
+
     def _parse_file_cached(self, fp: Path) -> _ParsedCacheEntry:
         resolved = fp.resolve()
         st = resolved.stat()
@@ -424,16 +545,29 @@ class AppRuntimeEngine:
             if cached is not None and cached.mtime_ns == mtime_ns and cached.size == size:
                 has_lock = Path(f"{resolved}.lock").exists()
                 if cached.entry.has_lock == has_lock:
-                    return cached
+                    deps_fresh = True
+                    for dep_path, dep_mtime_ns, dep_size in cached.dep_stats:
+                        try:
+                            dst = dep_path.stat()
+                            if dst.st_mtime_ns != dep_mtime_ns or dst.st_size != dep_size:
+                                deps_fresh = False
+                                break
+                        except OSError:
+                            deps_fresh = False
+                            break
+                    if deps_fresh:
+                        return cached
 
         rel = resolved.relative_to(self.base_dir).as_posix()
         app_id = rel[:-4] if rel.endswith(".app") else rel
         folder = str(Path(rel).parent.as_posix())
         if folder == ".":
             folder = ""
+        dep_stats: tuple[tuple[Path, int, int], ...] = ()
         try:
             source = resolved.read_text(encoding="utf-8")
             doc, errs = parse_dot_html(source)
+            dep_stats = self._hydrate_external_queries(resolved, doc, errs)
             doc = _synthesize_filter_options(doc)
             title = doc.title or resolved.stem.replace("_", " ").replace("-", " ").title()
             owner = doc.owner
@@ -464,6 +598,7 @@ class AppRuntimeEngine:
             source=source,
             document=doc,
             parse_errors=errs,
+            dep_stats=dep_stats,
         )
         with self._parse_cache_lock:
             self._parse_cache[resolved] = parsed
@@ -553,6 +688,13 @@ class AppRuntimeEngine:
         explain_only: bool = False,
     ) -> DatasetResult:
         start = time.monotonic()
+        if query.src_error:
+            return DatasetResult(
+                query_name=query.name,
+                status="failed",
+                error=query.src_error,
+                execution_time_ms=0,
+            )
         doc = loaded.document
         scoped_param_defs = visible_params(doc.config.params, query.section)
         scoped_values = self._effective_params(doc, param_values, section=query.section)
@@ -1120,6 +1262,7 @@ class AppRuntimeEngine:
             except ViewerScopeError:
                 source = entry.path.read_text(encoding="utf-8")
                 doc, errs = parse_dot_html(source)
+                self._hydrate_external_queries(entry.path, doc, errs)
                 doc = _synthesize_filter_options(doc)
                 cleared = params_without_viewer_defaults(doc.config.params)
                 doc = doc.model_copy(update={"config": doc.config.model_copy(update={"params": cleared})})
@@ -1134,6 +1277,7 @@ class AppRuntimeEngine:
                 )
 
             for err in loaded.parse_errors:
+                q_match = re.match(r'^query\[name="([^"]+)"\]$', err.element or "")
                 issues.append(
                     ValidationIssue(
                         app_id=entry.app_id,
@@ -1141,14 +1285,21 @@ class AppRuntimeEngine:
                         severity="error",
                         message=err.message,
                         line=err.start_line,
+                        query=q_match.group(1) if q_match else None,
+                        code=err.code,
+                        suggestion=err.suggestion,
+                        fix=err.fix,
                     )
                 )
 
             doc = loaded.document
             query_columns: dict[str, list[str]] = {}
+            executed_datasets: dict[str, dict[str, Any]] = {}
             by_name = {q.name: q for q in doc.queries}
 
             for q in doc.queries:
+                if q.src_error:
+                    continue
                 if q.kind in {"sql_request", "dbt_sl_request"}:
                     diag = inspect_lock_entry(entry.path.name, loaded.lock, loaded.lock_error, q, doc.config.params)
                     if diag.severity == "warning":
@@ -1188,6 +1339,7 @@ class AppRuntimeEngine:
                                 ),
                                 line=q.start_line,
                                 query=q.name,
+                                fix=f"Guard with `(${pname} IS NULL OR col = ${pname})` or add default= on <filter name=\"{pname}\">.",
                             )
                         )
                 elif q.kind == "python":
@@ -1202,11 +1354,12 @@ class AppRuntimeEngine:
                                 ),
                                 line=q.start_line,
                                 query=q.name,
+                                fix="Call save_df(df), save_figure(fig), or set_message(...) at the end of the Python query.",
                             )
                         )
 
             if execute:
-                # Execute full non-action DAG (including Python!) to catch runtime errors and validate Python schemas
+                # Execute full non-action DAG (including Python!) to catch runtime errors and validate schemas + data quality
                 for ev in self.stream_app_runtime(
                     entry.app_id,
                     param_values={},
@@ -1219,6 +1372,8 @@ class AppRuntimeEngine:
                         ds_dict = ev["dataset"]
                         qobj = by_name.get(qname)
                         if ds_dict.get("status") == "failed":
+                            if qobj is not None and qobj.src_error:
+                                continue
                             issues.append(
                                 ValidationIssue(
                                     app_id=entry.app_id,
@@ -1229,11 +1384,15 @@ class AppRuntimeEngine:
                                     query=qname,
                                 )
                             )
-                        elif ds_dict.get("columns"):
-                            query_columns[qname] = [str(c["name"]) for c in ds_dict["columns"]]
+                        else:
+                            executed_datasets[qname] = ds_dict
+                            if ds_dict.get("columns"):
+                                query_columns[qname] = [str(c["name"]) for c in ds_dict["columns"]]
                 # Also validate on-demand queries with explain_only so they aren't skipped
                 if run_explain:
                     for q in doc.queries:
+                        if q.src_error:
+                            continue
                         if q.on_demand and q.name not in query_columns:
                             res = self._execute_query(loaded, q, {}, {}, explain_only=True)
                             if res.status == "failed":
@@ -1251,6 +1410,8 @@ class AppRuntimeEngine:
                                 query_columns[q.name] = [c.name for c in res.columns]
             elif run_explain:
                 for q in doc.queries:
+                    if q.src_error:
+                        continue
                     res = self._execute_query(
                         loaded,
                         q,
@@ -1273,12 +1434,19 @@ class AppRuntimeEngine:
                         query_columns[q.name] = [c.name for c in res.columns]
 
             all_nodes = _collect_nodes(doc.body)
-            # Validate <button action="..."> targets and {{query.column}} interpolations
+            # Validate <button action="..."> targets and {{query.column | fmt}} interpolations
             self._validate_actions_and_interpolations(entry, by_name, all_nodes, query_columns, issues)
+
+            # Validate declarative click-filter="..." on <chart> and <data-table>
+            self._validate_click_filters(entry, doc, query_columns, issues)
 
             # Card column-binding checks against real query schemas (DuckDB DESCRIBE, Malloy /compile, inline data, or executed Python)
             if query_columns:
                 self._validate_card_columns(entry, all_nodes, query_columns, issues)
+
+            # Data-quality warnings for blind coding agents when --execute ran
+            if execute and executed_datasets:
+                self._validate_executed_data_quality(entry, all_nodes, executed_datasets, by_name, issues)
 
             # Unused filter check (warnings only)
             self._validate_unused_filters(entry, loaded, all_nodes, issues)
@@ -1289,6 +1457,16 @@ class AppRuntimeEngine:
 
         return issues
 
+    @staticmethod
+    def _closest_match(target: str, candidates: list[str] | set[str], cutoff: float = 0.5) -> str | None:
+        by_lower: dict[str, str] = {}
+        for cand in sorted(candidates):
+            by_lower.setdefault(cand.lower(), cand)
+        if not by_lower:
+            return None
+        matches = get_close_matches(target.lower(), list(by_lower.keys()), n=1, cutoff=cutoff)
+        return by_lower[matches[0]] if matches else None
+
     def _validate_actions_and_interpolations(
         self,
         entry: AppEntry,
@@ -1297,21 +1475,31 @@ class AppRuntimeEngine:
         query_columns: dict[str, list[str]],
         issues: list[ValidationIssue],
     ) -> None:
-        interp_re = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+        query_names = set(by_name)
+        formatter_candidates = sorted(VALID_PIPE_FORMATTERS) + ["decimal:2"]
         for node in nodes:
             if node.tag == "button":
                 action = (node.attrs.get("action") or "").strip()
                 if action:
                     target = by_name.get(action)
                     if target is None:
+                        suggestion = self._closest_match(action, query_names)
+                        did_you_mean = f" Did you mean '{suggestion}'?" if suggestion else ""
                         issues.append(
                             ValidationIssue(
                                 app_id=entry.app_id,
                                 path=entry.rel_path,
                                 severity="error",
-                                message=f"<button action=\"{action}\"> references unknown query '{action}'.",
+                                message=f"<button action=\"{action}\"> references unknown query '{action}'.{did_you_mean}",
                                 line=node.start_line,
                                 query=action,
+                                code="ERR-QUERY-REF",
+                                suggestion=suggestion,
+                                fix=(
+                                    f'Change action="{action}" to action="{suggestion}".'
+                                    if suggestion
+                                    else f'Declare <query name="{action}" trigger="action" ...> in <head>.'
+                                ),
                             )
                         )
                     elif target.trigger != "action" and not target.on_demand:
@@ -1326,25 +1514,149 @@ class AppRuntimeEngine:
                                 ),
                                 line=node.start_line,
                                 query=action,
+                                fix=f'Add trigger="action" to <query name="{action}">.',
                             )
                         )
             if node.text and "{{" in node.text:
-                for m in interp_re.finditer(node.text):
+                for m in _INTERP_WITH_FMT_RE.finditer(node.text):
                     qname, cname = m.group(1), m.group(2)
+                    fmt_raw = (m.group(3) or "").strip()
+                    raw_expr = f"{qname}.{cname} | {fmt_raw}" if fmt_raw else f"{qname}.{cname}"
                     if qname not in by_name:
+                        suggestion = self._closest_match(qname, query_names)
+                        did_you_mean = f" Did you mean '{suggestion}'?" if suggestion else ""
                         issues.append(
                             ValidationIssue(
                                 app_id=entry.app_id,
                                 path=entry.rel_path,
                                 severity="error",
-                                message=f"Inline citation `{{{{{qname}.{cname}}}}}` references unknown query '{qname}'.",
+                                message=(
+                                    f"Inline citation `{{{{{raw_expr}}}}}` references unknown query '{qname}'.{did_you_mean}"
+                                ),
                                 line=node.start_line,
                                 query=qname,
+                                code="ERR-QUERY-REF",
+                                suggestion=suggestion,
+                                fix=(
+                                    f"Replace '{qname}' with '{suggestion}'."
+                                    if suggestion
+                                    else f'Declare <query name="{qname}" ...> in <head>.'
+                                ),
                             )
                         )
                     elif qname in query_columns:
                         cols = query_columns[qname]
                         if cname.lower() not in {c.lower() for c in cols}:
+                            shown = ", ".join(cols[:20])
+                            suggestion = self._closest_match(cname, cols)
+                            did_you_mean = f" Did you mean '{suggestion}'?" if suggestion else ""
+                            issues.append(
+                                ValidationIssue(
+                                    app_id=entry.app_id,
+                                    path=entry.rel_path,
+                                    severity="error",
+                                    message=(
+                                        f"Inline citation `{{{{{raw_expr}}}}}` references missing column '{cname}'.{did_you_mean} "
+                                        f"Query '{qname}' returns: {shown}."
+                                    ),
+                                    line=node.start_line,
+                                    query=qname,
+                                    code="ERR-COLUMN-NOT-FOUND",
+                                    suggestion=suggestion,
+                                    fix=(
+                                        f"Replace '{cname}' with '{suggestion}'."
+                                        if suggestion
+                                        else f"Use one of: {shown}."
+                                    ),
+                                )
+                            )
+                    if fmt_raw and not is_valid_pipe_formatter(fmt_raw):
+                        suggestion = self._closest_match(fmt_raw, formatter_candidates)
+                        did_you_mean = f" Did you mean '{suggestion}'?" if suggestion else ""
+                        valid_list = ", ".join(sorted(VALID_PIPE_FORMATTERS)) + ", decimal:<0-6>"
+                        issues.append(
+                            ValidationIssue(
+                                app_id=entry.app_id,
+                                path=entry.rel_path,
+                                severity="warning",
+                                message=(
+                                    f"Inline citation `{{{{{raw_expr}}}}}` uses unknown formatter '{fmt_raw}'.{did_you_mean} "
+                                    f"Valid formatters: {valid_list}."
+                                ),
+                                line=node.start_line,
+                                query=qname if qname in by_name else None,
+                                code="WARN-UNKNOWN-FORMATTER",
+                                suggestion=suggestion,
+                                fix=(
+                                    f"Change '| {fmt_raw}' to '| {suggestion}'."
+                                    if suggestion
+                                    else f"Use one of: {valid_list}."
+                                ),
+                            )
+                        )
+
+    def _validate_click_filters(
+        self,
+        entry: AppEntry,
+        doc: DotDocument,
+        query_columns: dict[str, list[str]],
+        issues: list[ValidationIssue],
+    ) -> None:
+        """Validate declarative `click-filter="filter[:col]"` on `<chart>` and `<data-table>`."""
+        params = doc.config.params
+
+        def _walk(node: DotNode, section: str | None = None) -> None:
+            if node.tag == "section":
+                sid = node.attrs.get("id")
+                if sid and any(p.section == sid for p in params.values()):
+                    section = sid
+            if node.tag in {"chart", "data-table"} and "click-filter" in node.attrs:
+                raw = (node.attrs.get("click-filter") or "").strip()
+                filter_names = set(visible_params(params, section))
+                if not raw:
+                    issues.append(
+                        ValidationIssue(
+                            app_id=entry.app_id,
+                            path=entry.rel_path,
+                            severity="error",
+                            message=f"<{node.tag} click-filter=\"\"> needs a filter name (e.g. click-filter=\"region\").",
+                            line=node.start_line,
+                            code="ERR-FILTER-REF",
+                            fix="Set click-filter to the name of a declared <filter>.",
+                        )
+                    )
+                else:
+                    target_filter, _, target_col = raw.partition(":")
+                    target_filter = target_filter.strip()
+                    target_col = target_col.strip()
+                    if target_filter not in filter_names:
+                        suggestion = self._closest_match(target_filter, filter_names)
+                        did_you_mean = f" Did you mean '{suggestion}'?" if suggestion else ""
+                        replacement = f"{suggestion}:{target_col}" if (suggestion and target_col) else suggestion
+                        issues.append(
+                            ValidationIssue(
+                                app_id=entry.app_id,
+                                path=entry.rel_path,
+                                severity="error",
+                                message=(
+                                    f"<{node.tag} click-filter=\"{raw}\"> references undefined filter '{target_filter}'.{did_you_mean}"
+                                ),
+                                line=node.start_line,
+                                code="ERR-FILTER-REF",
+                                suggestion=suggestion,
+                                fix=(
+                                    f'Change click-filter="{raw}" to click-filter="{replacement}".'
+                                    if replacement
+                                    else f'Declare <filter name="{target_filter}" ... /> in <head>.'
+                                ),
+                            )
+                        )
+                    elif target_col:
+                        src = (node.attrs.get("source") or "").strip()
+                        cols = query_columns.get(src)
+                        if cols and target_col.lower() not in {c.lower() for c in cols}:
+                            suggestion = self._closest_match(target_col, cols)
+                            did_you_mean = f" Did you mean '{suggestion}'?" if suggestion else ""
                             shown = ", ".join(cols[:20])
                             issues.append(
                                 ValidationIssue(
@@ -1352,13 +1664,24 @@ class AppRuntimeEngine:
                                     path=entry.rel_path,
                                     severity="error",
                                     message=(
-                                        f"Inline citation `{{{{{qname}.{cname}}}}}` references missing column '{cname}'. "
-                                        f"Query '{qname}' returns: {shown}."
+                                        f"<{node.tag} click-filter=\"{raw}\"> references missing column '{target_col}' on source=\"{src}\".{did_you_mean} "
+                                        f"Query returns: {shown}."
                                     ),
                                     line=node.start_line,
-                                    query=qname,
+                                    query=src,
+                                    code="ERR-COLUMN-NOT-FOUND",
+                                    suggestion=suggestion,
+                                    fix=(
+                                        f'Change click-filter="{raw}" to click-filter="{target_filter}:{suggestion}".'
+                                        if suggestion
+                                        else f"Use one of: {shown}."
+                                    ),
                                 )
                             )
+            for child in node.children:
+                _walk(child, section)
+
+        _walk(doc.body)
 
     def _validate_dot_cloud_compat(
         self,
@@ -1393,6 +1716,18 @@ class AppRuntimeEngine:
                     ),
                 )
             )
+        if doc.config.theme.preset:
+            issues.append(
+                ValidationIssue(
+                    app_id=entry.app_id,
+                    path=entry.rel_path,
+                    severity="warning",
+                    message=(
+                        f"[dot-cloud] `<theme preset=\"{doc.config.theme.preset}\">` named theme presets are standalone-only; "
+                        "expand explicit `color=`, `base=`, `space=`, `radius=` attributes for Dot Cloud."
+                    ),
+                )
+            )
         for key, pdef in doc.config.params.items():
             if pdef.type == "file":
                 issues.append(
@@ -1418,6 +1753,20 @@ class AppRuntimeEngine:
         for q in doc.queries:
             if q.name.startswith(_OPTS_PREFIX):
                 continue
+            if q.src:
+                issues.append(
+                    ValidationIssue(
+                        app_id=entry.app_id,
+                        path=entry.rel_path,
+                        severity="warning",
+                        message=(
+                            f"[dot-cloud] `<query name=\"{q.name}\" src=\"{q.src}\">` external query files are standalone-only; "
+                            "inline the query body before pushing to Dot Cloud."
+                        ),
+                        line=q.start_line,
+                        query=q.name,
+                    )
+                )
             if q.kind == "malloy":
                 issues.append(
                     ValidationIssue(
@@ -1508,6 +1857,45 @@ class AppRuntimeEngine:
                         line=node.start_line,
                     )
                 )
+            elif node.tag == "md":
+                issues.append(
+                    ValidationIssue(
+                        app_id=entry.app_id,
+                        path=entry.rel_path,
+                        severity="warning",
+                        message="[dot-cloud] `<md>` / `<markdown>` narrative blocks are standalone-only; use standard HTML elements for Dot Cloud.",
+                        line=node.start_line,
+                    )
+                )
+            if node.attrs.get("click-filter"):
+                issues.append(
+                    ValidationIssue(
+                        app_id=entry.app_id,
+                        path=entry.rel_path,
+                        severity="warning",
+                        message=(
+                            f"[dot-cloud] `<{node.tag} click-filter=\"{node.attrs['click-filter']}\">` is standalone-only."
+                        ),
+                        line=node.start_line,
+                    )
+                )
+            if node.text and "{{" in node.text:
+                for m in _INTERP_WITH_FMT_RE.finditer(node.text):
+                    fmt_raw = (m.group(3) or "").strip()
+                    if fmt_raw:
+                        issues.append(
+                            ValidationIssue(
+                                app_id=entry.app_id,
+                                path=entry.rel_path,
+                                severity="warning",
+                                message=(
+                                    f"[dot-cloud] Pipe formatter `{{{{{m.group(1)}.{m.group(2)} | {fmt_raw}}}}}` is standalone-only; "
+                                    "Dot Cloud supports bare `{{query.col}}` interpolations."
+                                ),
+                                line=node.start_line,
+                                query=m.group(1),
+                            )
+                        )
 
     def _validate_card_columns(
         self,
@@ -1516,7 +1904,38 @@ class AppRuntimeEngine:
         query_columns: dict[str, list[str]],
         issues: list[ValidationIssue],
     ) -> None:
+        from dot_apps.parser.app_parser import is_literal_target
+
         nested_kpis: set[int] = set()
+
+        def _append_missing_col(
+            *,
+            desc: str,
+            missing_col: str,
+            src: str,
+            cols: list[str],
+            line: int | None,
+        ) -> None:
+            shown = ", ".join(cols[:20]) + (f", +{len(cols) - 20} more" if len(cols) > 20 else "")
+            suggestion = self._closest_match(missing_col, cols)
+            did_you_mean = f" Did you mean '{suggestion}'?" if suggestion else ""
+            issues.append(
+                ValidationIssue(
+                    app_id=entry.app_id,
+                    path=entry.rel_path,
+                    severity="error",
+                    message=f"{desc} not found.{did_you_mean} Available columns: {shown}.",
+                    line=line,
+                    query=src,
+                    code="ERR-COLUMN-NOT-FOUND",
+                    suggestion=suggestion,
+                    fix=(
+                        f"Replace '{missing_col}' with '{suggestion}'."
+                        if suggestion
+                        else f"Use one of: {shown}."
+                    ),
+                )
+            )
 
         def _check_kpi(kpi_node: DotNode, parent_src: str = "", fallback_line: int | None = None) -> None:
             src = (kpi_node.attrs.get("source") or parent_src).strip()
@@ -1524,41 +1943,30 @@ class AppRuntimeEngine:
             if not cols:
                 return
             cols_lower = {c.lower() for c in cols}
-            shown = ", ".join(cols[:20])
-            for attr in ("col", "delta-col", "share-of"):
+            for attr in ("col", "delta-col", "share-of", "target"):
                 cname = (kpi_node.attrs.get(attr) or "").strip()
+                if attr == "target" and cname and is_literal_target(cname):
+                    continue
                 if cname and cname.lower() not in cols_lower:
-                    issues.append(
-                        ValidationIssue(
-                            app_id=entry.app_id,
-                            path=entry.rel_path,
-                            severity="error",
-                            message=(
-                                f"<{kpi_node.tag} {attr}=\"{cname}\"> on source=\"{src}\" not found. "
-                                f"Query returns: {shown}."
-                            ),
-                            line=kpi_node.start_line or fallback_line,
-                            query=src,
-                        )
+                    _append_missing_col(
+                        desc=f"<{kpi_node.tag} {attr}=\"{cname}\"> on source=\"{src}\"",
+                        missing_col=cname,
+                        src=src,
+                        cols=cols,
+                        line=kpi_node.start_line or fallback_line,
                     )
             spark_src = (kpi_node.attrs.get("spark-source") or src).strip()
             for spark_attr in ("spark-col", "spark-x", "spark-y", "spark-compare"):
                 spark_col = (kpi_node.attrs.get(spark_attr) or "").strip()
                 if spark_col and spark_src in query_columns:
-                    scols = {c.lower() for c in query_columns[spark_src]}
-                    if spark_col.lower() not in scols:
-                        issues.append(
-                            ValidationIssue(
-                                app_id=entry.app_id,
-                                path=entry.rel_path,
-                                severity="error",
-                                message=(
-                                    f"<{kpi_node.tag} {spark_attr}=\"{spark_col}\"> on spark-source=\"{spark_src}\" not found. "
-                                    f"Query returns: {', '.join(query_columns[spark_src][:20])}."
-                                ),
-                                line=kpi_node.start_line or fallback_line,
-                                query=spark_src,
-                            )
+                    scols = query_columns[spark_src]
+                    if spark_col.lower() not in {c.lower() for c in scols}:
+                        _append_missing_col(
+                            desc=f"<{kpi_node.tag} {spark_attr}=\"{spark_col}\"> on spark-source=\"{spark_src}\"",
+                            missing_col=spark_col,
+                            src=spark_src,
+                            cols=scols,
+                            line=kpi_node.start_line or fallback_line,
                         )
 
         for node in nodes:
@@ -1578,31 +1986,29 @@ class AppRuntimeEngine:
                 cols_lower = {c.lower() for c in cols}
                 chart_type = (node.attrs.get("type") or "").strip().lower()
                 expected = list(native_chart_alias_columns(node.attrs))
+                # Always verify core column bindings (x, y, series, size, value) even when partial
+                for attr_name in ("x", "series", "size", "value"):
+                    v = (node.attrs.get(attr_name) or "").strip()
+                    if v and v not in expected:
+                        expected.append(v)
+                for y_col in [p.strip() for p in (node.attrs.get("y") or "").split(",") if p.strip()]:
+                    if y_col not in expected:
+                        expected.append(y_col)
                 if chart_type in {"kpi", "gauge"}:
                     for a in ("col", "delta-col", "value", "target"):
                         v = (node.attrs.get(a) or "").strip()
-                        if v and v not in expected:
-                            expected.append(v)
-                elif chart_type == "heatmap":
-                    for a in ("x", "y", "value", "size"):
-                        v = (node.attrs.get(a) or "").strip()
+                        if a == "target" and v and is_literal_target(v):
+                            continue
                         if v and v not in expected:
                             expected.append(v)
                 missing = [c for c in expected if c.lower() not in cols_lower]
-                if missing:
-                    shown = ", ".join(cols[:20]) + (f", +{len(cols) - 20} more" if len(cols) > 20 else "")
-                    issues.append(
-                        ValidationIssue(
-                            app_id=entry.app_id,
-                            path=entry.rel_path,
-                            severity="error",
-                            message=(
-                                f"<chart source=\"{src}\"> references missing column(s): {', '.join(missing)}. "
-                                f"Query returns: {shown}."
-                            ),
-                            line=node.start_line,
-                            query=src,
-                        )
+                for miss in missing:
+                    _append_missing_col(
+                        desc=f"<chart source=\"{src}\"> column '{miss}'",
+                        missing_col=miss,
+                        src=src,
+                        cols=cols,
+                        line=node.start_line,
                     )
             elif node.tag == "markers":
                 src = (node.attrs.get("source") or "").strip()
@@ -1615,41 +2021,203 @@ class AppRuntimeEngine:
                     for a in ("x", "label", "kind", "until")
                     if (node.attrs.get(a) or "").strip()
                 ]
-                missing = [c for c in expected if c.lower() not in cols_lower]
-                if missing:
-                    shown = ", ".join(cols[:20])
-                    issues.append(
-                        ValidationIssue(
-                            app_id=entry.app_id,
-                            path=entry.rel_path,
-                            severity="error",
-                            message=(
-                                f"<markers source=\"{src}\"> references missing column(s): {', '.join(missing)}. "
-                                f"Query returns: {shown}."
-                            ),
-                            line=node.start_line,
-                            query=src,
-                        )
+                for miss in [c for c in expected if c.lower() not in cols_lower]:
+                    _append_missing_col(
+                        desc=f"<markers source=\"{src}\"> column '{miss}'",
+                        missing_col=miss,
+                        src=src,
+                        cols=cols,
+                        line=node.start_line,
                     )
             elif node.tag == "data-table":
                 src = (node.attrs.get("source") or "").strip()
                 cols = query_columns.get(src)
                 if not cols:
                     continue
+                cols_lower = {c.lower() for c in cols}
                 prob = table_column_problem(node, cols)
                 if prob:
+                    # Extract first missing column candidate for fuzzy suggestion
+                    missing_cands: list[str] = []
+                    for attr in ("group-by", "pivot"):
+                        for lvl_name, _ in _levels(node.attrs.get(attr)):
+                            if lvl_name and lvl_name.lower() not in cols_lower:
+                                missing_cands.append(lvl_name)
+                    for cdef in _column_defs(node):
+                        col_ref = (cdef.attrs.get("col") or cdef.attrs.get("name") or "").strip()
+                        if col_ref and not cdef.attrs.get("formula") and col_ref.lower() not in cols_lower:
+                            missing_cands.append(col_ref)
+                    suggestion = self._closest_match(missing_cands[0], cols) if missing_cands else None
+                    did_you_mean = f" Did you mean '{suggestion}'?" if suggestion else ""
                     issues.append(
                         ValidationIssue(
                             app_id=entry.app_id,
                             path=entry.rel_path,
                             severity="error",
-                            message=f"<data-table source=\"{src}\">: {prob}",
+                            message=f"<data-table source=\"{src}\">: {prob}{did_you_mean}",
                             line=node.start_line,
                             query=src,
+                            code="ERR-COLUMN-NOT-FOUND",
+                            suggestion=suggestion,
+                            fix=(
+                                f"Replace '{missing_cands[0]}' with '{suggestion}'."
+                                if (suggestion and missing_cands)
+                                else f"Use one of: {', '.join(cols[:20])}."
+                            ),
                         )
                     )
+                else:
+                    # Also check <column name="..."> when written without col= or formula=
+                    for cdef in _column_defs(node):
+                        if not cdef.attrs.get("col") and not cdef.attrs.get("formula"):
+                            cname = (cdef.attrs.get("name") or "").strip()
+                            if cname and cname.lower() not in cols_lower:
+                                _append_missing_col(
+                                    desc=f"<data-table source=\"{src}\"> <column name=\"{cname}\">",
+                                    missing_col=cname,
+                                    src=src,
+                                    cols=cols,
+                                    line=cdef.start_line or node.start_line,
+                                )
             elif node.tag == "kpi" and id(node) not in nested_kpis:
                 _check_kpi(node)
+
+    def _validate_executed_data_quality(
+        self,
+        entry: AppEntry,
+        nodes: list[DotNode],
+        executed_datasets: dict[str, dict[str, Any]],
+        by_name: dict[str, DotQuery],
+        issues: list[ValidationIssue],
+    ) -> None:
+        """Emit agent-readable data-quality warnings on executed datasets (`validate --execute`)."""
+        # 1. WARN-EMPTY-RESULT
+        for qname, ds in executed_datasets.items():
+            if qname.startswith(_OPTS_PREFIX):
+                continue
+            if ds.get("status") != "completed":
+                continue
+            if ds.get("figure") is not None or ds.get("message") is not None:
+                continue
+            if int(ds.get("row_count") or 0) == 0:
+                qobj = by_name.get(qname)
+                issues.append(
+                    ValidationIssue(
+                        app_id=entry.app_id,
+                        path=entry.rel_path,
+                        severity="warning",
+                        message=f"Query '{qname}' executed cleanly but returned 0 rows.",
+                        line=qobj.start_line if qobj else None,
+                        query=qname,
+                        code="WARN-EMPTY-RESULT",
+                        fix="Check WHERE filters, default filter values, or underlying source data.",
+                    )
+                )
+
+        def _exact_col_key(rows: list[dict[str, Any]], col: str) -> str | None:
+            if not rows or not col:
+                return None
+            sample = rows[0]
+            if col in sample:
+                return col
+            target = col.lower()
+            for k in sample:
+                if str(k).lower() == target:
+                    return str(k)
+            return None
+
+        # 2. WARN-COLUMN-ALL-NULL and 3. WARN-SINGLE-VALUE-AXIS
+        seen_null_warnings: set[tuple[str, str, int | None]] = set()
+        nested_kpis: set[int] = set()
+
+        def _check_all_null(src: str, col: str, label: str, line: int | None) -> None:
+            ds = executed_datasets.get(src)
+            if not ds or ds.get("status") != "completed":
+                return
+            rows = ds.get("rows") or []
+            if not rows:
+                return
+            exact = _exact_col_key(rows, col)
+            if exact is None:
+                return
+            if all(r.get(exact) is None for r in rows):
+                key = (src, exact.lower(), line)
+                if key in seen_null_warnings:
+                    return
+                seen_null_warnings.add(key)
+                issues.append(
+                    ValidationIssue(
+                        app_id=entry.app_id,
+                        path=entry.rel_path,
+                        severity="warning",
+                        message=(
+                            f"{label} column '{col}' on source=\"{src}\" is 100% NULL across all {len(rows)} returned row(s)."
+                        ),
+                        line=line,
+                        query=src,
+                        code="WARN-COLUMN-ALL-NULL",
+                        fix=f"Inspect the expression producing '{col}' in query '{src}' (possible broken join, cast, or division by zero).",
+                    )
+                )
+
+        for node in nodes:
+            if node.tag == "kpis":
+                parent_src = (node.attrs.get("source") or "").strip()
+                for child in node.children:
+                    if child.tag == "kpi":
+                        nested_kpis.add(id(child))
+                        src = (child.attrs.get("source") or parent_src).strip()
+                        col = (child.attrs.get("col") or "").strip()
+                        if src and col:
+                            _check_all_null(src, col, "<kpi>", child.start_line or node.start_line)
+
+        for node in nodes:
+            if node.tag == "kpi" and id(node) not in nested_kpis:
+                src = (node.attrs.get("source") or "").strip()
+                col = (node.attrs.get("col") or "").strip()
+                if src and col:
+                    _check_all_null(src, col, "<kpi>", node.start_line)
+            elif node.tag == "chart":
+                src = (node.attrs.get("source") or "").strip()
+                if not src:
+                    continue
+                chart_type = (node.attrs.get("type") or "").strip().lower()
+                # Check all-NULL on y / value / col
+                y_cols = [p.strip() for p in (node.attrs.get("y") or "").split(",") if p.strip()]
+                for c in y_cols:
+                    _check_all_null(src, c, f"<chart type=\"{chart_type or 'chart'}\">", node.start_line)
+                for attr in ("value", "col"):
+                    c = (node.attrs.get(attr) or "").strip()
+                    if c:
+                        _check_all_null(src, c, f"<chart type=\"{chart_type or 'chart'}\">", node.start_line)
+
+                # Check single-value x axis on line / area charts
+                if chart_type in {"line", "area"}:
+                    x_col = (node.attrs.get("x") or "").strip()
+                    ds = executed_datasets.get(src)
+                    if x_col and ds and ds.get("status") == "completed":
+                        rows = ds.get("rows") or []
+                        exact_x = _exact_col_key(rows, x_col)
+                        if exact_x is not None:
+                            distinct_x = {r.get(exact_x) for r in rows if r.get(exact_x) is not None}
+                            if len(distinct_x) == 1:
+                                only_val = next(iter(distinct_x))
+                                issues.append(
+                                    ValidationIssue(
+                                        app_id=entry.app_id,
+                                        path=entry.rel_path,
+                                        severity="warning",
+                                        message=(
+                                            f"<chart type=\"{chart_type}\" source=\"{src}\"> has only 1 distinct '{x_col}' value ({only_val!r}); "
+                                            f"a {chart_type} chart renders as a single point."
+                                        ),
+                                        line=node.start_line,
+                                        query=src,
+                                        code="WARN-SINGLE-VALUE-AXIS",
+                                        suggestion="bar",
+                                        fix="Widen the date range/group-by, or use type=\"bar\" or <kpi> for a single reading.",
+                                    )
+                                )
 
     def _validate_unused_filters(
         self,

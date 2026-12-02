@@ -53,7 +53,7 @@
   <header class="space-y-1">
     <h1 class="text-2xl font-semibold tracking-tight">DuckDB SQL Explorer</h1>
     <p class="text-sm opacity-75">
-      Direct SQL queries over DuckDB totaling <strong>${{summary.total_revenue}}</strong> across <strong>{{summary.won_deals}}</strong> won deals.
+      Direct SQL queries over DuckDB totaling <strong>{{summary.total_revenue | currency_whole}}</strong> across <strong>{{summary.won_deals | integer}}</strong> won deals.
     </p>
   </header>
 
@@ -75,12 +75,13 @@
                subtitle="Click any tile to inspect live underlying order records from DuckDB."/>
         <chart source="region_product_heat" type="heatmap"
                x="product" y="region" value="margin_pct" fmt="percent-unit" height="380"
+               click-filter="product"
                title="Gross Margin % by Region & Product"
-               subtitle="Gross margin percentage across regions and product lines."/>
+               subtitle="Click any cell to cross-filter by product line."/>
       </grid>
     </tab>
     <tab label="Product Summary">
-      <data-table source="portfolio_tree" title="Segment & Product Summary" sort="revenue desc" totals="true">
+      <data-table source="portfolio_tree" title="Segment & Product Summary" sort="revenue desc" totals="true" click-filter="region">
         <column col="region" label="Region"/>
         <column col="segment" label="Segment"/>
         <column col="product" label="Product"/>

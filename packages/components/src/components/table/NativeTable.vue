@@ -353,10 +353,15 @@
               :key="item.row.key"
               data-test="data-table-row"
               class="dot-ntable-row"
-              :class="{ 'dot-ntable-row--parent': item.row.expandable, 'dot-ntable-row--even': item.index % 2 === 1 }"
+              :class="{
+                'dot-ntable-row--parent': item.row.expandable,
+                'dot-ntable-row--even': item.index % 2 === 1,
+                'dot-ntable-row--clickable': clickableRows,
+              }"
               :aria-rowindex="band.header.length + item.index + 1"
               :aria-level="hasRowHeader ? item.row.depth : null"
               :aria-expanded="item.row.expandable ? (item.row.expanded ? 'true' : 'false') : null"
+              @click="onRowClick($event, item)"
             >
               <th
                 v-if="hasRowHeader"
@@ -535,7 +540,37 @@
     viewValues: { type: Object, default: () => ({}) },
     name: { type: String, default: '' },
     actionsTarget: { type: String, default: null },
+    clickableRows: { type: Boolean, default: false },
   })
+
+  const emit = defineEmits(['row-click'])
+
+  function onRowClick(event, item) {
+    if (!props.clickableRows) return
+    if (event.target?.closest?.('a, button, input, select, textarea')) return
+    const node = item?.row?.node
+    if (model.value.mode === 'flat') {
+      const idx = node?.sortKey
+      const rawRow = typeof idx === 'number' ? rows.value[idx] : null
+      if (rawRow) {
+        emit('row-click', rawRow)
+        return
+      }
+    }
+    const groupedRow = {}
+    let cur = node
+    while (cur && cur.level) {
+      if (cur.level.field && cur.level.field !== '__row__' && !cur.blank) {
+        groupedRow[cur.level.field] = cur.fullLabel || cur.label || cur.sortKey
+      }
+      cur = cur.parent
+    }
+    if (Object.keys(groupedRow).length) {
+      emit('row-click', groupedRow)
+    } else if (item?.row?.label) {
+      emit('row-click', { label: item.row.label })
+    }
+  }
 
   const VIRTUAL_THRESHOLD = 200
   const PRINT_ROW_LIMIT = 200
@@ -2373,6 +2408,9 @@
   }
   .dot-ntable-cell--positive {
     color: var(--dot-ntable-positive);
+  }
+  .dot-ntable-row--clickable {
+    cursor: pointer;
   }
   .dot-ntable-cell--negative {
     color: var(--dot-ntable-negative);

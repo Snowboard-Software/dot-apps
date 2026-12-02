@@ -86,6 +86,7 @@ TABLE_ATTRS = CARD_ATTRS | frozenset(
         "visible-rows",
         "density",
         "view-columns",
+        "click-filter",
     }
 )
 

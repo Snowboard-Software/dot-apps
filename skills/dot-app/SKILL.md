@@ -16,28 +16,38 @@ dot-app hello
 # Install this skill into any project for Claude Code, Codex, Cursor, or Antigravity
 dot-app skills ./my-workspace
 
-# Scaffold a starter workspace (sql | malloy | python; --with-skill adds .agents/skills/dot-app)
+# Scaffold a starter workspace (sql | malloy | python; --with-skill adds .agents/skills/dot-app; --ci adds GitHub Actions)
 dot-app init ./my-workspace --template sql --with-skill
+dot-app init ci ./my-workspace
 
 # Check Python, Node/malloy-engine, connections.yaml, malloy-config.json & secrets
 dot-app doctor ./my-workspace
 
-# Start local dev server with instant hot-reload on .app, .malloy, and data edits
+# Start local dev server with instant hot-reload on .app, .malloy, .sql, .py, and data edits
 dot-app dev ./my-workspace --open
 
 # Execute an app or a single query from the terminal (browserless agent loop)
 dot-app run ./my-workspace/sales.app --rows 5
 dot-app run ./my-workspace/sales.app --query monthly_revenue --filter region=EMEA --json
 
-# Validate syntax, bindings, SQL/Malloy schemas, lockfiles & Python AST (--execute runs Python too!)
+# Validate syntax, bindings, SQL/Malloy schemas, lockfiles & Python AST
+# --execute runs the DAG and flags missing columns (with fuzzy suggestions), empty queries & all-NULL series
 dot-app validate ./my-workspace
 dot-app validate --execute ./my-workspace
 dot-app validate --dot-cloud ./my-workspace   # lint portability for Dot Cloud
+
+# Day-2 maintenance: trace column/measure impact across apps & search across a workspace
+dot-app impact revenue ./my-workspace
+dot-app search margin ./my-workspace
 
 # Inspect, re-bless, or eject .app.lock files (Dot Cloud ↔ self-hosted bridge)
 dot-app lock status ./my-workspace
 dot-app lock bless ./my-workspace/report.app --sync-request
 dot-app lock eject ./my-workspace/report.app --remove-lock
+
+# Export a self-contained offline HTML report, JSON snapshot, or headless PDF
+dot-app export ./my-workspace/sales.app -o report.html --filter region=EMEA
+dot-app export ./my-workspace/sales.app -o report.pdf --filter region=EMEA
 
 # Serve in production
 dot-app serve ./my-workspace --host 0.0.0.0 --port 8501 --python-env PUBLIC_API_BASE
@@ -247,12 +257,13 @@ An `.app` file is standard HTML with declarative tags:
    - `<meta name="connection" content="...">`: Default SQL connection from `connections.yaml`.
    - `<meta name="model" content="...">`: Default `.malloy` file path (relative to the `.app` file).
    - `<meta name="auto-cross-filter" content="false">`: Optional opt-out from dropdown cross-filtering.
-   - `<theme>`: Visual theme (`color`, `base`, `space`, `style`, `radius`, `font`, `card-style`, `title-size`).
+   - `<theme>`: Visual theme (`preset="editorial|executive|vivid|stark|mono"`, plus overrides `color`, `base`, `space`, `style`, `radius`, `font`, `card-style`, `title-size`).
    - `<filter>`: App-wide filter or view control declarations.
-   - `<query>`: Data queries (`raw-sql`, `malloy`, `python`, `data`).
+   - `<query>`: Data queries (`raw-sql`, `malloy`, `python`, `data`). Supports reusable external files via `src="queries/revenue.sql"` (or `.py` / `.malloy`), hot-reloaded automatically.
    - `<style>`, `<link rel="stylesheet">`, `<script src>`: Custom CSS and libraries.
 2. **`<body>` — layout**:
-   - Built-in primitives: `<filter-bar/>`, `<control for="..."/>`, `<kpis>` / `<kpi>`, `<chart>`, `<data-table>`, `<grid>`, `<row>`, `<tabs>` / `<tab>`, `<section scope="filters">`, `<if>`, `<alert>`, `<button action="...">`.
+   - Built-in primitives: `<filter-bar/>`, `<control for="..."/>`, `<kpis>` / `<kpi>`, `<chart>` (supports zero-JS `click-filter="region"` or `click-filter="region:col"`), `<data-table>` (also supports `click-filter`), `<md>` / `<markdown>` (narrative prose with live `{{query.col | currency}}` formatted citations), `<grid>`, `<row>`, `<tabs>` / `<tab>`, `<section scope="filters">`, `<if>`, `<alert>`, `<button action="...">`.
+   - Inline citations support format pipes: `{{q.rev | currency}}`, `currency_whole`, `currency_compact`, `percent`, `percent_ratio`, `integer`, `number`, `compact`, `decimal:2`, `date`, `raw`.
    - Standard HTML + Tailwind 3 utilities + `<style>` + `<script>`.
    - Author CSS is scoped to the app; use theme tokens with `hsl(...)`, e.g. `hsl(var(--primary))`, `hsl(var(--card))`, `hsl(var(--foreground))`.
 

@@ -667,7 +667,7 @@
         default: null,
       },
     },
-    emits: ['edit-chart', 'legend-change'],
+    emits: ['edit-chart', 'legend-change', 'point-click'],
     data() {
       return {
         userStore: useUserStore(),
@@ -1176,6 +1176,17 @@
         this.setupZoomListener()
         this.setupLegendListener()
         this.$refs.plotlyDiv.on('plotly_afterplot', () => this.hideIllegibleLabels())
+        this.$refs.plotlyDiv.on('plotly_click', eventData => {
+          const pt = eventData?.points?.[0]
+          if (!pt) return
+          this.$emit('point-click', {
+            x: pt.x ?? pt.label ?? null,
+            y: pt.y ?? pt.value ?? null,
+            label: pt.label ?? pt.x ?? null,
+            series: pt.data?.name ?? null,
+            index: typeof pt.pointIndex === 'number' ? pt.pointIndex : null,
+          })
+        })
       },
       setupZoomListener() {
         // Read the zoom from the axes, not from the update's keys: a double-click

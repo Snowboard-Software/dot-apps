@@ -22,6 +22,11 @@ from loguru import logger
 
 _QUERY_OPEN = re.compile(r"<query\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>", re.IGNORECASE)
 _QUERY_CLOSE = re.compile(r"</query\s*>", re.IGNORECASE)
+_MD_OPEN = re.compile(r"<(md|markdown)\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>", re.IGNORECASE)
+_MD_CLOSE_BY_TAG = {
+    "md": re.compile(r"</md\s*>", re.IGNORECASE),
+    "markdown": re.compile(r"</markdown\s*>", re.IGNORECASE),
+}
 # Regions the HTML parser reads as text, so a `<query>` written inside one is
 # prose about queries, not a query. Scanning them would pair that mention with
 # a later real closing tag and swallow the markup between.
@@ -32,6 +37,7 @@ _SKIP_REGION = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _MARKER = "@@dot-query-body-"
+_MD_MARKER = "@@dot-md-body-"
 
 
 @dataclass
@@ -124,6 +130,37 @@ def mask_query_bodies(source: str) -> tuple[str, QueryBodyMask]:
     parts: list[str] = []
     pos = 0
     for start, end in query_body_spans(source):
+        parts += [source[pos:start], mask.token_for(source[start:end])]
+        pos = end
+    parts.append(source[pos:])
+    return "".join(parts), mask
+
+
+def markdown_body_spans(source: str) -> Iterator[tuple[int, int]]:
+    """The `(start, end)` offsets of every `<md>…</md>` and `<markdown>…</markdown>` body."""
+    skipped = [(m.start(), m.end()) for m in _SKIP_REGION.finditer(source)]
+    pos = 0
+    while (open_tag := _find_outside(_MD_OPEN, source, pos, skipped)) is not None:
+        pos = open_tag.end()
+        if open_tag.group().endswith("/>"):
+            continue
+        tag_name = open_tag.group(1).lower()
+        close_tag = _find_outside(_MD_CLOSE_BY_TAG[tag_name], source, pos, skipped)
+        if close_tag is None:
+            return
+        yield pos, close_tag.start()
+        pos = close_tag.end()
+
+
+def mask_markdown_bodies(source: str) -> tuple[str, QueryBodyMask]:
+    """Replace every `<md>…</md>` / `<markdown>…</markdown>` body with a line-preserving token."""
+    marker = _MD_MARKER
+    while marker in source:
+        marker = "@" + marker
+    mask = QueryBodyMask(marker=marker)
+    parts: list[str] = []
+    pos = 0
+    for start, end in markdown_body_spans(source):
         parts += [source[pos:start], mask.token_for(source[start:end])]
         pos = end
     parts.append(source[pos:])

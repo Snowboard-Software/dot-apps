@@ -196,6 +196,15 @@
     @alert-card="$emit('alert-card', $event)"
   />
 
+  <DotMarkdown
+    v-else-if="tagName === 'md' || tagName === 'markdown'"
+    v-bind="selectionAttrs"
+    :class="spanClass"
+    :node="node"
+    :datasets="datasets"
+    :queries="queries"
+  />
+
   <DotHtmlAsset v-else-if="isHtmlAsset" :node="node" />
 
   <CitedText v-else-if="tagName === '__text__'" :text="node.text" :datasets="datasets" :queries="queries" />
@@ -219,6 +228,7 @@
   import DotTab from './DotTab.vue'
   import DotAlert from './DotAlert.vue'
   import DotIf from './DotIf.vue'
+  import DotMarkdown from './DotMarkdown.vue'
   import DotHtmlAsset from './DotHtmlAsset.vue'
   import { APP_LAYOUT_EDITOR, CARD_EDIT } from './layout/editorKey'
   import { gridColumns, isEditableText } from '@/utils/appLayout'
@@ -256,6 +266,8 @@
     'tab',
     'alert',
     'if',
+    'md',
+    'markdown',
     '__text__',
   ])
   // <script>, <style>, <link> need imperative DOM mounting because Vue's
@@ -325,6 +337,7 @@
       DotTab,
       DotAlert,
       DotIf,
+      DotMarkdown,
       DotHtmlAsset,
       CitedText,
       CardLayoutHandles,

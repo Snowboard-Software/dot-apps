@@ -78,6 +78,12 @@ dot-app dev my-apps --open
 
 Save that as `revenue.app`, run `dot-app dev . --open`, and edit the file for instant WebSocket hot reload with an inline line-number error overlay.
 
+**Ergonomic `.app` language features built in:**
+- **One-line themes:** `<theme preset="editorial | executive | vivid | stark | mono"/>` (with per-attribute overrides).
+- **Reusable query files:** `<query name="rev" type="raw-sql" src="queries/revenue.sql"/>` (also supports `.py` and `.malloy` with automatic hot reload).
+- **Narrative Markdown + formatted citations:** `<md>Revenue reached **{{rev.total | currency}}** ({{rev.margin | percent_ratio}} margin).</md>` with click-to-lineage modals.
+- **Zero-JS cross-filtering:** Add `click-filter="region"` (or `click-filter="region:col"`) to any `<chart>` or `<data-table>` to filter the entire app on click.
+
 ---
 
 ## Built for Coding Agents
@@ -86,18 +92,22 @@ Whether a human analyst writes an app by hand or Claude Code, Codex, Cursor, or 
 
 - **Install the bundled skill (`dot-app skills`):** Installs the version-matched `dot-app` skill directly into `.agents/skills/dot-app/` (or `.claude/skills/dot-app/` with `--claude`) so any coding agent knows the full `.app` grammar, Malloy parameter binding, Python I/O helpers, and verification commands out of the box.
 - **Execute & inspect from the terminal (`dot-app run`):** Run any app, single query, on-demand drill-down, or action trigger directly in the shell with `--filter k=v` and `--json` output — no browser required.
-- **Full DAG CI validation (`dot-app validate --execute`):** Statically checks HTML syntax, filter/button/`{{query.col}}` references, SQL `EXPLAIN`/`DESCRIBE`, Malloy compilation, and Python AST — and with `--execute`, actually runs the non-action DAG to catch runtime crashes and renamed DataFrame columns before push.
+- **Full DAG CI validation with blind-agent diagnostics (`dot-app validate --execute`):** Statically checks HTML syntax, filter/button/`click-filter`/`{{query.col | fmt}}` references, SQL `EXPLAIN`/`DESCRIBE`, Malloy compilation, and Python AST — with structured codes (`ERR-CHART-TYPE`, `ERR-COLUMN-NOT-FOUND`, `WARN-EMPTY-RESULT`, `WARN-COLUMN-ALL-NULL`) and fuzzy *"Did you mean?"* suggestions so agents can self-heal without opening a browser.
+- **Day-2 maintenance & PR CI (`dot-app impact`, `dot-app search`, `dot-app init ci`):** Trace every app, chart, KPI, table, and `.malloy` model referencing a column before renaming it, search across a workspace, or scaffold a GitHub Actions PR check in one command.
 - **One-click `Copy error for AI`:** Every error card and Query Inspector failure formats the exact file path, line number, query, and traceback ready to paste into your agent.
 
 ```bash
 # Install the coding-agent skill into your repo
 dot-app skills
 
-# Validate every app statically AND execute its DAG (SQL + Malloy + Python)
+# Validate every app statically AND execute its DAG (with fuzzy column & data-quality checks)
 dot-app validate --execute ./apps
 
 # Test a single query or action trigger with live filters as JSON
 dot-app run ./apps/revenue.app --query monthly_revenue --filter region=EMEA --json
+
+# Trace every app & Malloy model referencing a metric before renaming it
+dot-app impact total_revenue ./apps
 ```
 
 ---
@@ -195,8 +205,9 @@ pip install "dot-apps[postgres,bigquery,snowflake,clickhouse,oidc]"
 # Launch the built-in 4-app showcase immediately
 dot-app hello
 
-# Scaffold a new starter workspace (sql | malloy | python), optionally with coding-agent skill
+# Scaffold a new starter workspace (sql | malloy | python), coding-agent skill, or GitHub Actions CI
 dot-app init my-apps --template sql --with-skill
+dot-app init ci ./apps
 
 # Install the version-matched coding-agent skill (.agents/skills/dot-app or --claude)
 dot-app skills
@@ -218,6 +229,10 @@ dot-app validate ./apps --json --strict
 dot-app validate --execute ./apps
 dot-app validate --dot-cloud ./apps
 
+# Trace column/measure impact across apps + .malloy models, or search across a workspace
+dot-app impact total_revenue ./apps
+dot-app search margin ./apps
+
 # Inspect, re-sign, or eject Dot Cloud .app.lock files
 dot-app lock status ./apps
 dot-app lock bless ./apps/04_locked_dot_cloud.app --sync-request
@@ -227,7 +242,8 @@ dot-app lock eject ./apps/04_locked_dot_cloud.app --remove-lock
 dot-app serve ./apps --host 0.0.0.0 --port 8501 --auth proxy \
   --python-env PUBLIC_API_BASE --dot-url https://app.getdot.ai
 
-# Export snapshot (JSON or headless PDF via Playwright)
+# Export a self-contained offline HTML report, JSON snapshot, or headless PDF
+dot-app export ./apps/revenue.app -o report.html --filter region=EMEA
 dot-app export ./apps/revenue.app -o snapshot.json
 dot-app export ./apps/revenue.app -o report.pdf --filter region=EMEA
 

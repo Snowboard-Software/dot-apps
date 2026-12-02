@@ -17,6 +17,7 @@ from dot_apps.parser.app_models import (
 from dot_apps.parser.app_parser import (
     NATIVE_COLUMN_CHART_TYPES,
     ONE_ROW_CHART_TYPES,
+    THEME_PRESETS,
     VALID_CHART_TYPES,
     is_frontend_drawn_chart,
     native_card_kind,
@@ -37,6 +38,7 @@ __all__ = [
     "DotTheme",
     "NATIVE_COLUMN_CHART_TYPES",
     "ONE_ROW_CHART_TYPES",
+    "THEME_PRESETS",
     "VALID_CHART_TYPES",
     "is_frontend_drawn_chart",
     "native_card_kind",

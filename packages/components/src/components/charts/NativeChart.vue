@@ -196,22 +196,26 @@
       props.dataset || {}
     )
   )
-  const detailProps = computed(() =>
-    CHART_DETAIL_KINDS.has(chart.value?.kind)
-      ? {
-          tooltipExtension: chartTooltipExtensions.get(props.attrs.id) || null,
-          selectHandler: props.selectHandler,
-          drillLabel: props.drillLabel,
-          drillContext: {
-            chartId: props.attrs.id,
-            source: props.attrs.source,
-            dataset: props.selectionDataset || props.dataset,
-            rows: props.selectionDataset?.rows || props.dataset?.rows || [],
-            facet: props.selectionFacet,
-          },
-        }
-      : {}
-  )
+  const detailProps = computed(() => {
+    if (CHART_DETAIL_KINDS.has(chart.value?.kind)) {
+      return {
+        tooltipExtension: chartTooltipExtensions.get(props.attrs.id) || null,
+        selectHandler: props.selectHandler,
+        drillLabel: props.drillLabel,
+        drillContext: {
+          chartId: props.attrs.id,
+          source: props.attrs.source,
+          dataset: props.selectionDataset || props.dataset,
+          rows: props.selectionDataset?.rows || props.dataset?.rows || [],
+          facet: props.selectionFacet,
+        },
+      }
+    }
+    if (chart.value?.kind === 'pie' && props.selectHandler) {
+      return { selectHandler: props.selectHandler }
+    }
+    return {}
+  })
   const interval = computed(() =>
     props.attrs.interval && ['bar', 'line'].includes(chart.value?.kind)
       ? {

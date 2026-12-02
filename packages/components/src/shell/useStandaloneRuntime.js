@@ -4,6 +4,7 @@ import { readParamValuesFromQuery, writeParamValuesToQuery } from '@/utils/appPa
 import { useAppStore } from '@/stores/appStore'
 import { useDatasetFreshness } from '@/stores/appFreshness/datasetFreshness'
 import { getApiBaseUrl } from '@/axiosInstance'
+import { getStaticBundle, isStaticBundleMode, resolveStaticAppEntry } from '@/utils/staticBundle'
 
 function trimBase(url) {
   return String(url ?? getApiBaseUrl() ?? '').replace(/\/+$/, '')
@@ -55,16 +56,20 @@ function currentWindowRelativeUrl() {
 
 function writeWindowQueryObject(queryObj, { push = false } = {}) {
   if (typeof window === 'undefined' || !window.history) return false
-  const nextUrl = buildWindowTargetUrl(queryObj)
-  const currentUrl = currentWindowRelativeUrl()
-  if (nextUrl === currentUrl) return false
-  if (push && typeof window.history.pushState === 'function') {
-    window.history.pushState(null, '', nextUrl)
-    return true
-  }
-  if (typeof window.history.replaceState === 'function') {
-    window.history.replaceState(window.history.state, '', nextUrl)
-    return true
+  try {
+    const nextUrl = buildWindowTargetUrl(queryObj)
+    const currentUrl = currentWindowRelativeUrl()
+    if (nextUrl === currentUrl) return false
+    if (push && typeof window.history.pushState === 'function') {
+      window.history.pushState(null, '', nextUrl)
+      return true
+    }
+    if (typeof window.history.replaceState === 'function') {
+      window.history.replaceState(window.history.state, '', nextUrl)
+      return true
+    }
+  } catch {
+    /* history API may be restricted on file:// or sandboxed origins */
   }
   return false
 }
@@ -273,6 +278,7 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
 
   async function streamRuntime(id, { forceRefresh = false, paramsOverride = null, gesture = null } = {}) {
     if (!id) return
+    if (isStaticBundleMode()) return
     if (streamAbort) streamAbort.abort()
     const controller = new AbortController()
     streamAbort = controller
@@ -456,6 +462,70 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
     loadingShell.value = true
     runtimeError.value = null
 
+    const staticBundle = getStaticBundle()
+    if (staticBundle) {
+      const entry = resolveStaticAppEntry(staticBundle, id)
+      const data = entry?.shell || {}
+      const doc = entry?.document || null
+      shell.value = data
+      documentAst.value = doc
+      filePath.value = entry?.relPath || `${id}.app`
+
+      const rawErrors = data?.parse_errors || data?.errors || []
+      parseErrors.value = Array.isArray(rawErrors) ? rawErrors : []
+
+      const rawLines = data?.source_lines
+      if (Array.isArray(rawLines)) {
+        sourceLines.value = rawLines
+      } else if (typeof rawLines === 'string') {
+        sourceLines.value = rawLines.split(/\r?\n/)
+      } else if (typeof data?.source === 'string') {
+        sourceLines.value = data.source.split(/\r?\n/)
+      } else {
+        sourceLines.value = []
+      }
+
+      const hydratedDatasets = entry?.datasets && typeof entry.datasets === 'object' ? { ...entry.datasets } : {}
+      const hydratedArtifacts = entry?.artifacts && typeof entry.artifacts === 'object' ? { ...entry.artifacts } : {}
+      datasets.value = hydratedDatasets
+      artifacts.value = hydratedArtifacts
+
+      if (doc) {
+        const held = preserveParams ? paramValues.value : entry?.paramValues || {}
+        paramValues.value = computeParamDefaults({ document: doc }, held)
+        initViewControls(doc)
+      } else {
+        paramValues.value = entry?.paramValues ? { ...entry.paramValues } : {}
+      }
+
+      const expectedNames = expectedQueryNames()
+      freshness.begin('open', hydratedDatasets, expectedNames)
+      const runStartPerf = nowMs()
+      if (entry?.queryTelemetry && typeof entry.queryTelemetry === 'object') {
+        queryTelemetry.value = { ...entry.queryTelemetry }
+        for (const [name, ds] of Object.entries(hydratedDatasets)) {
+          freshness.dataset(name, ds)
+        }
+      } else {
+        for (const [name, ds] of Object.entries(hydratedDatasets)) {
+          freshness.dataset(name, ds)
+          recordDatasetTelemetry(name, ds, null, runStartPerf)
+        }
+      }
+      freshness.settle(expectedNames)
+
+      let totalWallMs = 0
+      for (const tel of Object.values(queryTelemetry.value)) {
+        const end = (Number(tel?.started_offset_ms) || 0) + (Number(tel?.execution_time_ms) || 0)
+        if (end > totalWallMs) totalWallMs = end
+      }
+      runWallTimeMs.value = totalWallMs
+      dataAsOf.value = entry?.exportedAt || null
+      loadingShell.value = false
+      streaming.value = false
+      return
+    }
+
     const controller = new AbortController()
     shellAbort = controller
     const base = getBase()
@@ -525,6 +595,7 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
     const prev = paramValues.value
     const keySig = diffParamKeys(prev, next)
     paramValues.value = { ...next }
+    if (isStaticBundleMode()) return
     if (syncUrl && documentAst.value?.config?.params) {
       const encoded = writeParamValuesToQuery(paramValues.value, documentAst.value.config.params)
       const now = Date.now()
@@ -540,17 +611,17 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
   }
 
   function refresh({ forceRefresh = true } = {}) {
-    if (!activeAppId.value) return
+    if (!activeAppId.value || isStaticBundleMode()) return
     return streamRuntime(activeAppId.value, { forceRefresh, gesture: 'refresh' })
   }
 
   function reloadFromDisk() {
-    if (!activeAppId.value) return
+    if (!activeAppId.value || isStaticBundleMode()) return
     return loadApp(activeAppId.value, { preserveParams: true, forceRefresh: true })
   }
 
   function syncParamsFromUrl() {
-    if (!activeAppId.value) return
+    if (!activeAppId.value || isStaticBundleMode()) return
     lastHistoryPush = { at: 0, key: null }
     if (!documentAst.value) {
       return loadApp(activeAppId.value, { preserveParams: false })
@@ -562,6 +633,10 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
   }
 
   async function requestDataset(name, extraParams = {}, { signal } = {}) {
+    if (isStaticBundleMode()) {
+      if (datasets.value?.[name]) return datasets.value[name]
+      throw new Error(`Query "${name}" is not available in this static snapshot`)
+    }
     const id = activeAppId.value
     if (!id) throw new Error('No active app')
     const base = getBase()

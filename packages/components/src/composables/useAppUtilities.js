@@ -6,10 +6,17 @@
 // npm script from tailwind.app.config.js). We inject it lazily — only on the app
 // page, embed page, and editor preview — so the host's initial CSS stays lean.
 
+import { isStaticBundleMode } from '@/utils/staticBundle'
+
 let injected = false
 
 export function ensureAppUtilitiesLoaded(baseUrl = '') {
   if (injected || typeof document === 'undefined') return
+  // Static single-file HTML snapshots bundle app utilities inline — never fetch /app-utilities.css.
+  if (isStaticBundleMode()) {
+    injected = true
+    return
+  }
   // Survive HMR / double invocation by checking the DOM, not just the flag.
   if (document.querySelector('link[data-dot-app-utilities]')) {
     injected = true

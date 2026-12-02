@@ -564,7 +564,7 @@ async def _watch_workspace(engine: AppRuntimeEngine, hub: _ReloadHub) -> None:
         return
 
     exts = {
-        ".app", ".lock", ".malloy", ".sql", ".yaml", ".yml", ".json",
+        ".app", ".lock", ".malloy", ".sql", ".py", ".yaml", ".yml", ".json",
         ".css", ".js", ".png", ".svg", ".jpg", ".csv", ".parquet", ".duckdb",
     }
     watch_paths = [engine.base_dir]

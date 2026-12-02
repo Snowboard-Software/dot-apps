@@ -251,6 +251,7 @@
     shareLabel: { type: String, default: '' },
     /** What to say instead of drawing when the rows cannot be drawn; the chart says what it saw otherwise. */
     emptyMessage: { type: String, default: '' },
+    selectHandler: { type: Function, default: null },
   })
 
   const TAU = Math.PI * 2
@@ -322,7 +323,19 @@
   // side of it, rather than beside the whole ring and over its legend.
   function inspectHovered(event) {
     const i = hover.value
-    if (visible.value[i]?.other) openSeriesExplorer(event, 0, layout.value.marks[i].anchor)
+    const slice = visible.value[i]
+    if (!slice) return
+    if (slice.other) {
+      openSeriesExplorer(event, 0, layout.value.marks[i].anchor)
+    } else if (props.selectHandler) {
+      props.selectHandler({
+        x: slice.name,
+        label: slice.name,
+        title: slice.name,
+        value: slice.value,
+        row: slice.row || null,
+      })
+    }
   }
   const inspectSide = computed(() => {
     if (inspectAt.value) return inspectAt.value.x >= (layout.value?.cx ?? 0) ? 'right' : 'left'

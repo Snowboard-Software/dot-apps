@@ -117,6 +117,10 @@ class DotQuery(BaseModel):
     # Malloy. None means the author used the generic SQL request form.
     declared_query_type: Optional[str] = None
     body: str = ""
+    # External reusable query file path (`<query name="..." type="raw-sql|malloy|python" src="queries/rev.sql"/>`).
+    src: Optional[str] = None
+    # Runtime resolution error when loading an external `src=` file (kept off wire).
+    src_error: Optional[str] = Field(default=None, exclude=True)
     params: list[str] = Field(default_factory=list)
     inputs: list[str] = Field(default_factory=list)
     connection: Optional[str] = None
@@ -338,6 +342,10 @@ class CompilationError(BaseModel):
     # Source line range (1-indexed, inclusive) when known.
     start_line: Optional[int] = None
     end_line: Optional[int] = None
+    # Structured agent-readable diagnostic metadata.
+    code: Optional[str] = None
+    suggestion: Optional[str] = None
+    fix: Optional[str] = None
 
 
 class CompiledApp(BaseModel):
