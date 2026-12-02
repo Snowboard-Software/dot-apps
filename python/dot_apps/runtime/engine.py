@@ -33,7 +33,13 @@ from dot_apps.connectors import (
     malloy_model_fingerprint,
 )
 from dot_apps.connectors.sql_executor import infer_column_type
-from dot_apps.lock import AppLock, load_app_lock, verify_lock_entry
+from dot_apps.lock import (
+    AppLock,
+    inspect_lock_entry,
+    load_app_lock,
+    load_app_lock_detailed,
+    verify_lock_entry,
+)
 from dot_apps.params.adapters.malloy import insert_params as insert_malloy_params
 from dot_apps.params.model import is_valid_identifier
 from dot_apps.params.rewrite import referenced_param_names, resolve_param_values, rewrite_params
@@ -88,6 +94,7 @@ class LoadedApp:
     parse_errors: list[CompilationError]
     lock: AppLock | None
     has_viewer_rls: bool = False
+    lock_error: str | None = None
 
 
 @dataclass
@@ -363,6 +370,7 @@ class AppRuntimeEngine:
         self.connections_path = connections_path
         self._registry_lock = threading.RLock()
         self.registry = ConnectionsRegistry.load(self.base_dir, config_path=connections_path)
+        self.workspace_root = self._resolve_workspace_root()
         self.python_sandbox: PythonSandboxMode = python_sandbox
         self.python_timeout_s = python_timeout_s
         self.python_env_allowlist = python_env_allowlist
@@ -377,6 +385,21 @@ class AppRuntimeEngine:
         self.cache_dir = cdir
         self.memo = QueryMemoCache(db_path=None if dev_mode else (cdir / "memo.sqlite"))
         self.uploads = UploadStore(base_dir=cdir / "uploads")
+
+    def _resolve_workspace_root(self) -> Path:
+        """Resolve true workspace root for nested single-file invocations (`dot-app validate finance/rev.app`)."""
+        cfg_dir = self.registry.config_dir.resolve()
+        if self.base_dir.is_relative_to(cfg_dir) and cfg_dir != self.base_dir:
+            return cfg_dir
+        if self.apps_root.is_file():
+            cur = self.base_dir
+            while True:
+                if any((cur / d).is_dir() for d in ("malloy", "models", "data")) or (cur / ".git").exists():
+                    return cur
+                if cur.parent == cur:
+                    break
+                cur = cur.parent
+        return self.base_dir
 
     def _get_registry(self) -> ConnectionsRegistry:
         with self._registry_lock:
@@ -475,7 +498,7 @@ class AppRuntimeEngine:
         has_rls = bool(source_viewer_tokens(doc.config.params))
         if has_rls:
             doc = document_with_viewer_defaults(doc, "local", viewer)
-        lock = load_app_lock(parsed.entry.path)
+        lock, lock_error = load_app_lock_detailed(parsed.entry.path)
         return LoadedApp(
             entry=parsed.entry,
             source=parsed.source,
@@ -483,6 +506,7 @@ class AppRuntimeEngine:
             parse_errors=list(parsed.parse_errors),
             lock=lock,
             has_viewer_rls=has_rls,
+            lock_error=lock_error,
         )
 
     def _effective_params(
@@ -570,25 +594,31 @@ class AppRuntimeEngine:
 
         # 2. Request-form query -> resolve from sibling `.app.lock` (zero LLM)
         if query.kind in {"sql_request", "dbt_sl_request"}:
-            lock_entry = loaded.lock.by_name().get(query.name) if loaded.lock else None
-            if lock_entry is None or not verify_lock_entry(lock_entry):
+            diag = inspect_lock_entry(loaded.entry.path.name, loaded.lock, loaded.lock_error, query, doc.config.params)
+            if diag.severity == "error":
                 return DatasetResult(
                     query_name=query.name,
                     status="failed",
-                    error=(
-                        f"Query '{query.name}' is a natural-language request query with no valid sibling "
-                        f"'{loaded.entry.path.name}.lock' entry. Use literal type=\"raw-sql\" / type=\"malloy\" "
-                        "or commit a compiled .app.lock file."
-                    ),
+                    error=diag.message,
                     execution_time_ms=int((time.monotonic() - start) * 1000),
                 )
+            assert loaded.lock is not None
+            lock_entry = loaded.lock.by_name()[query.name]
             is_malloy_lock = lock_entry.connector_type == "malloy" or lock_entry.declared_query_type == "malloy"
             compiled_text = str(lock_entry.compiled)
+            registry = self._get_registry()
+            chosen_conn = query.connection or lock_entry.connection or None
+            if chosen_conn and chosen_conn not in registry.connections and chosen_conn not in {"duckdb", ":memory:"} and not chosen_conn.endswith(".duckdb"):
+                logger.warning(
+                    f"Locked query '{query.name}' references cloud connection '{chosen_conn}' not found in local "
+                    "connections.yaml; falling back to default local connection."
+                )
+                chosen_conn = None
             rewritten_query = query.model_copy(
                 update={
                     "kind": "malloy" if is_malloy_lock else "sql",
                     "body": compiled_text,
-                    "connection": query.connection or lock_entry.connection or None,
+                    "connection": chosen_conn,
                 }
             )
             return self._execute_query(
@@ -633,6 +663,7 @@ class AppRuntimeEngine:
                     registry,
                     explain_only=explain_only,
                     working_dir=loaded.entry.path.parent,
+                    workspace_root=self.workspace_root,
                 )
                 res = DatasetResult(
                     query_name=query.name,
@@ -672,7 +703,7 @@ class AppRuntimeEngine:
                 model_fp = (
                     malloy_model_fingerprint(
                         search_root=loaded.entry.path.parent,
-                        workspace_root=self.base_dir,
+                        workspace_root=self.workspace_root,
                         model_path=model_path_eff,
                         conn=conn,
                     )
@@ -696,7 +727,7 @@ class AppRuntimeEngine:
                 columns, rows, row_count, truncated, warehouse_sql = execute_malloy(
                     rendered_malloy,
                     search_root=loaded.entry.path.parent,
-                    workspace_root=self.base_dir,
+                    workspace_root=self.workspace_root,
                     model_path=query.model or doc.default_model or None,
                     conn=conn,
                     compile_only=explain_only,
@@ -1074,7 +1105,13 @@ class AppRuntimeEngine:
 
         return results[query_name], artifacts
 
-    def validate_all(self, *, run_explain: bool = True) -> list[ValidationIssue]:
+    def validate_all(
+        self,
+        *,
+        run_explain: bool = True,
+        execute: bool = False,
+        dot_cloud: bool = False,
+    ) -> list[ValidationIssue]:
         """Validate all `.app` files under `apps_root` for CI (`dot-app validate`)."""
         issues: list[ValidationIssue] = []
         for entry in self.list_apps():
@@ -1086,7 +1123,15 @@ class AppRuntimeEngine:
                 doc = _synthesize_filter_options(doc)
                 cleared = params_without_viewer_defaults(doc.config.params)
                 doc = doc.model_copy(update={"config": doc.config.model_copy(update={"params": cleared})})
-                loaded = LoadedApp(entry=entry, source=source, document=doc, parse_errors=errs, lock=load_app_lock(entry.path))
+                lock, lock_error = load_app_lock_detailed(entry.path)
+                loaded = LoadedApp(
+                    entry=entry,
+                    source=source,
+                    document=doc,
+                    parse_errors=errs,
+                    lock=lock,
+                    lock_error=lock_error,
+                )
 
             for err in loaded.parse_errors:
                 issues.append(
@@ -1101,9 +1146,34 @@ class AppRuntimeEngine:
 
             doc = loaded.document
             query_columns: dict[str, list[str]] = {}
+            by_name = {q.name: q for q in doc.queries}
 
             for q in doc.queries:
-                if q.kind == "sql":
+                if q.kind in {"sql_request", "dbt_sl_request"}:
+                    diag = inspect_lock_entry(entry.path.name, loaded.lock, loaded.lock_error, q, doc.config.params)
+                    if diag.severity == "warning":
+                        issues.append(
+                            ValidationIssue(
+                                app_id=entry.app_id,
+                                path=entry.rel_path,
+                                severity="warning",
+                                message=diag.message,
+                                line=q.start_line,
+                                query=q.name,
+                            )
+                        )
+                    elif diag.severity == "error" and not run_explain and not execute:
+                        issues.append(
+                            ValidationIssue(
+                                app_id=entry.app_id,
+                                path=entry.rel_path,
+                                severity="error",
+                                message=diag.message,
+                                line=q.start_line,
+                                query=q.name,
+                            )
+                        )
+                elif q.kind == "sql":
                     scoped_defs = visible_params(doc.config.params, q.section)
                     for pname in _find_unguarded_unset_sql_params(q.body, scoped_defs):
                         issues.append(
@@ -1135,7 +1205,52 @@ class AppRuntimeEngine:
                             )
                         )
 
+            if execute:
+                # Execute full non-action DAG (including Python!) to catch runtime errors and validate Python schemas
+                for ev in self.stream_app_runtime(
+                    entry.app_id,
+                    param_values={},
+                    viewer={"email": "ci@example.com", "attributes": {}},
+                    refresh=True,
+                    loaded=loaded,
+                ):
+                    if ev["type"] == "dataset":
+                        qname = ev["query_name"]
+                        ds_dict = ev["dataset"]
+                        qobj = by_name.get(qname)
+                        if ds_dict.get("status") == "failed":
+                            issues.append(
+                                ValidationIssue(
+                                    app_id=entry.app_id,
+                                    path=entry.rel_path,
+                                    severity="error",
+                                    message=ds_dict.get("error") or "Query execution failed",
+                                    line=qobj.start_line if qobj else None,
+                                    query=qname,
+                                )
+                            )
+                        elif ds_dict.get("columns"):
+                            query_columns[qname] = [str(c["name"]) for c in ds_dict["columns"]]
+                # Also validate on-demand queries with explain_only so they aren't skipped
                 if run_explain:
+                    for q in doc.queries:
+                        if q.on_demand and q.name not in query_columns:
+                            res = self._execute_query(loaded, q, {}, {}, explain_only=True)
+                            if res.status == "failed":
+                                issues.append(
+                                    ValidationIssue(
+                                        app_id=entry.app_id,
+                                        path=entry.rel_path,
+                                        severity="error",
+                                        message=res.error or "Query validation failed",
+                                        line=q.start_line,
+                                        query=q.name,
+                                    )
+                                )
+                            elif res.columns:
+                                query_columns[q.name] = [c.name for c in res.columns]
+            elif run_explain:
+                for q in doc.queries:
                     res = self._execute_query(
                         loaded,
                         q,
@@ -1157,15 +1272,242 @@ class AppRuntimeEngine:
                     elif res.columns:
                         query_columns[q.name] = [c.name for c in res.columns]
 
-            # Card column-binding checks against real query schemas (DuckDB DESCRIBE, Malloy /compile, inline data)
             all_nodes = _collect_nodes(doc.body)
+            # Validate <button action="..."> targets and {{query.column}} interpolations
+            self._validate_actions_and_interpolations(entry, by_name, all_nodes, query_columns, issues)
+
+            # Card column-binding checks against real query schemas (DuckDB DESCRIBE, Malloy /compile, inline data, or executed Python)
             if query_columns:
                 self._validate_card_columns(entry, all_nodes, query_columns, issues)
 
             # Unused filter check (warnings only)
             self._validate_unused_filters(entry, loaded, all_nodes, issues)
 
+            # Optional Dot Cloud portability lint (`dot-app validate --dot-cloud`)
+            if dot_cloud:
+                self._validate_dot_cloud_compat(entry, loaded, all_nodes, issues)
+
         return issues
+
+    def _validate_actions_and_interpolations(
+        self,
+        entry: AppEntry,
+        by_name: dict[str, DotQuery],
+        nodes: list[DotNode],
+        query_columns: dict[str, list[str]],
+        issues: list[ValidationIssue],
+    ) -> None:
+        interp_re = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+        for node in nodes:
+            if node.tag == "button":
+                action = (node.attrs.get("action") or "").strip()
+                if action:
+                    target = by_name.get(action)
+                    if target is None:
+                        issues.append(
+                            ValidationIssue(
+                                app_id=entry.app_id,
+                                path=entry.rel_path,
+                                severity="error",
+                                message=f"<button action=\"{action}\"> references unknown query '{action}'.",
+                                line=node.start_line,
+                                query=action,
+                            )
+                        )
+                    elif target.trigger != "action" and not target.on_demand:
+                        issues.append(
+                            ValidationIssue(
+                                app_id=entry.app_id,
+                                path=entry.rel_path,
+                                severity="warning",
+                                message=(
+                                    f"<button action=\"{action}\"> points to query '{action}' which does not set "
+                                    "`trigger=\"action\"` (it will also run automatically on every page load)."
+                                ),
+                                line=node.start_line,
+                                query=action,
+                            )
+                        )
+            if node.text and "{{" in node.text:
+                for m in interp_re.finditer(node.text):
+                    qname, cname = m.group(1), m.group(2)
+                    if qname not in by_name:
+                        issues.append(
+                            ValidationIssue(
+                                app_id=entry.app_id,
+                                path=entry.rel_path,
+                                severity="error",
+                                message=f"Inline citation `{{{{{qname}.{cname}}}}}` references unknown query '{qname}'.",
+                                line=node.start_line,
+                                query=qname,
+                            )
+                        )
+                    elif qname in query_columns:
+                        cols = query_columns[qname]
+                        if cname.lower() not in {c.lower() for c in cols}:
+                            shown = ", ".join(cols[:20])
+                            issues.append(
+                                ValidationIssue(
+                                    app_id=entry.app_id,
+                                    path=entry.rel_path,
+                                    severity="error",
+                                    message=(
+                                        f"Inline citation `{{{{{qname}.{cname}}}}}` references missing column '{cname}'. "
+                                        f"Query '{qname}' returns: {shown}."
+                                    ),
+                                    line=node.start_line,
+                                    query=qname,
+                                )
+                            )
+
+    def _validate_dot_cloud_compat(
+        self,
+        entry: AppEntry,
+        loaded: LoadedApp,
+        nodes: list[DotNode],
+        issues: list[ValidationIssue],
+    ) -> None:
+        """Check standalone-only features that require adjustment before pushing to Dot Cloud."""
+        doc = loaded.document
+        if doc.default_connection:
+            issues.append(
+                ValidationIssue(
+                    app_id=entry.app_id,
+                    path=entry.rel_path,
+                    severity="warning",
+                    message=(
+                        "[dot-cloud] `<meta name=\"connection\">` is standalone-only; Dot Cloud requires "
+                        "`connection=` or `lead-table=` directly on each `<query type=\"raw-sql\">`."
+                    ),
+                )
+            )
+        if doc.default_model:
+            issues.append(
+                ValidationIssue(
+                    app_id=entry.app_id,
+                    path=entry.rel_path,
+                    severity="warning",
+                    message=(
+                        "[dot-cloud] `<meta name=\"model\">` is standalone-only; Dot Cloud binds Malloy sources via "
+                        "`lead-table=` + `.app.lock`."
+                    ),
+                )
+            )
+        for key, pdef in doc.config.params.items():
+            if pdef.type == "file":
+                issues.append(
+                    ValidationIssue(
+                        app_id=entry.app_id,
+                        path=entry.rel_path,
+                        severity="warning",
+                        message=f"[dot-cloud] `<filter name=\"{key}\" type=\"file\">` is standalone-only (not supported in Dot Cloud).",
+                    )
+                )
+            if pdef.table and not pdef.lead_table:
+                issues.append(
+                    ValidationIssue(
+                        app_id=entry.app_id,
+                        path=entry.rel_path,
+                        severity="warning",
+                        message=(
+                            f"[dot-cloud] `<filter name=\"{key}\" table=\"{pdef.table}\">`: use `lead-table=\"{pdef.table}\"` "
+                            "for Dot Cloud compatibility."
+                        ),
+                    )
+                )
+        for q in doc.queries:
+            if q.name.startswith(_OPTS_PREFIX):
+                continue
+            if q.kind == "malloy":
+                issues.append(
+                    ValidationIssue(
+                        app_id=entry.app_id,
+                        path=entry.rel_path,
+                        severity="warning",
+                        message=(
+                            f"[dot-cloud] Literal Malloy query '{q.name}' (`run: ...` / `model=`) is standalone-only; "
+                            "Dot Cloud expects NL `type=\"malloy\"` with `lead-table=` + `.app.lock`."
+                        ),
+                        line=q.start_line,
+                        query=q.name,
+                    )
+                )
+            elif q.kind == "sql" and not q.connection and not q.lead_table:
+                issues.append(
+                    ValidationIssue(
+                        app_id=entry.app_id,
+                        path=entry.rel_path,
+                        severity="warning",
+                        message=(
+                            f"[dot-cloud] `<query name=\"{q.name}\" type=\"raw-sql\">` needs `connection=` or `lead-table=` "
+                            "on the tag for Dot Cloud."
+                        ),
+                        line=q.start_line,
+                        query=q.name,
+                    )
+                )
+            elif q.kind == "python":
+                if q.trigger == "action":
+                    issues.append(
+                        ValidationIssue(
+                            app_id=entry.app_id,
+                            path=entry.rel_path,
+                            severity="warning",
+                            message=(
+                                f"[dot-cloud] `<query name=\"{q.name}\" trigger=\"action\">` is standalone-only "
+                                "(Dot Cloud executes non-on-demand queries on page load)."
+                            ),
+                            line=q.start_line,
+                            query=q.name,
+                        )
+                    )
+                for fn in ("save_figure", "load_file", "load_file_df", "set_message"):
+                    if re.search(rf"\b{fn}\b", q.body):
+                        issues.append(
+                            ValidationIssue(
+                                app_id=entry.app_id,
+                                path=entry.rel_path,
+                                severity="warning",
+                                message=f"[dot-cloud] Python helper `{fn}` in '{q.name}' is standalone-only.",
+                                line=q.start_line,
+                                query=q.name,
+                            )
+                        )
+                if re.search(r"\bsave_df\s*\(\s*[^,)]+\s*\)", q.body):
+                    issues.append(
+                        ValidationIssue(
+                            app_id=entry.app_id,
+                            path=entry.rel_path,
+                            severity="warning",
+                            message=(
+                                f"[dot-cloud] Python query '{q.name}' calls 1-arg `save_df(df)`; pass 2-arg "
+                                f"`save_df(df, \"{q.name}\")` for Dot Cloud parity."
+                            ),
+                            line=q.start_line,
+                            query=q.name,
+                        )
+                    )
+        for node in nodes:
+            if node.tag == "chart" and (node.attrs.get("type") or "").strip().lower() == "plotly":
+                issues.append(
+                    ValidationIssue(
+                        app_id=entry.app_id,
+                        path=entry.rel_path,
+                        severity="warning",
+                        message="[dot-cloud] `<chart type=\"plotly\">` (deterministic Python Plotly) is standalone-only.",
+                        line=node.start_line,
+                    )
+                )
+            elif node.tag == "button" and node.attrs.get("action"):
+                issues.append(
+                    ValidationIssue(
+                        app_id=entry.app_id,
+                        path=entry.rel_path,
+                        severity="warning",
+                        message=f"[dot-cloud] `<button action=\"{node.attrs['action']}\">` is standalone-only.",
+                        line=node.start_line,
+                    )
+                )
 
     def _validate_card_columns(
         self,
@@ -1183,7 +1525,7 @@ class AppRuntimeEngine:
                 return
             cols_lower = {c.lower() for c in cols}
             shown = ", ".join(cols[:20])
-            for attr in ("col", "delta-col"):
+            for attr in ("col", "delta-col", "share-of"):
                 cname = (kpi_node.attrs.get(attr) or "").strip()
                 if cname and cname.lower() not in cols_lower:
                     issues.append(

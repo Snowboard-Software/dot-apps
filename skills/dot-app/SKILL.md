@@ -10,23 +10,34 @@ Build interactive BI dashboards, data apps, what-if simulators, and analytical t
 ## Quickstart & Local Workflow
 
 ```bash
-# Scaffold a starter workspace (connections.yaml, sample DuckDB/Malloy/Python app)
-dot-app init ./my-workspace
+# Try the built-in 4-app showcase immediately (no clone needed)
+dot-app hello
 
-# Check Python, Node/malloy-engine, connections.yaml, and workspace health
+# Install this skill into any project for Claude Code, Codex, Cursor, or Antigravity
+dot-app skills ./my-workspace
+
+# Scaffold a starter workspace (sql | malloy | python; --with-skill adds .agents/skills/dot-app)
+dot-app init ./my-workspace --template sql --with-skill
+
+# Check Python, Node/malloy-engine, connections.yaml, malloy-config.json & secrets
 dot-app doctor ./my-workspace
 
-# Print installed version
-dot-app --version
-
-# Start local dev server with instant hot-reload on .app and .malloy edits (--open launches browser)
+# Start local dev server with instant hot-reload on .app, .malloy, and data edits
 dot-app dev ./my-workspace --open
 
-# Allowlist specific env vars for <query type="python"> (repeatable; other secrets stay stripped)
-dot-app dev ./my-workspace --python-env MY_FEATURE_FLAG
+# Execute an app or a single query from the terminal (browserless agent loop)
+dot-app run ./my-workspace/sales.app --rows 5
+dot-app run ./my-workspace/sales.app --query monthly_revenue --filter region=EMEA --json
 
-# Validate syntax, bindings, SQL/Malloy compilation, and query schemas (CI-friendly)
+# Validate syntax, bindings, SQL/Malloy schemas, lockfiles & Python AST (--execute runs Python too!)
 dot-app validate ./my-workspace
+dot-app validate --execute ./my-workspace
+dot-app validate --dot-cloud ./my-workspace   # lint portability for Dot Cloud
+
+# Inspect, re-bless, or eject .app.lock files (Dot Cloud ↔ self-hosted bridge)
+dot-app lock status ./my-workspace
+dot-app lock bless ./my-workspace/report.app --sync-request
+dot-app lock eject ./my-workspace/report.app --remove-lock
 
 # Serve in production
 dot-app serve ./my-workspace --host 0.0.0.0 --port 8501 --python-env PUBLIC_API_BASE

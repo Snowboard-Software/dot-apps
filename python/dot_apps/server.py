@@ -505,9 +505,18 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ViewerScopeError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
-        assets_root = (entry.path.parent / "assets").resolve()
-        target = (assets_root / resolved_asset_path).resolve()
-        if not target.is_relative_to(assets_root) or not target.is_file():
+        candidate_roots = [
+            (entry.path.parent / f"{entry.path.stem}.assets").resolve(),
+            (entry.path.parent / "assets").resolve(),
+            (engine.workspace_root / "assets").resolve(),
+        ]
+        target: Path | None = None
+        for assets_root in candidate_roots:
+            cand = (assets_root / resolved_asset_path).resolve()
+            if cand.is_relative_to(assets_root) and cand.is_file():
+                target = cand
+                break
+        if target is None:
             raise HTTPException(status_code=404, detail="Asset not found")
         media_type, _ = mimetypes.guess_type(str(target))
         return FileResponse(target, media_type=media_type or "application/octet-stream")
@@ -554,8 +563,16 @@ async def _watch_workspace(engine: AppRuntimeEngine, hub: _ReloadHub) -> None:
         logger.warning("watchfiles not installed; hot reload disabled")
         return
 
-    exts = {".app", ".lock", ".malloy", ".sql", ".yaml", ".yml", ".json", ".css", ".js", ".png", ".svg", ".jpg"}
-    async for changes in awatch(engine.base_dir):
+    exts = {
+        ".app", ".lock", ".malloy", ".sql", ".yaml", ".yml", ".json",
+        ".css", ".js", ".png", ".svg", ".jpg", ".csv", ".parquet", ".duckdb",
+    }
+    watch_paths = [engine.base_dir]
+    if engine.connections_path is not None:
+        conn_parent = engine.connections_path.resolve().parent
+        if not conn_parent.is_relative_to(engine.base_dir):
+            watch_paths.append(conn_parent)
+    async for changes in awatch(*watch_paths):
         relevant = []
         for _change, raw_path in changes:
             p = Path(raw_path)

@@ -221,11 +221,11 @@
 
           <a
             v-if="serverConfig.dot_url"
-            :href="serverConfig.dot_url"
+            :href="askDotHref"
             target="_blank"
             rel="noopener noreferrer"
             class="dot-shell-btn dot-shell-btn--primary"
-            title="Ask Dot"
+            title="Ask Dot about this view"
             aria-label="Ask Dot"
           >
             <Icon icon="lucide:sparkles" class="dot-shell-ask-icon h-3.5 w-3.5 shrink-0" />
@@ -651,6 +651,8 @@
     loadingShell: false,
     dataAsOf: null,
     parseErrors: [],
+    relPath: '',
+    paramValues: {},
     queries: [],
     queryTelemetry: {},
     runWallTimeMs: 0,
@@ -746,6 +748,72 @@
   const activeAppFolder = computed(() => (activeApp.value ? folderOf(activeApp.value) : ''))
 
   const activeAppHasLock = computed(() => Boolean(activeApp.value?.has_lock || activeState.value.hasLock))
+
+  function formatFilterValue(val) {
+    if (val === null || val === undefined || val === '') return null
+    let raw = ''
+    if (Array.isArray(val)) {
+      const items = val
+        .map(v => (v === null || v === undefined ? '' : String(v).trim()))
+        .filter(Boolean)
+      if (!items.length) return null
+      raw = items.join(', ')
+    } else if (typeof val === 'object') {
+      if ('start' in val || 'end' in val) {
+        const start = val.start != null ? String(val.start).trim() : ''
+        const end = val.end != null ? String(val.end).trim() : ''
+        if (!start && !end) return null
+        raw = start && end ? `${start}..${end}` : start ? `${start}..` : `..${end}`
+      } else {
+        const json = JSON.stringify(val)
+        if (!json || json === '{}') return null
+        raw = json
+      }
+    } else {
+      raw = String(val).trim()
+      if (!raw) return null
+    }
+    if (raw.length > 60) {
+      return `${raw.slice(0, 59).trimEnd()}…`
+    }
+    return raw
+  }
+
+  const askDotHref = computed(() => {
+    const rawUrl = serverConfig.value?.dot_url
+    if (!rawUrl) return ''
+    const base = String(rawUrl).replace(/\/+$/, '')
+    if (!activeAppId.value) return base
+
+    const stateForActive =
+      !activeState.value.appId || activeState.value.appId === activeAppId.value ? activeState.value : null
+    const relPath = stateForActive?.relPath || stateForActive?.filePath || activeApp.value?.rel_path || ''
+    const params = stateForActive?.paramValues || {}
+
+    const parts = []
+    for (const [key, val] of Object.entries(params)) {
+      const formatted = formatFilterValue(val)
+      if (formatted !== null) {
+        parts.push(`${key}=${formatted}`)
+      }
+    }
+
+    let body = `I'm looking at the "${activeAppTitle.value}" app`
+    if (relPath) {
+      body += ` (${relPath})`
+    }
+    if (parts.length) {
+      body += ` with filters: ${parts.join(', ')}`
+    }
+
+    const MAX_PROMPT_LEN = 400
+    const prompt =
+      body.length + 2 <= MAX_PROMPT_LEN
+        ? `${body}. `
+        : `${body.slice(0, MAX_PROMPT_LEN - 3).trimEnd()}…. `
+
+    return `${base}/new?p=${encodeURIComponent(prompt)}`
+  })
 
   const freshnessLabel = computed(() => {
     const ts = activeState.value.dataAsOf

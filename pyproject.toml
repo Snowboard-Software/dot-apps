@@ -86,6 +86,7 @@ artifacts = ["python/dot_apps/static/**"]
 "examples/connections.yaml" = "dot_apps/_examples/connections.yaml"
 "examples/data" = "dot_apps/_examples/data"
 "examples/malloy" = "dot_apps/_examples/malloy"
+"skills/dot-app" = "dot_apps/_skills/dot-app"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

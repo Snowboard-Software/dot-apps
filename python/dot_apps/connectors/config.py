@@ -91,13 +91,17 @@ class ConnectionsRegistry:
                 raise FileNotFoundError(f"Connections config file not found: {config_path}")
             found: Path | None = resolved_cfg
         else:
-            candidates = [
-                root / "connections.yaml",
-                root / "connections.yml",
-                root.parent / "connections.yaml",
-                root.parent / "connections.yml",
-            ]
-            found = next((p for p in candidates if p.exists()), None)
+            found = None
+            cur = root
+            while True:
+                for fname in ("connections.yaml", "connections.yml"):
+                    cand = cur / fname
+                    if cand.exists():
+                        found = cand
+                        break
+                if found is not None or (cur / ".git").exists() or cur.parent == cur:
+                    break
+                cur = cur.parent
         if not found:
             return cls(root)
 

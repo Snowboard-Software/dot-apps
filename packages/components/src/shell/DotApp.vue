@@ -334,9 +334,32 @@
     if (errs.length) overlayDismissed.value = false
   })
 
+  function snapshotDataParams(values, defs) {
+    const out = {}
+    for (const [k, v] of Object.entries(values || {})) {
+      if (defs?.[k]?.scope === 'view') continue
+      out[k] = v
+    }
+    return out
+  }
+
   // Emit state updates for host shells (AppShell.vue or custom embeds)
   watch(
-    [appTitle, hasLock, streaming, dataAsOf, loadingShell, parseErrors, filePath, queries, queryTelemetry, runWallTimeMs, datasets],
+    [
+      appTitle,
+      hasLock,
+      streaming,
+      dataAsOf,
+      loadingShell,
+      parseErrors,
+      filePath,
+      paramValues,
+      appParams,
+      queries,
+      queryTelemetry,
+      runWallTimeMs,
+      datasets,
+    ],
     () => {
       emit('state-change', {
         appId: props.appId,
@@ -347,6 +370,8 @@
         dataAsOf: dataAsOf.value,
         parseErrors: parseErrors.value,
         filePath: filePath.value,
+        relPath: filePath.value,
+        paramValues: snapshotDataParams(paramValues.value, appParams.value),
         queries: queries.value,
         queryTelemetry: queryTelemetry.value,
         runWallTimeMs: runWallTimeMs.value,

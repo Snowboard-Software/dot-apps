@@ -542,7 +542,7 @@ describe('Cycle 2 Frontend Polish & Fixes Tests', () => {
       // Ask Dot button exposes accessible title/aria-label and hides text on mobile via class
       const askDot = wrapper.find('a.dot-shell-btn--primary')
       expect(askDot.exists()).toBe(true)
-      expect(askDot.attributes('title')).toBe('Ask Dot')
+      expect(askDot.attributes('title')).toBe('Ask Dot about this view')
       expect(askDot.attributes('aria-label')).toBe('Ask Dot')
       expect(askDot.find('.dot-shell-hide-mobile').text()).toBe('Ask Dot')
 
@@ -1255,6 +1255,139 @@ describe('Craft & Polish Wave Tests', () => {
       expect(appShellSrc).toContain('.dot-shell-topbar')
       expect(appShellSrc).toContain('.dot-toast-stack')
       expect(appShellSrc).toContain('overflow: visible !important')
+    })
+  })
+
+  describe('Context-Aware Ask Dot Handoff (askDotHref)', () => {
+    it('formats ${dot_url}/new?p=... with app title, relPath, and active non-empty filters while ignoring empty/null filters', async () => {
+      mockShellApi({
+        apps: [
+          { id: '01_revenue', rel_path: 'finance/01_revenue.app', title: 'Revenue Pulse' },
+        ],
+        config: { dev: false, dot_url: 'https://app.getdot.ai///' },
+      })
+
+      const DotAppStub = {
+        name: 'DotApp',
+        props: ['appId', 'baseUrl', 'syncUrl', 'showDevOverlay', 'showToasts'],
+        template: '<div class="dot-app-stub" />',
+      }
+
+      const wrapper = mount(AppShell, {
+        global: {
+          plugins: [pinia],
+          directives: STUB_DIRECTIVES,
+          stubs: { DotApp: DotAppStub, ToastStack: true, Teleport: true },
+        },
+      })
+
+      await flushPromises()
+      await nextTick()
+
+      const dotApp = wrapper.findComponent(DotAppStub)
+      dotApp.vm.$emit('state-change', {
+        appId: '01_revenue',
+        title: 'Revenue Pulse',
+        relPath: 'finance/01_revenue.app',
+        paramValues: {
+          region: 'EMEA',
+          products: ['Analytics Pro', 'Core Platform'],
+          period: { start: '2025-01-01', end: '2025-03-31' },
+          empty_str: '',
+          null_val: null,
+          undef_val: undefined,
+          empty_arr: [],
+          cleared_range: { start: null, end: null },
+        },
+        hasLock: false,
+        streaming: false,
+        loadingShell: false,
+        dataAsOf: null,
+        parseErrors: [],
+        queries: [],
+        queryTelemetry: {},
+        runWallTimeMs: 0,
+        datasets: {},
+      })
+      await nextTick()
+
+      const askDot = wrapper.find('a.dot-shell-btn--primary')
+      expect(askDot.exists()).toBe(true)
+      expect(askDot.attributes('title')).toBe('Ask Dot about this view')
+
+      const href = askDot.attributes('href')
+      expect(href).toMatch(/^https:\/\/app\.getdot\.ai\/new\?p=/)
+      const decoded = decodeURIComponent(href.slice('https://app.getdot.ai/new?p='.length))
+      expect(decoded).toBe(
+        'I\'m looking at the "Revenue Pulse" app (finance/01_revenue.app) with filters: region=EMEA, products=Analytics Pro, Core Platform, period=2025-01-01..2025-03-31. '
+      )
+      expect(decoded).not.toContain('empty_str')
+      expect(decoded).not.toContain('null_val')
+      expect(decoded).not.toContain('undef_val')
+      expect(decoded).not.toContain('empty_arr')
+      expect(decoded).not.toContain('cleared_range')
+      expect(decoded.endsWith('. ')).toBe(true)
+      expect(decoded.length).toBeLessThanOrEqual(400)
+
+      // Long filter values are truncated to <= 60 chars and total prompt is capped at <= 400 chars
+      const longVal = 'x'.repeat(90)
+      dotApp.vm.$emit('state-change', {
+        appId: '01_revenue',
+        title: 'Revenue Pulse',
+        relPath: 'finance/01_revenue.app',
+        paramValues: {
+          a: longVal,
+          b: longVal,
+          c: longVal,
+          d: longVal,
+          e: longVal,
+          f: longVal,
+          g: longVal,
+        },
+        hasLock: false,
+        streaming: false,
+        loadingShell: false,
+        dataAsOf: null,
+        parseErrors: [],
+        queries: [],
+        queryTelemetry: {},
+        runWallTimeMs: 0,
+        datasets: {},
+      })
+      await nextTick()
+
+      const cappedHref = askDot.attributes('href')
+      const cappedPrompt = decodeURIComponent(cappedHref.slice('https://app.getdot.ai/new?p='.length))
+      expect(cappedPrompt.length).toBeLessThanOrEqual(400)
+      expect(cappedPrompt.endsWith('. ')).toBe(true)
+      // Individual value truncated cleanly (59 chars + ellipsis = 60 chars)
+      expect(cappedPrompt).toContain(`a=${'x'.repeat(59)}…`)
+
+      wrapper.unmount()
+    })
+
+    it('falls back to bare dot_url when no app is active', async () => {
+      mockShellApi({
+        apps: [],
+        config: { dev: false, dot_url: 'https://app.getdot.ai/' },
+      })
+
+      const wrapper = mount(AppShell, {
+        global: {
+          plugins: [pinia],
+          directives: STUB_DIRECTIVES,
+          stubs: { DotApp: true, ToastStack: true, Teleport: true },
+        },
+      })
+
+      await flushPromises()
+      await nextTick()
+
+      const askDot = wrapper.find('a.dot-shell-btn--primary')
+      expect(askDot.exists()).toBe(true)
+      expect(askDot.attributes('href')).toBe('https://app.getdot.ai')
+
+      wrapper.unmount()
     })
   })
 })

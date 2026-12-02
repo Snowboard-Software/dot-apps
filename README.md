@@ -5,27 +5,58 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776ab.svg)](https://www.python.org/)
 [![Node 20+ (optional for Malloy)](https://img.shields.io/badge/node-20%2B%20optional%20for%20Malloy-339933.svg)](https://nodejs.org/)
 
-**Open-source, self-hostable interactive data application runtime for declarative `.app` files.**
-Combine native BI charts, hierarchical & pivot tables, KPI sparklines, literal **SQL**, literal **Malloy** semantic models, and interactive **Python** (`pandas`, `plotly`, sliders, file uploads, actions) in single Git-diffable HTML files — with **zero LLM tokens required**.
+### Built in SQL, Malloy & Python. Made for people, agents, and BI teams.
+
+**Dot Apps** is an open-source, self-hostable runtime and native component kit for declarative `.app` files. Combine live **SQL**, shared **Malloy** semantic models, and interactive **Python** (`pandas`, `plotly`, sliders, file uploads, actions) with native BI charts, hierarchical & pivot tables, and KPI sparklines in single Git-diffable HTML files — with **zero LLM tokens required**.
+
+[Quickstart](#quickstart) · [Built for Coding Agents](#built-for-coding-agents) · [Why Dot Apps vs. Streamlit?](#why-dot-apps-vs-streamlit) · [Dot Cloud Bridge](#seamless-bridge-with-dot-cloud) · [Self-Hosting](#self-hosting--deployment)
+
+![Malloy Revenue Pulse running in Dot Apps](docs/screenshots/malloy_revenue_light.png)
+
+---
+
+## What teams build with Dot Apps
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <img src="docs/screenshots/malloy_revenue_light.png" alt="Malloy Revenue Pulse dashboard" /><br />
+      <strong>SEMANTIC BI DASHBOARDS</strong><br />
+      Shared <code>malloy/sales.malloy</code> metrics, KPI sparklines vs. target, zero-rerun client-side view transforms (<code>Rebase 100</code>, smoothing, log scale), and hierarchical pivot tables.
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/screenshots/python_simulator_dark.png" alt="ARR Growth Simulator in Dark Mode" /><br />
+      <strong>INTERACTIVE PYTHON SIMULATORS</strong><br />
+      Live sliders, CSV overrides, Plotly confidence fan charts, and action buttons powered by a persistent ~5ms warm stripped-env Python worker pool in Light or Dark mode.
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/screenshots/duckdb_explorer_light.png" alt="DuckDB SQL Explorer with Treemap and Heatmap" /><br />
+      <strong>SQL EXPLORERS &amp; DRILL-DOWNS</strong><br />
+      Direct DuckDB, Postgres, Snowflake, BigQuery, or ClickHouse SQL with click-to-drill treemaps, margin heatmaps, tabs, and live <code>{{query.col}}</code> inline citations.
+    </td>
+  </tr>
+</table>
 
 ---
 
 ## Quickstart
 
+Try the bundled 4-app showcase immediately — no clone, warehouse, or API keys required:
+
 ```bash
-# Try the 4-app showcase instantly — no clone or setup required
+# Launch the 4-app showcase in one command
 uvx dot-apps hello
 
-# Or install and launch
+# Or install with pip
 pip install dot-apps
 dot-app hello
 
-# Create your own workspace
-dot-app init my-apps --template sql   # or --template malloy | --template python
+# Scaffold your own project (sql | malloy | python) + install coding-agent skill
+dot-app init my-apps --template sql --with-skill
 dot-app dev my-apps --open
 ```
 
-### Understand `.app` Syntax in 5 Seconds
+### Understand `.app` syntax in 5 seconds
 
 ```html
 <!doctype html>
@@ -49,29 +80,65 @@ Save that as `revenue.app`, run `dot-app dev . --open`, and edit the file for in
 
 ---
 
+## Built for Coding Agents
+
+Whether a human analyst writes an app by hand or Claude Code, Codex, Cursor, or Antigravity maintains a whole suite of `.app` dashboards, Dot Apps gives agents a tight, browserless feedback loop:
+
+- **Install the bundled skill (`dot-app skills`):** Installs the version-matched `dot-app` skill directly into `.agents/skills/dot-app/` (or `.claude/skills/dot-app/` with `--claude`) so any coding agent knows the full `.app` grammar, Malloy parameter binding, Python I/O helpers, and verification commands out of the box.
+- **Execute & inspect from the terminal (`dot-app run`):** Run any app, single query, on-demand drill-down, or action trigger directly in the shell with `--filter k=v` and `--json` output — no browser required.
+- **Full DAG CI validation (`dot-app validate --execute`):** Statically checks HTML syntax, filter/button/`{{query.col}}` references, SQL `EXPLAIN`/`DESCRIBE`, Malloy compilation, and Python AST — and with `--execute`, actually runs the non-action DAG to catch runtime crashes and renamed DataFrame columns before push.
+- **One-click `Copy error for AI`:** Every error card and Query Inspector failure formats the exact file path, line number, query, and traceback ready to paste into your agent.
+
+```bash
+# Install the coding-agent skill into your repo
+dot-app skills
+
+# Validate every app statically AND execute its DAG (SQL + Malloy + Python)
+dot-app validate --execute ./apps
+
+# Test a single query or action trigger with live filters as JSON
+dot-app run ./apps/revenue.app --query monthly_revenue --filter region=EMEA --json
+```
+
+---
+
+## Transparent Execution & Power-User Shell
+
+Every app served by `dot-app hello`, `dot-app dev`, or `dot-app serve` ships with a keyboard-first viewer shell (`⌘K` Command Palette, `I` Query Inspector, `R` rerun, `C` clear cache, `/` search, `?` shortcuts, Wide mode, Share Link with filter state, and clean Print/PDF):
+
+![Query Execution Inspector showing compiled Malloy and generated Warehouse SQL](docs/screenshots/query_inspector.png)
+
+Press **`I`** (or click the telemetry pill in the header) to inspect the live DAG waterfall across SQL, Malloy, and Python queries, cache hit/miss status, compiled Malloy, generated Warehouse SQL, row counts, and captured Python `stdout`/`stderr`.
+
+---
+
 ## Why Dot Apps vs. Streamlit?
 
 | Capability | Streamlit | Dot Apps (`.app`) |
 | --- | --- | --- |
-| **Zero-rerun view transforms** | Every widget click re-runs the entire Python script top-to-bottom | Declarative query DAG runs only affected queries in parallel over SSE; `scope="view"` controls (log/linear scale, smoothing, rebase 100, % change) transform data instantly in the browser with **zero server roundtrips** |
-| **Shared Malloy semantic layer** | DIY metric glue per script | Native `<query type="malloy">` with parameter binding and bundled MIT `malloy-engine` — define measures once, reuse across every app |
-| **5ms warm stripped-env Python sandbox** | App code runs directly in server process with full host env & DB secrets | `<query type="python">` runs in a persistent warm worker pool (~5–90ms updates) with warehouse credentials stripped by default (`--python-env` allowlist), plus optional Linux `bwrap` or `--no-python` |
-| **Built-in row-level security** | DIY or paid enterprise tier | Built-in `--auth proxy` and `--auth oidc` map viewer identity to `${user_email}` / `${attr.*}` RLS defaults with per-viewer cache and upload isolation |
-| **Single-file declarative HTML diffable in Git** | Imperative Python scripts with boilerplate Matplotlib/Altair/Plotly layout code | Clean, diffable `.app` HTML with 13+ native SVG/Vue charts, hierarchical `group-by` & `pivot` tables, KPI sparklines, and unified light/dark themes |
-| **Zero-LLM Dot Cloud lockfile compatibility** | Vibe-coded scripts with no deterministic lock format | 100% file compatibility with Dot Cloud (`.app` + `.app.lock` deterministic offline replay) plus an open coding-agent skill (`skills/dot-app/`) for Cursor, Claude Code, and Codex |
+| **Execution model & view transforms** | Every widget interaction re-runs the entire Python script top-to-bottom | Declarative query DAG runs only affected queries in parallel over SSE; `scope="view"` controls (log/linear scale, smoothing, rebase 100, % change) transform data instantly in the browser with **zero server roundtrips** |
+| **Shared semantic layer** | DIY SQL strings & metric glue duplicated across scripts | Native `<query type="malloy">` with parameter binding and bundled MIT `malloy-engine` — define business logic once in `.malloy`, reuse across every app and Dot Cloud |
+| **Python security boundary** | App code executes inside the web server process with full host env & DB secrets | `<query type="python">` runs in a persistent warm worker pool (~5–90ms updates) with warehouse credentials stripped by default (`--python-env` allowlist), plus optional Linux `bwrap` isolation or `--no-python` |
+| **Row-level security & auth** | DIY or commercial enterprise tier | Built-in `--auth proxy` (Cloudflare Access, GCP IAP, OAuth2-Proxy) and `--auth oidc` map viewer identity to `${user_email}` / `${attr.*}` RLS defaults with per-viewer cache and upload isolation |
+| **Authoring & diffability** | Imperative Python scripts with boilerplate chart layout code | Clean single-file declarative HTML diffable in Git, with 13+ native SVG/Vue charts, hierarchical `group-by` & `pivot` tables, KPI sparklines, and unified light/dark themes |
+| **Lockfiles & AI handoff** | No deterministic lock format for AI-generated reports | Full `.app` + `.app.lock` deterministic offline replay (`dot-app lock`) + context-aware **Ask Dot** handoff |
+| **Open-source contributions** | External PRs currently paused upstream | **MIT licensed** and open to community issues and pull requests |
 
 ---
 
-## Power-User Viewer Shell & Developer Experience
+## Seamless Bridge with Dot Cloud
 
-Every app served by `dot-app hello`, `dot-app dev`, or `dot-app serve` ships with a fast keyboard-first viewer shell:
+Dot Apps is built from the same `.app` format and `@malloydata/malloy` semantic runtime as [Dot](https://getdot.ai), letting teams move smoothly between self-hosted Git workflows and Dot Cloud without vendor lock-in:
 
-- **Query Execution Waterfall & Python `stdout` Inspector (`I`)** — inspect live DAG timing across SQL, Malloy, and Python queries, cache hit/miss badges, compiled queries, row counts, and captured Python `stdout`/`stderr`.
-- **Command Palette (`⌘K` / `Ctrl+K`)** — jump between apps, toggle layout modes, or run viewer actions without leaving the keyboard.
-- **Instant Refresh & Cache Bust (`R` / `C`)** — press `R` to rerun queries or `C` to clear the cache and re-execute fresh.
-- **Wide Mode, Share Link & Print/PDF** — expand dashboards edge-to-edge, copy deep-linked URLs preserving active filter state, or export clean print/PDF views.
-- **Copy Error for AI** — one-click copy of structured query/parser diagnostics with exact file and line context ready to paste into Cursor, Claude Code, or Codex.
-- **Workspace Diagnostics (`dot-app doctor`)** — verify Python, Node.js, `malloy-engine`, `bwrap`, Playwright, `connections.yaml`, and live database connectivity in one command (`--json` supported for CI/bug reports).
+- **Zero-LLM deterministic replay (`.app.lock`):** Export any natural-language `.app` + `.app.lock` from Dot Cloud and self-host it offline with zero LLM tokens. Manage lockfiles cleanly from the CLI:
+  ```bash
+  dot-app lock status ./apps                     # Inspect SHA-256 digests & staleness
+  dot-app lock bless ./apps/report.app           # Re-sign after editing compiled SQL/Malloy
+  dot-app lock eject ./apps/report.app           # Promote locked queries to literal SQL/Malloy
+  ```
+- **Context-aware `Ask Dot` handoff:** Pass `--dot-url https://app.getdot.ai` to `dot-app dev` or `dot-app serve`. Clicking **Ask Dot** opens Dot prefilled (`/new?p=...`) with the current app name, file path, and active filter selections so business users can ask ad-hoc follow-up questions immediately.
+- **Dot Cloud portability check (`dot-app validate --dot-cloud`):** Before syncing a locally-authored app back into Dot Cloud, run `dot-app validate --dot-cloud ./apps` to flag standalone-only extensions (such as `<chart type="plotly">`, `<filter type="file">`, `trigger="action"` buttons, or literal `type="malloy"` blocks).
+- **Shared assets & nested workspaces:** Sibling `{app_stem}.assets/` directories match Dot Cloud's asset convention, and `connections.yaml` / DuckDB paths resolve automatically across arbitrarily nested multi-app folders.
 
 ---
 
@@ -86,7 +153,7 @@ Every app served by `dot-app hello`, `dot-app dev`, or `dot-app serve` ships wit
 
 ## Configuration (`connections.yaml` & `malloy-config.json`)
 
-Place `connections.yaml` next to your apps (supports `${ENV_VAR}` and `${ENV_VAR:-default}` interpolation):
+Place `connections.yaml` at your workspace root (walked automatically from any nested app directory; supports `${ENV_VAR}` and `${ENV_VAR:-default}` interpolation):
 
 ```yaml
 connections:
@@ -128,25 +195,37 @@ pip install "dot-apps[postgres,bigquery,snowflake,clickhouse,oidc]"
 # Launch the built-in 4-app showcase immediately
 dot-app hello
 
-# Scaffold a new starter workspace (sql | malloy | python)
-dot-app init my-apps --template sql
+# Scaffold a new starter workspace (sql | malloy | python), optionally with coding-agent skill
+dot-app init my-apps --template sql --with-skill
 
-# Check Python, Node/malloy-engine, bwrap, Playwright, and connections.yaml health
+# Install the version-matched coding-agent skill (.agents/skills/dot-app or --claude)
+dot-app skills
+dot-app skills ./my-apps --claude
+
+# Check Python, Node/malloy-engine, Malloy env secrets, bwrap, Playwright, and connections.yaml
 dot-app doctor my-apps
 dot-app doctor my-apps --json
 
 # Local dev with hot reload + inline error overlay (--open launches your browser)
 dot-app dev ./apps --port 8501 --open
 
-# Allowlist specific non-secret env vars into <query type="python"> (repeatable)
-dot-app dev ./apps --python-env MY_FEATURE_FLAG --python-env PUBLIC_API_BASE
+# Execute an app or single query directly in the terminal (great for coding agents & scripts)
+dot-app run ./apps/revenue.app --filter region=EMEA --rows 10
+dot-app run ./apps/revenue.app --query monthly_revenue --json
 
-# Production server with reverse-proxy auth, allowlisted env var & optional Ask Dot handoff
+# CI validation: static parse/SQL/Malloy/Python AST, live DAG execution, or Dot Cloud parity lint
+dot-app validate ./apps --json --strict
+dot-app validate --execute ./apps
+dot-app validate --dot-cloud ./apps
+
+# Inspect, re-sign, or eject Dot Cloud .app.lock files
+dot-app lock status ./apps
+dot-app lock bless ./apps/04_locked_dot_cloud.app --sync-request
+dot-app lock eject ./apps/04_locked_dot_cloud.app --remove-lock
+
+# Production server with reverse-proxy auth, allowlisted env vars & context-aware Ask Dot handoff
 dot-app serve ./apps --host 0.0.0.0 --port 8501 --auth proxy \
   --python-env PUBLIC_API_BASE --dot-url https://app.getdot.ai
-
-# CI validation: parses all .app files, runs SQL EXPLAIN/DESCRIBE, Malloy /compile, Python AST
-dot-app validate ./apps --json --strict
 
 # Export snapshot (JSON or headless PDF via Playwright)
 dot-app export ./apps/revenue.app -o snapshot.json
@@ -231,7 +310,7 @@ import "@getdot/app-components/style.css";
 
 ## IDE & Coding-Agent Tooling
 
-- **Coding-Agent Skill (`skills/dot-app/`):** Point Claude Code, Cursor, Codex, or Antigravity at [skills/dot-app/SKILL.md](skills/dot-app/SKILL.md) to author zero-LLM `.app` dashboards locally.
+- **Coding-Agent Skill (`dot-app skills` / `skills/dot-app/`):** Run `dot-app skills` or point Claude Code, Cursor, Codex, or Antigravity at [skills/dot-app/SKILL.md](skills/dot-app/SKILL.md) to author and validate zero-LLM `.app` dashboards locally.
 - **VS Code / Cursor Extension (`vscode-extension/`):** Syntax highlighting for `.app` files with embedded SQL, Malloy, Python, JSON, CSS, and JS grammars plus authoring snippets.
 
 ---

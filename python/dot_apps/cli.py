@@ -371,12 +371,23 @@ def cmd_validate(
     path: Path = typer.Argument(Path("."), help="Directory of .app files or a single .app file"),
     connections: Optional[Path] = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
     no_explain: bool = typer.Option(False, "--no-explain", help="Skip SQL DESCRIBE / Malloy compile checks"),
+    execute: bool = typer.Option(
+        False,
+        "--execute",
+        "-x",
+        help="Execute non-action queries (including Python) to catch runtime errors and validate Python output schemas",
+    ),
+    dot_cloud: bool = typer.Option(
+        False,
+        "--dot-cloud",
+        help="Lint for Dot Cloud portability (flags standalone-only tags, 1-arg save_df, etc.)",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output"),
     allow_empty: bool = typer.Option(False, "--allow-empty", help="Exit 0 when no .app files are found"),
     strict: bool = typer.Option(False, "--strict", help="Treat warnings as errors"),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Show debug/info logs during validation"),
 ) -> None:
-    """Validate .app syntax, bindings, SQL schemas, Malloy compile, and Python AST for CI."""
+    """Validate .app syntax, bindings, SQL schemas, Malloy compile, lockfiles, and Python AST for CI."""
     if not path.exists():
         msg = f"Path does not exist: {path}"
         if as_json:
@@ -446,12 +457,19 @@ def cmd_validate(
                     typer.echo(f"ERROR: {msg}", err=True)
                 raise typer.Exit(code=1)
 
-            issues = engine.validate_all(run_explain=not no_explain)
+            issues = engine.validate_all(run_explain=not no_explain, execute=execute, dot_cloud=dot_cloud)
         finally:
             try:
                 engine.malloy_engine.stop()
             except Exception:
                 pass
+            if execute:
+                try:
+                    from dot_apps.python_runner import shutdown_python_pool
+
+                    shutdown_python_pool()
+                except Exception:
+                    pass
             try:
                 close_sql_pools()
             except Exception:
@@ -843,11 +861,293 @@ save_df(pd.DataFrame([{
 """
 
 
+def _resolve_bundled_skills() -> Path | None:
+    pkg_dir = Path(__file__).resolve().parent
+    bundled = pkg_dir / "_skills" / "dot-app"
+    if bundled.is_dir() and (bundled / "SKILL.md").is_file():
+        return bundled
+    for parent in pkg_dir.parents:
+        cand = parent / "skills" / "dot-app"
+        if cand.is_dir() and (cand / "SKILL.md").is_file():
+            return cand
+    return None
+
+
+def _install_skill_to(dest_dir: Path, *, force: bool = True) -> Path:
+    src = _resolve_bundled_skills()
+    if src is None:
+        typer.echo("ERROR: Bundled dot-app skill files not found in this installation.", err=True)
+        raise typer.Exit(code=1)
+    dest_dir.parent.mkdir(parents=True, exist_ok=True)
+    if dest_dir.exists() and not force:
+        return dest_dir
+    shutil.copytree(src, dest_dir, dirs_exist_ok=True)
+    return dest_dir
+
+
+@cli.command("skills")
+def cmd_skills(
+    directory: Path = typer.Argument(Path("."), help="Project directory to install the dot-app coding-agent skill into"),
+    claude: bool = typer.Option(False, "--claude", help="Also install into .claude/skills/dot-app"),
+) -> None:
+    """Install the dot-app coding-agent skill into `.agents/skills/dot-app/` (for Claude Code, Codex, Cursor, Antigravity)."""
+    target_root = directory.resolve()
+    agents_dest = _install_skill_to(target_root / ".agents" / "skills" / "dot-app")
+    typer.echo(f"Installed dot-app skill (v{__version__}) -> {agents_dest}")
+    if claude:
+        claude_dest = _install_skill_to(target_root / ".claude" / "skills" / "dot-app")
+        typer.echo(f"Installed dot-app skill (v{__version__}) -> {claude_dest}")
+    typer.echo("Your coding agent will now auto-discover `.app` authoring, Malloy, Python, and validation conventions.")
+
+
+@cli.command("run")
+def cmd_run(
+    app_file: Path = typer.Argument(..., help="Path to a .app file"),
+    query: Optional[str] = typer.Option(None, "--query", "-q", help="Run only one named query (including on-demand/action queries)"),
+    filters: list[str] = typer.Option([], "--filter", "-f", help="Filter override as key=value (repeatable)"),
+    connections: Optional[Path] = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
+    rows: int = typer.Option(5, "--rows", "-n", help="Preview rows per dataset in terminal output"),
+    as_json: bool = typer.Option(False, "--json", help="Emit structured JSON for coding agents & CI"),
+) -> None:
+    """Execute an app or single named query from the terminal and inspect schemas, rows, timings, and errors."""
+    if not app_file.is_file() or app_file.suffix != ".app":
+        typer.echo(f"ERROR: App file not found or not a .app file: {app_file}", err=True)
+        raise typer.Exit(code=1)
+
+    param_values: dict[str, Any] = {}
+    for spec in filters:
+        if "=" not in spec:
+            raise typer.BadParameter(f"Invalid --filter '{spec}'; expected key=value")
+        k, v = spec.split("=", 1)
+        key, val = k.strip(), v.strip()
+        if key in param_values:
+            existing = param_values[key]
+            param_values[key] = [*existing, val] if isinstance(existing, list) else [existing, val]
+        else:
+            param_values[key] = val
+
+    from loguru import logger
+    from dot_apps.connectors import close_sql_pools
+    from dot_apps.python_runner import shutdown_python_pool
+    from dot_apps.runtime import AppRuntimeEngine
+
+    logger.remove()
+    logger.add(sys.stderr, level="WARNING")
+
+    with tempfile.TemporaryDirectory(prefix="dot-apps-run-") as tmp_cache:
+        engine = AppRuntimeEngine(app_file, connections_path=connections, cache_dir=Path(tmp_cache), dev_mode=True)
+        try:
+            app_id = app_file.stem
+            loaded = engine.load_app(app_id)
+            datasets: dict[str, Any] = {}
+            if query:
+                try:
+                    ds, _arts = engine.execute_named_query(app_id, query, param_values=param_values, refresh=True)
+                    datasets[query] = ds.model_dump(mode="json")
+                except KeyError as exc:
+                    msg = exc.args[0] if exc.args else str(exc)
+                    typer.echo(f"ERROR: {msg}", err=True)
+                    raise typer.Exit(code=1)
+            else:
+                for ev in engine.stream_app_runtime(app_id, param_values=param_values, refresh=True, loaded=loaded):
+                    if ev["type"] == "dataset":
+                        datasets[ev["query_name"]] = ev["dataset"]
+        finally:
+            try:
+                engine.malloy_engine.stop()
+            except Exception:
+                pass
+            try:
+                shutdown_python_pool()
+            except Exception:
+                pass
+            try:
+                close_sql_pools()
+            except Exception:
+                pass
+
+    failed = [name for name, ds in datasets.items() if ds.get("status") == "failed"]
+    if as_json:
+        trimmed = {}
+        for name, ds in datasets.items():
+            d_copy = dict(ds)
+            if isinstance(d_copy.get("rows"), list) and rows >= 0:
+                d_copy["preview_rows"] = d_copy["rows"][:rows]
+                if not query:
+                    d_copy.pop("rows", None)
+            trimmed[name] = d_copy
+        typer.echo(
+            json.dumps(
+                {
+                    "app": app_file.name,
+                    "title": loaded.entry.title,
+                    "params": param_values,
+                    "ok": len(failed) == 0,
+                    "datasets": trimmed,
+                },
+                indent=2,
+                allow_nan=False,
+            )
+        )
+    else:
+        typer.echo(f"{loaded.entry.title} ({app_file.name}) · {len(datasets)} query(s)")
+        for name, ds in datasets.items():
+            status = ds.get("status")
+            ms = ds.get("execution_time_ms")
+            lang = ds.get("query_language") or "data"
+            badge = "OK" if status == "completed" else "FAIL"
+            cols = [f"{c['name']}:{c['type']}" for c in (ds.get("columns") or [])]
+            typer.echo(f"\n[{badge}] {name} ({lang} · {ms}ms · {ds.get('row_count', 0)} rows)")
+            if cols:
+                typer.echo(f"  columns: {', '.join(cols)}")
+            if ds.get("message"):
+                typer.echo(f"  message: {ds['message']}")
+            if ds.get("stdout"):
+                typer.echo(f"  stdout:\n    " + "\n    ".join(str(ds["stdout"]).strip().splitlines()))
+            if status == "failed":
+                typer.echo(f"  error: {ds.get('error')}", err=True)
+            elif rows > 0 and ds.get("rows"):
+                for rec in ds["rows"][:rows]:
+                    typer.echo(f"  {json.dumps(rec, default=str)}")
+                if len(ds["rows"]) > rows:
+                    typer.echo(f"  ... (+{len(ds['rows']) - rows} more rows)")
+
+    if failed:
+        raise typer.Exit(code=1)
+
+
+lock_cli = typer.Typer(help="Inspect, re-bless, or eject `.app.lock` compiled query lockfiles.")
+cli.add_typer(lock_cli, name="lock")
+
+
+@lock_cli.command("status")
+def cmd_lock_status(
+    path: Path = typer.Argument(Path("."), help="Directory of .app files or a single .app file"),
+    as_json: bool = typer.Option(False, "--json", help="Emit JSON lock status report"),
+) -> None:
+    """Show lockfile verification and staleness status for request-form queries."""
+    _require_existing_path(path)
+    from dot_apps.lock import inspect_lock_entry, load_app_lock_detailed
+    from dot_apps.parser import parse_dot_html
+    from dot_apps.runtime.engine import discover_apps
+
+    entries = discover_apps(path)
+    report: list[dict[str, Any]] = []
+    has_issues = False
+    for entry in entries:
+        src = entry.path.read_text(encoding="utf-8")
+        doc, _ = parse_dot_html(src)
+        req_queries = [q for q in doc.queries if q.kind in {"sql_request", "dbt_sl_request"}]
+        if not req_queries:
+            continue
+        lock, lock_err = load_app_lock_detailed(entry.path)
+        for q in req_queries:
+            diag = inspect_lock_entry(entry.path.name, lock, lock_err, q, doc.config.params)
+            if diag.severity != "ok":
+                has_issues = True
+            report.append({
+                "app": entry.rel_path,
+                "query": q.name,
+                "status": diag.status,
+                "severity": diag.severity,
+                "message": diag.message,
+            })
+
+    if as_json:
+        typer.echo(json.dumps({"ok": not has_issues, "entries": report}, indent=2))
+    elif not report:
+        typer.echo("No natural-language request queries found (all queries are literal SQL/Malloy/Python).")
+    else:
+        for item in report:
+            tag = {"ok": "[OK]  ", "warning": "[WARN]", "error": "[FAIL]"}[item["severity"]]
+            typer.echo(f"  {tag} {item['app']} [{item['query']}]: {item['status']} — {item['message']}")
+
+    if has_issues:
+        raise typer.Exit(code=1)
+
+
+@lock_cli.command("bless")
+def cmd_lock_bless(
+    app_file: Path = typer.Argument(..., help="Path to a .app file whose sibling .app.lock was edited"),
+    sync_request: bool = typer.Option(
+        False,
+        "--sync-request",
+        help="Also sync the lockfile's stored `request` text to match the current .app query prose",
+    ),
+) -> None:
+    """Recompute SHA-256 digests in `{app_file}.lock` after intentionally editing locked SQL/Malloy."""
+    if not app_file.is_file() or app_file.suffix != ".app":
+        typer.echo(f"ERROR: App file not found or not a .app file: {app_file}", err=True)
+        raise typer.Exit(code=1)
+
+    from dot_apps.lock import compute_entry_digest, load_app_lock_detailed, normalize_block, write_app_lock
+    from dot_apps.parser import parse_dot_html
+
+    lock, err = load_app_lock_detailed(app_file)
+    if err:
+        typer.echo(f"ERROR: {err}", err=True)
+        raise typer.Exit(code=1)
+    if lock is None:
+        typer.echo(f"ERROR: No lockfile found at {app_file}.lock", err=True)
+        raise typer.Exit(code=1)
+
+    doc, _ = parse_dot_html(app_file.read_text(encoding="utf-8"))
+    by_name = {q.name: q for q in doc.queries}
+    updated = 0
+    for entry in lock.queries:
+        new_digest = compute_entry_digest(entry.compiled)
+        if entry.digest != new_digest:
+            entry.digest = new_digest
+            entry.source = "human"
+            updated += 1
+        if sync_request and entry.name in by_name:
+            req_text = normalize_block(by_name[entry.name].body)
+            if req_text and entry.request != req_text:
+                entry.request = req_text
+                updated += 1
+
+    lp = write_app_lock(app_file, lock)
+    typer.echo(f"Blessed {lp.name} ({updated} entry change(s) written).")
+
+
+@lock_cli.command("eject")
+def cmd_lock_eject(
+    app_file: Path = typer.Argument(..., help="Path to a locked .app file to convert to literal SQL/Malloy"),
+    remove_lock: bool = typer.Option(False, "--remove-lock", help="Delete the sibling .app.lock file after ejecting"),
+) -> None:
+    """Convert a Dot Cloud locked NL `.app` file into a standalone literal `raw-sql` / `malloy` app."""
+    if not app_file.is_file() or app_file.suffix != ".app":
+        typer.echo(f"ERROR: App file not found or not a .app file: {app_file}", err=True)
+        raise typer.Exit(code=1)
+
+    from dot_apps.lock import eject_locked_queries_to_source, load_app_lock_detailed, lock_path_for
+
+    lock, err = load_app_lock_detailed(app_file)
+    if err:
+        typer.echo(f"ERROR: {err}", err=True)
+        raise typer.Exit(code=1)
+    if lock is None:
+        typer.echo(f"ERROR: No lockfile found at {app_file}.lock", err=True)
+        raise typer.Exit(code=1)
+
+    src = app_file.read_text(encoding="utf-8")
+    new_src, ejected = eject_locked_queries_to_source(src, lock)
+    if not ejected:
+        typer.echo("No lockfile-backed queries were found to eject.")
+        return
+
+    app_file.write_text(new_src, encoding="utf-8")
+    if remove_lock:
+        lock_path_for(app_file).unlink(missing_ok=True)
+    typer.echo(f"Ejected {len(ejected)} locked query(s) ({', '.join(ejected)}) into literal SQL/Malloy in {app_file.name}.")
+
+
 @cli.command("init")
 def cmd_init(
     directory: Path = typer.Argument(Path("."), help="Target directory to scaffold a starter dot-apps workspace"),
     template: str = typer.Option("sql", "--template", "-t", help="Starter template: sql | malloy | python"),
     malloy: bool = typer.Option(False, "--malloy", help="Shortcut for --template malloy"),
+    with_skill: bool = typer.Option(False, "--with-skill", help="Also install .agents/skills/dot-app/ for coding agents"),
     force: bool = typer.Option(False, "--force", help="Overwrite existing starter files"),
 ) -> None:
     """Scaffold a starter .app workspace (`connections.yaml`, sample CSV, and starter app)."""
@@ -898,6 +1198,10 @@ def cmd_init(
             continue
         fp.write_text(content, encoding="utf-8")
         created.append(str(fp.relative_to(target)))
+
+    if with_skill:
+        skill_dest = _install_skill_to(target / ".agents" / "skills" / "dot-app", force=force)
+        created.append(str(skill_dest.relative_to(target)))
 
     typer.echo(f"Initialized Dot Apps workspace in {target}")
     for rel in created:
@@ -980,12 +1284,40 @@ def cmd_doctor(
             registry = ConnectionsRegistry.load(base_dir, config_path=connections)
             _record("connections.yaml", "ok", f"{len(registry.connections)} connection(s) loaded")
             try:
+                from dot_apps.connectors.malloy_executor import _MALLOY_ENV_SECRET_RE
+
                 for cname, cfg in registry.connections.items():
                     if cfg.type == "malloy":
-                        _record(f"conn:{cname}", "ok", f"malloy ({cfg.model_dir or 'workspace'})")
+                        mdir = registry.resolve_path(cfg.model_dir) if cfg.model_dir else base_dir
+                        cfg_file = mdir / (cfg.config_file or "malloy-config.json")
+                        dot_cloud_proj = mdir / "project.json"
+                        if cfg_file.is_file():
+                            try:
+                                raw_cfg = cfg_file.read_text(encoding="utf-8")
+                                json.loads(raw_cfg)
+                                env_vars = sorted(set(_MALLOY_ENV_SECRET_RE.findall(raw_cfg)))
+                                missing_vars = [v for v in env_vars if v not in (cfg.secrets or {}) and not os.environ.get(v)]
+                                if missing_vars:
+                                    _record(
+                                        f"conn:{cname}",
+                                        "warn",
+                                        f"malloy ({cfg_file.name} valid, missing env var(s): {', '.join(missing_vars)})",
+                                    )
+                                else:
+                                    _record(f"conn:{cname}", "ok", f"malloy ({cfg_file.relative_to(registry.config_dir)})")
+                            except Exception as exc:
+                                _record(f"conn:{cname}", "fail", f"invalid {cfg_file.name}: {exc}")
+                        elif dot_cloud_proj.is_file():
+                            _record(
+                                f"conn:{cname}",
+                                "warn",
+                                "Dot Cloud managed Malloy project.json detected — add malloy-config.json for standalone execution",
+                            )
+                        else:
+                            _record(f"conn:{cname}", "ok", f"malloy ({cfg.model_dir or 'workspace'}, implicit DuckDB)")
                         continue
                     try:
-                        execute_sql(cfg, "SELECT 1 AS ok", registry, working_dir=base_dir)
+                        execute_sql(cfg, "SELECT 1 AS ok", registry, working_dir=base_dir, workspace_root=registry.config_dir)
                         _record(f"conn:{cname}", "ok", f"{cfg.type} connected")
                     except Exception as exc:
                         _record(f"conn:{cname}", "fail", registry.redact_secrets(str(exc), conn=cfg))

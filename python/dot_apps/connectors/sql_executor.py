@@ -144,10 +144,19 @@ def execute_sql(
     row_limit: int = DEFAULT_MAX_ROWS,
     explain_only: bool = False,
     working_dir: Path | None = None,
+    workspace_root: Path | None = None,
 ) -> tuple[list[ColumnDef], list[dict[str, Any]], int, bool]:
     kind = conn.type.lower()
     if kind == "duckdb":
-        return _execute_duckdb(conn, sql, registry, row_limit=row_limit, explain_only=explain_only, working_dir=working_dir)
+        return _execute_duckdb(
+            conn,
+            sql,
+            registry,
+            row_limit=row_limit,
+            explain_only=explain_only,
+            working_dir=working_dir,
+            workspace_root=workspace_root,
+        )
     if kind in {"postgres", "postgresql", "redshift"}:
         return _execute_postgres(conn, sql, row_limit=row_limit, explain_only=explain_only)
     if kind == "bigquery":
@@ -167,6 +176,7 @@ def _execute_duckdb(
     row_limit: int,
     explain_only: bool,
     working_dir: Path | None,
+    workspace_root: Path | None = None,
 ) -> tuple[list[ColumnDef], list[dict[str, Any]], int, bool]:
     db_path = conn.path or ":memory:"
     if db_path != ":memory:":
@@ -175,8 +185,14 @@ def _execute_duckdb(
     read_only = bool(conn.read_only and db_path != ":memory:")
     cur = _DUCKDB_POOL.cursor(db_path, read_only)
     try:
-        search_dir = str((working_dir or registry.workspace_root).resolve())
-        cur.execute("SET file_search_path = ?", [search_dir])
+        search_dirs: list[str] = []
+        for candidate_dir in (working_dir, workspace_root, registry.config_dir, registry.workspace_root):
+            if candidate_dir is None:
+                continue
+            s = str(candidate_dir.resolve())
+            if s not in search_dirs:
+                search_dirs.append(s)
+        cur.execute("SET file_search_path = ?", [",".join(search_dirs)])
         if explain_only:
             try:
                 # DESCRIBE validates syntax + schema and returns exact output column names without running full scan
