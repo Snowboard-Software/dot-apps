@@ -1,0 +1,83 @@
+/*
+ * Tailwind → CSS Variable Overrides
+ *
+ * Apply the .dot-themed class to any container that sets CSS custom properties
+ * (--card, --border, --foreground, --muted-foreground, --accent, --radius, etc.).
+ * All hardcoded Tailwind utility classes within that container will respond to
+ * the CSS variables instead of their compiled static values.
+ *
+ * Used by: AppPage (.dot-app-body) and ComponentsPage (.preview-area).
+ */
+
+/* ── Border radius ── */
+.dot-themed .rounded-xl {
+  border-radius: calc(var(--radius, 0.5rem) - 2px) !important;
+}
+
+/* ── Backgrounds ── */
+.dot-themed .bg-white {
+  background: hsl(var(--card, 0 0% 100%)) !important;
+}
+
+.dot-themed .bg-gray-100 {
+  background: hsl(var(--muted, 0 0% 96%)) !important;
+}
+
+.dot-themed .bg-gray-200 {
+  background: hsl(var(--accent, 0 0% 93%)) !important;
+}
+
+:is(.dark) .dot-themed .dark\:bg-gray-700,
+:is(.dark) .dot-themed .dark\:bg-gray-800 {
+  background: hsl(var(--accent, 0 0% 15%)) !important;
+}
+
+:is(.dark) .dot-themed .dark\:bg-gray-900,
+:is(.dark) .dot-themed .dark\:bg-gray-950 {
+  background: hsl(var(--card, 0 0% 4%)) !important;
+}
+
+/* ── Borders ── */
+.dot-themed .border-gray-200 {
+  border-color: hsl(var(--border, 0 0% 90%)) !important;
+}
+
+:is(.dark) .dot-themed .dark\:border-gray-700,
+:is(.dark) .dot-themed .dark\:border-gray-800 {
+  border-color: hsl(var(--border, 0 0% 15%)) !important;
+}
+
+/* ── Text colors ── */
+.dot-themed .text-gray-400 {
+  color: hsl(var(--muted-foreground, 0 0% 45%)) !important;
+}
+
+.dot-themed .text-gray-500 {
+  color: hsl(var(--muted-foreground, 0 0% 45%)) !important;
+}
+
+:is(.dark) .dot-themed .dark\:text-gray-300 {
+  color: hsl(var(--foreground, 0 0% 95%)) !important;
+}
+
+:is(.dark) .dot-themed .dark\:text-gray-400,
+:is(.dark) .dot-themed .dark\:text-gray-500 {
+  color: hsl(var(--muted-foreground, 0 0% 64%)) !important;
+}
+
+/* ── Hover states ── */
+.dot-themed .hover\:bg-gray-50:hover,
+.dot-themed .hover\:bg-gray-100:hover {
+  background: hsl(var(--accent, 0 0% 96%)) !important;
+}
+
+:is(.dark) .dot-themed .dark\:hover\:bg-gray-600:hover,
+:is(.dark) .dot-themed .dark\:hover\:bg-gray-700:hover,
+:is(.dark) .dot-themed .dark\:hover\:bg-gray-800:hover {
+  background: hsl(var(--accent, 0 0% 15%)) !important;
+}
+
+/* ── DataTable wrapper — transparent so card bg shows through ── */
+.dot-themed [data-test='data-table'] {
+  background: transparent !important;
+}

@@ -1,0 +1,24 @@
+# Generated lockfile for zero-LLM deterministic execution
+queries:
+- name: regional_summary
+  kind: sql_request
+  connector_type: duckdb
+  connection: warehouse
+  dialect: duckdb
+  lead_table: orders
+  request: Total revenue and won deals per region, highest revenue first.
+  params:
+  - name: region
+    type: select
+    column: region
+  compiled: 'SELECT region, SUM(revenue) AS total_revenue, SUM(won_deals) AS won_deals
+
+    FROM orders
+
+    WHERE ($region IS NULL OR region = $region)
+
+    GROUP BY region
+
+    ORDER BY total_revenue DESC'
+  digest: 7dc40a864a7c547a
+  source: server

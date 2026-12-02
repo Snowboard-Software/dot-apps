@@ -1,0 +1,64 @@
+services:
+  dot-apps:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # Optional extras: postgres,bigquery,snowflake,clickhouse,oidc
+      # args:
+      #   DOT_APPS_EXTRAS: "postgres,oidc"
+    image: dot-apps:latest
+    container_name: dot-apps
+    restart: unless-stopped
+    ports:
+      - "${DOT_APPS_PORT:-8501}:8501"
+    volumes:
+      - ./examples:/workspace/apps:ro
+    environment:
+      # Warehouse / database connection secrets (referenced from connections.yaml or malloy-config.json)
+      PG_CONNECTION_STRING: ${PG_CONNECTION_STRING:-}
+      BIGQUERY_CREDENTIALS_JSON: ${BIGQUERY_CREDENTIALS_JSON:-}
+      SNOWFLAKE_ACCOUNT: ${SNOWFLAKE_ACCOUNT:-}
+      SNOWFLAKE_USER: ${SNOWFLAKE_USER:-}
+      SNOWFLAKE_PASSWORD: ${SNOWFLAKE_PASSWORD:-}
+      CLICKHOUSE_HOST: ${CLICKHOUSE_HOST:-}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
+
+      # Optional: handoff link to a Dot instance
+      DOT_URL: ${DOT_URL:-}
+
+      # -----------------------------------------------------------------------
+      # Optional: Reverse-proxy authentication (Cloudflare Access, GCP IAP,
+      # OAuth2-Proxy, Pomerium) for viewer identity & Row-Level Security (RLS)
+      # -----------------------------------------------------------------------
+      # DOT_APPS_AUTH: "proxy"
+      # DOT_APPS_AUTH_EMAIL_HEADER: "X-Forwarded-Email"
+      # DOT_APPS_AUTH_GROUPS_HEADER: "X-Forwarded-Groups"
+      # DOT_APPS_AUTH_ATTR_PREFIX: "X-Forwarded-Attr-"
+
+      # -----------------------------------------------------------------------
+      # Optional: Built-in OIDC login (requires DOT_APPS_EXTRAS="oidc")
+      # -----------------------------------------------------------------------
+      # DOT_APPS_AUTH: "oidc"
+      # DOT_APPS_OIDC_ISSUER: "https://accounts.google.com"
+      # DOT_APPS_OIDC_CLIENT_ID: "${DOT_APPS_OIDC_CLIENT_ID:-}"
+      # DOT_APPS_OIDC_CLIENT_SECRET: "${DOT_APPS_OIDC_CLIENT_SECRET:-}"
+      # DOT_APPS_SESSION_SECRET: "${DOT_APPS_SESSION_SECRET:-}"
+
+      # -----------------------------------------------------------------------
+      # Optional: Local RLS testing without a proxy (auth=none only)
+      # -----------------------------------------------------------------------
+      # DOT_APPS_DEV_USER_EMAIL: "analyst@example.com"
+      # DOT_APPS_DEV_ATTR_REGION: "EMEA"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/healthz', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

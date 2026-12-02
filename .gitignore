@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+dist/
+dist-lib/
+*.db
+*.sqlite
+*.duckdb.wal
+.dot-apps-cache/
+.DS_Store

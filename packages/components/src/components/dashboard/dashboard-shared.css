@@ -1,0 +1,84 @@
+/* ── Shared styles for app body rendering ──
+ *
+ * Used by AppPage, AppPreview, and EmbedAppPage — import it in a PLAIN
+ * (un-scoped) <style> block. Typography defaults are wrapped in :where()
+ * so they carry ZERO specificity: app-authored utility classes
+ * (text-white, md:text-3xl, font-semibold) must beat them on every
+ * surface. The previous scoped `:deep()` variants compiled to
+ * [data-v]-qualified selectors that outranked author classes on
+ * published pages but silently never matched in the chat preview —
+ * white-in-edit, gray-on-publish (the Honeylove header regression).
+ */
+
+.dot-app-body {
+  width: 100%;
+  padding: var(--dot-card-padding, 0.75rem);
+  --dot-body-block-gap: 1rem;
+  --dot-card-stack-gap: 0.5rem;
+}
+
+.dot-app-body > * + * {
+  margin-top: var(--dot-body-block-gap, 1rem);
+}
+
+:where(.dot-app-body h1) {
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.2;
+  margin-bottom: 0.25rem;
+  color: inherit;
+}
+
+:where(.dot-app-body h2) {
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.3;
+  margin-bottom: 0.25rem;
+  color: inherit;
+}
+
+/* Card titles keep their own selector: at zero specificity any class —
+   including .dot-card-title — wins, but the :not keeps intent explicit. */
+:where(.dot-app-body h3:not(.dot-card-title)) {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+  color: inherit;
+}
+
+:where(.dot-app-body p) {
+  font-size: 0.875rem;
+  color: rgb(107 114 128);
+  margin-bottom: 0.75rem;
+}
+
+/* Same zero specificity — wins over the light rule above purely by order. */
+:where(.dark .dot-app-body p) {
+  color: rgb(156 163 175);
+}
+
+/* ── Progress bar animation ── */
+
+.dot-progress-bar {
+  height: 3px;
+  background: linear-gradient(90deg, transparent, hsl(var(--primary, 40 96% 47%)), transparent);
+  background-size: 200% 100%;
+  animation: progress-slide 1.5s ease-in-out infinite;
+}
+
+@keyframes progress-slide {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+/* Still there without motion: a static tint says the same (as .dot-card-progress). */
+@media (prefers-reduced-motion: reduce) {
+  .dot-progress-bar {
+    animation: none;
+    background: hsl(var(--primary, 40 96% 47%) / 0.35);
+  }
+}

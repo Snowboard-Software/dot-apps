@@ -1,0 +1,65 @@
+{
+  "name": "dot-app",
+  "displayName": "Dot Apps (.app)",
+  "description": "Syntax highlighting, embedded SQL/Malloy/Python/JSON support, and authoring snippets for Dot Apps (.app) files.",
+  "version": "0.1.0",
+  "publisher": "getdot",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets"
+  ],
+  "keywords": [
+    "dot-apps",
+    "dot",
+    "bi",
+    "dashboard",
+    "malloy",
+    "sql",
+    "python",
+    "data-apps"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/getdot-ai/dot-apps"
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "dot-app",
+        "aliases": [
+          "Dot App",
+          "dot-app"
+        ],
+        "extensions": [
+          ".app"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "dot-app",
+        "scopeName": "text.html.dot-app",
+        "path": "./syntaxes/dot-app.tmLanguage.json",
+        "embeddedLanguages": {
+          "source.sql": "sql",
+          "source.python": "python",
+          "source.json": "json",
+          "source.css": "css",
+          "source.js": "javascript",
+          "source.malloy": "malloy"
+        }
+      }
+    ],
+    "snippets": [
+      {
+        "language": "dot-app",
+        "path": "./snippets/dot-app.json"
+      }
+    ]
+  }
+}

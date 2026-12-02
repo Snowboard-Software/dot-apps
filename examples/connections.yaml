@@ -1,0 +1,10 @@
+connections:
+  warehouse:
+    type: duckdb
+    path: data/warehouse.duckdb
+    read_only: true
+    default: true
+  malloy_local:
+    type: malloy
+    model_dir: malloy
+    config_file: malloy/malloy-config.json

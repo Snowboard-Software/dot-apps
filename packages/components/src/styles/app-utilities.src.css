@@ -1,0 +1,10 @@
+/* Source for the scoped app-utilities stylesheet.
+ *
+ * Compiled by Tailwind with tailwind.app.config.js (important: '.dot-app-scope')
+ * into public/app-utilities.css via the `build:app-css` npm script, then loaded
+ * only on app routes by composables/useAppUtilities.js.
+ *
+ * Utilities only — no Preflight/base (that would re-reset the host page). */
+@import './typography.css';
+
+@tailwind utilities;

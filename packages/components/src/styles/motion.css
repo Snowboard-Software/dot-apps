@@ -1,0 +1,348 @@
+/* ─── Motion ───────────────────────────────────────────────────────────────
+   The one place Dot's UI motion is defined. DESIGN.md "Motion" says when to
+   animate at all; this file says how. Reuse a preset before writing a
+   transition, and never hand-type a curve or a duration elsewhere.
+
+   Rules the presets encode:
+   - Only opacity and the individual `translate` / `scale` / `rotate`
+     properties move. They compose with Tailwind's transform utilities
+     (`-translate-x-1/2` and friends), where `transform:` would clobber them.
+   - Entering and exiting use --ease-out; exits are faster than entrances.
+   - Every distance is multiplied by --motion-travel, which reduced motion sets
+     to 0: the element still fades, it just does not travel.
+
+   Presets are deliberately NOT inside a Tailwind @layer: Vue adds the
+   `-enter-from` / `-leave-to` classes at runtime, so the content scanner never
+   sees them and would purge them. */
+
+:root {
+  /* Curves. Built-in CSS easings are too weak to feel intentional.
+     out: entering, exiting, press. in-out: something already on screen moving.
+     drawer: sheets and drawers (iOS-style). Never ease-in. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Durations. UI motion stays under 300ms. */
+  --duration-press: 140ms; /* :active feedback */
+  --duration-fast: 150ms; /* tooltips, small fades, every exit */
+  --duration-base: 200ms; /* menus, popovers, in-flow entrances */
+  --duration-modal: 220ms; /* dialogs */
+  --duration-collapse: 220ms; /* disclosures opening (also v-ease-height) */
+  --duration-drawer: 240ms; /* drawers and sheets entering */
+
+  /* Distances. Small: things arrive, they do not fly in. */
+  --motion-pop-scale: 0.96;
+  --motion-travel: 1;
+}
+
+/* Per-element offsets for motion-rise / motion-rise-in. Registered as
+   non-inheriting, so a side panel that slides in sideways does not make every
+   row rising inside it slide sideways too. */
+@property --motion-rise-distance {
+  syntax: '<length-percentage>';
+  inherits: false;
+  initial-value: 6px;
+}
+@property --motion-shift-x {
+  syntax: '<length-percentage>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* ─── Reduced motion: gentler, not zero ───
+   Fades and colour changes stay; anything that travels, scales or rotates goes.
+   Spinners keep running: a frozen loader reads as broken. A component may stop
+   a purely decorative loop, or turn a sweeping progress bar into a static tint. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-travel: 0;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-property:
+      opacity, visibility, color, background-color, border-color, outline-color, text-decoration-color, fill, stroke,
+      box-shadow !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Press feedback for any pressable that isn't one of the button classes in
+   index.css (those share the same rule). Subtle, and keyboard Enter gets none.
+   Declared before the presets so a preset's enter/leave transition wins on an
+   element that is both (a suggestion pill fading in). */
+.motion-press {
+  transition:
+    color var(--duration-fast) ease,
+    background-color var(--duration-fast) ease,
+    border-color var(--duration-fast) ease,
+    opacity var(--duration-fast) ease,
+    box-shadow var(--duration-fast) var(--ease-out),
+    scale var(--duration-press) var(--ease-out);
+}
+.motion-press:active:not(:disabled) {
+  scale: 0.97;
+}
+
+/* ─── <Transition> presets ───
+   Use as <Transition name="motion-…">. Durations can be retimed per instance
+   with --motion-enter-duration / --motion-leave-duration (e.g. a scrim that
+   must keep its drawer's clock); don't fork a preset to change them. */
+
+/* motion-fade: opacity only. Scrims, overlays, swapped content. */
+.motion-fade-enter-active {
+  transition: opacity var(--motion-enter-duration, var(--duration-base)) var(--ease-out);
+}
+.motion-fade-leave-active {
+  transition: opacity var(--motion-leave-duration, var(--duration-fast)) var(--ease-out);
+  pointer-events: none;
+}
+.motion-fade-enter-from,
+.motion-fade-leave-to {
+  opacity: 0;
+}
+
+/* motion-appear: fade in, vanish at once. For content that leaves because of
+   the user's own action (a sent suggestion, a dismissed panel): its exit
+   should not make them wait. */
+.motion-appear-enter-active {
+  transition: opacity var(--motion-enter-duration, var(--duration-fast)) var(--ease-out);
+}
+.motion-appear-enter-from {
+  opacity: 0;
+}
+/* At once even when the content runs an animation of its own (a pulsing placeholder):
+   Vue waits out an element's animation before it removes it. */
+.motion-appear-leave-active {
+  animation: none;
+}
+
+/* motion-pop: opacity + a slight scale. Menus and small panels anchored to a
+   trigger. The caller sets the origin with an `origin-*` class pointing at the
+   trigger (a menu below-left of its button: `origin-top-left`). */
+.motion-pop-enter-active {
+  transition:
+    opacity var(--motion-enter-duration, var(--duration-base)) var(--ease-out),
+    scale var(--motion-enter-duration, var(--duration-base)) var(--ease-out);
+}
+.motion-pop-leave-active {
+  transition:
+    opacity var(--motion-leave-duration, var(--duration-fast)) var(--ease-out),
+    scale var(--motion-leave-duration, var(--duration-fast)) var(--ease-out);
+  pointer-events: none;
+}
+.motion-pop-enter-from,
+.motion-pop-leave-to {
+  opacity: 0;
+  scale: calc(1 - (1 - var(--motion-pop-scale)) * var(--motion-travel));
+}
+
+/* motion-rise: opacity + a short travel. In-flow content and edge-anchored
+   surfaces. A surface pinned to an edge enters and leaves through that edge:
+   a top toast sets `--motion-rise-distance: -100%`, a bottom bar `100%`. A side
+   panel sets `--motion-shift-x: 16px; --motion-rise-distance: 0px`. */
+.motion-rise-enter-active {
+  transition:
+    opacity var(--motion-enter-duration, var(--duration-base)) var(--ease-out),
+    translate var(--motion-enter-duration, var(--duration-base)) var(--ease-out);
+}
+.motion-rise-leave-active {
+  transition:
+    opacity var(--motion-leave-duration, var(--duration-fast)) var(--ease-out),
+    translate var(--motion-leave-duration, var(--duration-fast)) var(--ease-out);
+  pointer-events: none;
+}
+.motion-rise-enter-from,
+.motion-rise-leave-to {
+  opacity: 0;
+  translate: calc(var(--motion-shift-x) * var(--motion-travel)) calc(var(--motion-rise-distance) * var(--motion-travel));
+}
+
+/* motion-drawer: a sheet sliding in from the right edge (`--motion-drawer-from:
+   -100%` for the left). Under reduced motion it fades instead of sliding. Pair
+   its scrim with motion-fade retimed to the drawer:
+   style="--motion-enter-duration: var(--duration-drawer); --motion-leave-duration: var(--duration-base)". */
+.motion-drawer-enter-active {
+  transition:
+    translate var(--duration-drawer) var(--ease-drawer),
+    opacity var(--duration-drawer) var(--ease-out);
+}
+.motion-drawer-leave-active {
+  transition:
+    translate var(--duration-base) var(--ease-drawer),
+    opacity var(--duration-base) var(--ease-out);
+  pointer-events: none;
+}
+.motion-drawer-enter-from,
+.motion-drawer-leave-to {
+  translate: calc(var(--motion-drawer-from, 100%) * var(--motion-travel)) 0;
+  opacity: var(--motion-travel);
+}
+
+/* motion-dialog: the scrim fades and the panel inside it (`.motion-dialog-panel`)
+   settles from a slight scale. Only the scrim fades, so the panel's opacity
+   never multiplies with it. Modals stay centred: no trigger origin. */
+.motion-dialog-enter-active {
+  transition: opacity var(--duration-modal) var(--ease-out);
+}
+.motion-dialog-enter-active .motion-dialog-panel {
+  transition: scale var(--duration-modal) var(--ease-out);
+}
+.motion-dialog-leave-active {
+  transition: opacity var(--duration-fast) var(--ease-out);
+  pointer-events: none;
+}
+.motion-dialog-leave-active .motion-dialog-panel {
+  transition: scale var(--duration-fast) var(--ease-out);
+}
+.motion-dialog-enter-from,
+.motion-dialog-leave-to {
+  opacity: 0;
+}
+.motion-dialog-enter-from .motion-dialog-panel {
+  scale: calc(1 - (1 - var(--motion-pop-scale)) * var(--motion-travel));
+}
+.motion-dialog-leave-to .motion-dialog-panel {
+  scale: calc(1 - 0.02 * var(--motion-travel));
+}
+
+/* motion-list: a <TransitionGroup> whose items arrive and go occasionally
+   (attached files, not chat messages). New items pop in; removed items vanish
+   at once (the click already said what happened) and their neighbours glide
+   into the gap. Vue drives the glide through `transform`, hence `transform` here. */
+.motion-list-enter-active {
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    scale var(--duration-fast) var(--ease-out);
+}
+.motion-list-enter-from {
+  opacity: 0;
+  scale: calc(1 - (1 - var(--motion-pop-scale)) * var(--motion-travel));
+}
+.motion-list-move {
+  transition: transform var(--duration-base) var(--ease-in-out);
+}
+
+/* motion-icon-swap: two glyphs crossing in place (copy → check). Both sit in
+   one grid cell, so the transition needs no `mode` and a second click retargets
+   instead of queueing. See ui/copy-button/CopyButton.vue. */
+.motion-icon-swap-enter-active,
+.motion-icon-swap-leave-active {
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    scale var(--duration-fast) var(--ease-out);
+}
+.motion-icon-swap-enter-from,
+.motion-icon-swap-leave-to {
+  opacity: 0;
+  scale: calc(1 - 0.2 * var(--motion-travel));
+}
+
+/* ─── Class utilities (no <Transition> needed) ─── */
+
+/* Reka floating content (Popover, Select, HoverCard). Reka unmounts on
+   `animationend`, so these are keyframes, not transitions. The origin comes from
+   Reka's --reka-*-transform-origin, which each primitive already sets. Only for
+   click- or hover-delay-opened content: keyframes restart rather than retarget. */
+.motion-floating[data-state='open'] {
+  animation: motion-floating-in var(--duration-base) var(--ease-out);
+}
+.motion-floating[data-state='closed'] {
+  animation: motion-floating-out var(--duration-fast) var(--ease-out) forwards;
+}
+@keyframes motion-floating-in {
+  from {
+    opacity: 0;
+    scale: calc(1 - (1 - var(--motion-pop-scale)) * var(--motion-travel));
+  }
+}
+@keyframes motion-floating-out {
+  to {
+    opacity: 0;
+    scale: calc(1 - (1 - var(--motion-pop-scale)) * var(--motion-travel));
+  }
+}
+
+/* Mount-time entrance for elements a plain v-for / v-if renders without a
+   <Transition> (a streamed row, a panel opening beside the chat). Same values
+   as motion-rise. Put it only on things that genuinely arrive: never on a list
+   rendered all at once from history. */
+.motion-rise-in {
+  animation: motion-rise-in var(--duration-base) var(--ease-out) backwards;
+}
+@keyframes motion-rise-in {
+  from {
+    opacity: 0;
+    translate: calc(var(--motion-shift-x) * var(--motion-travel))
+      calc(var(--motion-rise-distance) * var(--motion-travel));
+  }
+}
+
+/* Disclosure chevron (ui/collapse/DisclosureChevron.vue). On the same clock as
+   MotionCollapse: it turns open over --duration-collapse and back over
+   --duration-fast. */
+.motion-chevron {
+  transition: rotate var(--duration-fast) var(--ease-out);
+}
+.motion-chevron[data-open] {
+  rotate: 90deg;
+  transition-duration: var(--duration-collapse);
+}
+.motion-chevron[data-direction='down'][data-open] {
+  rotate: 180deg;
+}
+
+/* Collapse (ui/collapse/MotionCollapse.vue): grid rows 0fr ↔ 1fr, so the
+   content's own height is never measured or hard-coded. Padding, borders and
+   scroll caps belong on the content inside, never on these two elements. */
+.motion-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--duration-fast) var(--ease-out),
+    opacity var(--duration-fast) var(--ease-out);
+}
+.motion-collapse[data-open] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition-duration: var(--duration-collapse);
+}
+/* min-width: 0 keeps wide content (a long SQL line, a table) from stretching the
+   grid column, and the page with it, once the inner box stops clipping. */
+.motion-collapse > .motion-collapse__inner {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+/* Once open and settled, stop clipping so focus rings and popovers inside show. */
+.motion-collapse[data-open][data-settled] > .motion-collapse__inner {
+  overflow: visible;
+}
+
+/* "You landed here": a deep link, a citation jump, a search result. A warm tint
+   held while the scroll lands, then let go. Colour only, so it also plays under
+   reduced motion. Restart it with flash() from @/utils/motion. */
+.motion-flash,
+.motion-flash-child > :first-child {
+  --motion-flash-tint: rgb(255 247 224);
+  border-radius: 16px;
+  animation: motion-flash 1800ms var(--ease-out);
+}
+.dark .motion-flash,
+.dark .motion-flash-child > :first-child {
+  --motion-flash-tint: rgb(232 150 10 / 12%);
+}
+@keyframes motion-flash {
+  0%,
+  40% {
+    background-color: var(--motion-flash-tint);
+    box-shadow: 0 0 0 12px var(--motion-flash-tint);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 12px transparent;
+  }
+}

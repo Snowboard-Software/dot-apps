@@ -1,0 +1,39 @@
+{
+  "name": "malloy-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Stateless Malloy compile/execute engine for Dot's Malloy semantic-layer connector (in-container supervisord daemon).",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@malloydata/db-bigquery": "0.0.405",
+    "@malloydata/db-databricks": "0.0.405",
+    "@malloydata/db-duckdb": "0.0.405",
+    "@malloydata/db-mysql": "0.0.405",
+    "@malloydata/db-postgres": "0.0.405",
+    "@malloydata/db-snowflake": "0.0.405",
+    "@malloydata/db-trino": "0.0.405",
+    "@malloydata/malloy": "0.0.405",
+    "express": "4.22.3",
+    "google-auth-library": "9.15.1",
+    "pg": "8.21.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "overrides": {
+    "axios": "^1.20.0",
+    "fast-xml-parser": "^5.7.0",
+    "path-to-regexp": "0.1.13",
+    "proxy-addr": "2.0.8",
+    "qs": "^6.14.2",
+    "thrift": "^0.23.0",
+    "uuid": "^11.1.1",
+    "basic-ftp": "^6.2.3",
+    "toml": "^5.0.1"
+  }
+}

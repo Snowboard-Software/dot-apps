@@ -1,0 +1,395 @@
+/* ── Shared styles for dashboard card components ── */
+
+.dot-default-card {
+  border-radius: var(--dot-card-radius, 0.75rem);
+  border: var(--dot-card-border, 1px) solid hsl(var(--border, 0 0% 90%));
+  background: var(--dot-card-bg, hsl(var(--card, 0 0% 100%)));
+  box-shadow: var(--dot-card-shadow, none);
+  padding: var(--dot-card-padding, 0.75rem);
+  display: flex;
+  flex-direction: column;
+}
+
+.dot-kpi-card {
+  min-height: 5.5rem;
+}
+
+.dot-card {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dot-card-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dot-card-heading {
+  min-width: 0;
+}
+
+h3.dot-card-title,
+.dot-card-title {
+  margin: 0;
+  font-size: var(--dot-card-title-size, 0.8125rem);
+  font-weight: 600;
+  color: hsl(var(--foreground, 0 0% 25%));
+  line-height: 1.2;
+  letter-spacing: 0;
+  opacity: 0.85;
+  /* No bottom margin: stack-gap on the parent .dot-card-header owns the
+     vertical rhythm. Avoids the title contributing its own arbitrary 4px
+     on top of the header's 8px. */
+}
+
+/* Title-or-filter row inside a card. Uses the same stack-gap as the
+   rest of the dashboard so cards rhyme with each other vertically. Aligned
+   here, not by `items-center`: an app's `.dot-app-scope .items-center` loads
+   later at the same weight and undid `--chart`'s, so titles in a row stood
+   at different heights. */
+.dot-card-header {
+  margin-bottom: var(--dot-card-stack-gap, 0.5rem);
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.dot-card-header--chart {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.dot-card-header--chart .dot-card-heading {
+  flex: 1 1 12rem;
+}
+.dot-card-header--chart .dot-card-pane-tabs {
+  margin-left: auto;
+}
+.dot-card-chart-actions {
+  display: contents;
+}
+
+.dot-card-subtitle {
+  margin: 0.25rem 0 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: hsl(var(--muted-foreground, 0 0% 45%));
+}
+
+.dot-card-kpi .dot-card-header {
+  margin-bottom: 0.625rem;
+}
+.dot-card-kpi .dot-card-title {
+  font-size: var(--dot-kpi-title-size, 0.6875rem);
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  opacity: var(--dot-kpi-title-opacity, 0.6);
+}
+
+/* One quiet line under a Data pane holding fewer rows than the query
+   returned, the voice of an app notice line, never a banner. */
+.dot-card-table-note {
+  margin: 0.375rem 0 0;
+  font-size: 11px;
+  color: hsl(var(--muted-foreground, 0 0% 45%));
+}
+
+/* ── Empty / not-yet-built card state ──
+   Theme-var driven so it reads in every base palette AND both light/dark.
+   Hardcoded Tailwind grays (bg-gray-50/50 …) lose here: app-utilities.css
+   overrides the `dark:` variant by cascade order, leaving a light box on a
+   dark card. The `!important` on the inner text beats dashboard-shared.css's
+   dark-gated `:is(.dark) .dot-app-body :where(p)` rule (specificity 0,3,0). */
+.dot-card-empty {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 2rem 1rem;
+  text-align: center;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  border: 1px dashed hsl(var(--border, 0 0% 90%));
+  border-radius: calc(var(--radius, 0.5rem) - 2px);
+  background: hsl(var(--muted, 0 0% 96%) / 0.4);
+  color: hsl(var(--muted-foreground, 0 0% 45%));
+}
+
+.dot-card-empty p,
+.dot-card-empty svg {
+  margin: 0;
+  color: inherit !important;
+}
+
+/* When the theme vars don't reach this box (e.g. app dark mode without a dark
+   dashboard theme), the light fallbacks above leave a pale box with near-
+   invisible gray text. Give dark mode legible fallbacks instead (ENG-1059). */
+:is(.dark) .dot-card-empty {
+  border-color: hsl(var(--border, 0 0% 100% / 0.14));
+  background: hsl(var(--muted, 0 0% 100% / 0.06));
+  color: hsl(var(--muted-foreground, 0 0% 70%));
+}
+
+/* ── shadcn Tabs override for card pane tabs (underline style) ── */
+
+.dot-card-tabs-list {
+  height: auto !important;
+  background: transparent !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  border-bottom: 1px solid hsl(var(--border, 0 0% 90%));
+  margin-bottom: 0.5rem;
+  width: 100%;
+  justify-content: flex-start !important;
+  gap: 0;
+}
+
+.dot-card-tab-trigger {
+  padding: 0.375rem 0.75rem !important;
+  font-size: 0.75rem !important;
+  font-weight: 500 !important;
+  color: hsl(var(--muted-foreground, 0 0% 45%)) !important;
+  border-radius: 0 !important;
+  border-bottom: 2px solid transparent;
+  background: none !important;
+  box-shadow: none !important;
+  transition:
+    color 0.15s,
+    border-color 0.15s;
+}
+
+.dot-card-tab-trigger:hover {
+  color: hsl(var(--foreground, 0 0% 25%)) !important;
+  opacity: 0.7;
+}
+
+.dot-card-tab-trigger[data-state='active'] {
+  color: inherit !important;
+  border-bottom-color: currentColor;
+  background: none !important;
+  box-shadow: none !important;
+}
+
+.dot-card-code-wrap {
+  position: relative;
+}
+
+.dot-card-code {
+  margin: 0;
+  padding: 0.875rem 1rem;
+  padding-right: 2.25rem; /* room for the copy button */
+  font-size: 0.75rem;
+  line-height: 1.55;
+  font-family: var(--font-mono);
+  white-space: pre;
+  overflow-x: auto;
+  border-radius: calc(var(--radius, 0.5rem) - 2px);
+  background: hsl(var(--muted, 0 0% 96%));
+  color: inherit;
+  max-height: 360px;
+}
+
+/* `<code>` is display:inline by default, so any background bleeds onto each
+   visual line. Block layout + the global `pre code` resets handle bg/padding;
+   `font-size: inherit` needs !important to beat the global `code { font-size: 0.9em !important }`. */
+.dot-card-code > code {
+  display: block;
+  font-family: inherit;
+  font-size: inherit !important;
+  color: inherit;
+}
+
+.dot-card-code-copy {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 0.375rem;
+  color: hsl(var(--muted-foreground, 0 0% 45%));
+  background: transparent;
+  opacity: 0;
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) ease,
+    color var(--duration-fast) ease,
+    scale var(--duration-press) var(--ease-out);
+}
+
+.dot-card-code-wrap:hover .dot-card-code-copy {
+  opacity: 1;
+}
+
+.dot-card-code-copy:hover {
+  background: hsl(var(--accent, 0 0% 92%));
+  color: hsl(var(--foreground, 0 0% 10%));
+}
+
+/* ── Make DataTable responsive within cards: no unnecessary scrollbars ──
+   Every rule below is scoped to DataTable (.dt-card): the native <data-table>
+   (NativeTable) styles its own cells, scrolls horizontally and freezes its
+   row headers, which these overrides would undo. */
+
+.dot-card :deep(.overflow-x-auto) {
+  background: inherit !important;
+  font-family: inherit !important;
+  overflow-x: hidden; /* Hide horizontal scroll — table adapts to card width */
+}
+
+.dot-card :deep(.dt-card table) {
+  font-family: inherit;
+  width: 100% !important;
+  max-width: 100% !important;
+  table-layout: auto !important;
+}
+
+/* DataTable: use theme radius and CSS variables for backgrounds/borders */
+.dot-card :deep(.overflow-x-auto) {
+  border-radius: calc(var(--radius, 0.75rem) - 2px) !important;
+}
+
+/* Inside bleed containers, remove table rounding (card handles it) */
+.dot-table-bleed :deep(.overflow-x-auto) {
+  border-radius: 0 !important;
+}
+
+/* A tile's series table has two or three columns and no room for the
+   Bars/Heatmap cell modes; without this the control bar wraps into the
+   last row at tile widths. */
+.dot-card-kpi .dot-table-bleed :deep(.dt-viz-toggle) {
+  display: none;
+}
+
+.dot-card :deep(.dt-card thead tr),
+.dot-card :deep(.dt-card thead th) {
+  background: hsl(var(--muted, 0 0% 96%)) !important;
+  color: hsl(var(--muted-foreground, 0 0% 45%)) !important;
+}
+
+.dot-card :deep(.dt-card tbody tr) {
+  background: hsl(var(--card, 0 0% 100%)) !important;
+  color: hsl(var(--card-foreground, 0 0% 10%)) !important;
+}
+
+.dot-card :deep(.dt-card tbody tr:hover) {
+  background: hsl(var(--accent, 0 0% 96%)) !important;
+}
+
+.dot-card :deep(.dt-card td),
+.dot-card :deep(.dt-card th) {
+  border-color: hsl(var(--border, 0 0% 90%)) !important;
+}
+
+/* DataTable hardcodes Tailwind gray borders on internal separators (the
+ * thead→tbody divider div and the pagination footer's top border). Without
+ * this override they stay neutral gray on a tinted card and read as a
+ * mismatched stripe. Aim is broad: any `border-gray-*` or `dark:border-gray-*`
+ * inside a dashboard card adopts the theme's --border. */
+.dot-card :deep(.border-gray-200),
+.dot-card :deep(.border-gray-300),
+.dot-card :deep([class*='dark:border-gray-']) {
+  border-color: hsl(var(--border, 0 0% 90%)) !important;
+}
+
+/* Pagination and footer controls */
+.dot-card :deep(.bg-white) {
+  background: hsl(var(--card, 0 0% 100%)) !important;
+}
+
+:is(.dark) .dot-card :deep(.dark\:bg-gray-950) {
+  background: hsl(var(--card, 0 0% 4%)) !important;
+}
+
+/* Only show horizontal scroll when explicitly needed (content-class overflow) */
+.dot-card :deep(.dt-card .overflow-auto table) {
+  width: max-content;
+  min-width: 100%;
+  table-layout: auto !important;
+}
+
+/* Table border variants via data attributes */
+.dot-card[data-table-border='none'] :deep(.dt-card table),
+.dot-card[data-table-border='none'] :deep(.dt-card th),
+.dot-card[data-table-border='none'] :deep(.dt-card td) {
+  border: none !important;
+}
+
+.dot-card[data-table-border='full'] :deep(.dt-card th),
+.dot-card[data-table-border='full'] :deep(.dt-card td) {
+  border: 1px solid hsl(var(--border, 0 0% 90%)) !important;
+}
+
+/* Striped rows */
+.dot-card[data-table-striped='true'] :deep(.dt-card tbody tr:nth-child(even)) {
+  background: rgba(0, 0, 0, 0.02);
+}
+
+:is(.dark) .dot-card[data-table-striped='true'] :deep(.dt-card tbody tr:nth-child(even)) {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+/* ── Chart and table bleed — extend content to card edges ── */
+
+.dot-chart-bleed,
+.dot-table-bleed {
+  flex: 1 1 auto;
+  margin-left: calc(var(--dot-card-padding, 1rem) * -1);
+  margin-right: calc(var(--dot-card-padding, 1rem) * -1);
+  margin-bottom: calc(var(--dot-card-padding, 1rem) * -0.75);
+  min-height: 0;
+}
+
+/* Native charts size themselves, so they keep the card's padding and take no
+   floor, only `.dot-chart-bleed` carries the 32rem Plotly floor. */
+.dot-native-bleed {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding-top: 0.25rem;
+}
+
+/* ── Pill-style pane tabs (Chart/Data/SQL) ── */
+
+.dot-pane-pill {
+  padding: 0.25rem 0.625rem;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground, 0 0% 45%));
+  background: transparent;
+  border-radius: calc(var(--radius, 0.5rem) - 2px);
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+
+.dot-pane-pill:hover {
+  background: hsl(var(--accent, 0 0% 96%));
+  color: hsl(var(--foreground, 0 0% 10%));
+}
+
+/* ── Code block (SQL pane) ── */
+
+.dot-code-block {
+  margin: 0;
+  padding: 0.75rem;
+  font-size: 0.75rem;
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+  border-radius: calc(var(--radius, 0.5rem) - 2px);
+  background: hsl(var(--muted, 0 0% 96%));
+  color: inherit;
+  overflow: auto;
+}

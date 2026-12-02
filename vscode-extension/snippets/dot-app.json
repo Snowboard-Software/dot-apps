@@ -1,0 +1,168 @@
+{
+  "Dot App Template": {
+    "prefix": "dot-app-template",
+    "description": "Scaffold a complete standalone .app dashboard with theme, filter, SQL queries, KPIs, chart, and table",
+    "body": [
+      "<!doctype html>",
+      "<html lang=\"en\">",
+      "<head>",
+      "  <title>${1:Dashboard Title}</title>",
+      "  <meta name=\"connection\" content=\"${2:warehouse}\"/>",
+      "  <theme color=\"${3:#0EA5E9}\" base=\"${4:slate}\" space=\"3\" radius=\"0.5\" font=\"Inter\"/>",
+      "",
+      "  <filter name=\"period\" type=\"relative-date\" default=\"${5:this_year}\" label=\"Period\"/>",
+      "",
+      "  <query name=\"totals\" type=\"raw-sql\">",
+      "    SELECT",
+      "      COUNT(*) AS row_count,",
+      "      SUM(${6:revenue}) AS total_revenue",
+      "    FROM ${7:orders}",
+      "    WHERE (\\$period IS NULL OR ${8:created_at} >= \\$period)",
+      "      AND (\\$period_end IS NULL OR ${8:created_at} < \\$period_end)",
+      "  </query>",
+      "",
+      "  <query name=\"monthly\" type=\"raw-sql\">",
+      "    SELECT",
+      "      DATE_TRUNC('month', ${8:created_at})::DATE AS month,",
+      "      COUNT(*) AS row_count,",
+      "      SUM(${6:revenue}) AS total_revenue",
+      "    FROM ${7:orders}",
+      "    WHERE (\\$period IS NULL OR ${8:created_at} >= \\$period)",
+      "      AND (\\$period_end IS NULL OR ${8:created_at} < \\$period_end)",
+      "    GROUP BY 1",
+      "    ORDER BY 1",
+      "  </query>",
+      "</head>",
+      "<body class=\"space-y-4 p-4\">",
+      "  <header class=\"space-y-1\">",
+      "    <h1 class=\"text-2xl font-semibold\">${1:Dashboard Title}</h1>",
+      "    <p class=\"text-sm text-gray-500\">${9:Subtitle or metric basis.}</p>",
+      "  </header>",
+      "",
+      "  <filter-bar/>",
+      "",
+      "  <kpis source=\"totals\">",
+      "    <kpi col=\"row_count\" title=\"Orders\" fmt=\"integer\"",
+      "         spark-source=\"monthly\" spark-x=\"month\" spark-y=\"row_count\"/>",
+      "    <kpi col=\"total_revenue\" title=\"Revenue\" fmt=\"currency\" currency=\"USD\"",
+      "         spark-source=\"monthly\" spark-x=\"month\" spark-y=\"total_revenue\"/>",
+      "  </kpis>",
+      "",
+      "  <chart source=\"monthly\" type=\"bar\" x=\"month\" y=\"total_revenue\"",
+      "         fmt=\"currency\" currency=\"USD\" title=\"Monthly revenue\"/>",
+      "",
+      "  $0",
+      "</body>",
+      "</html>"
+    ]
+  },
+  "Dot Raw SQL Query": {
+    "prefix": "dot-query-sql",
+    "description": "Literal raw-sql query with Contract A NULL-guard parameter bindings",
+    "body": [
+      "<query name=\"${1:query_name}\" type=\"raw-sql\"${2: connection=\"warehouse\"}>",
+      "  SELECT",
+      "    ${3:category},",
+      "    SUM(${4:revenue}) AS ${5:revenue}",
+      "  FROM ${6:orders}",
+      "  WHERE (\\$${7:period} IS NULL OR ${8:created_at} >= \\$${7:period})",
+      "    AND (\\$${7:period}_end IS NULL OR ${8:created_at} < \\$${7:period}_end)",
+      "  GROUP BY 1",
+      "  ORDER BY ${5:revenue} DESC",
+      "</query>$0"
+    ]
+  },
+  "Dot Malloy Query": {
+    "prefix": "dot-query-malloy",
+    "description": "Literal Malloy semantic-layer query with null-guarded parameters",
+    "body": [
+      "<query name=\"${1:query_name}\" type=\"malloy\" model=\"${2:sales.malloy}\">",
+      "  run: ${3:orders} -> {",
+      "    where: (\\$${4:period} is null or ${5:created_at} ~ \\$${4:period})",
+      "    where: (\\$${6:region} is null or ${6:region} ? \\$${6:region})",
+      "    group_by: ${7:category}",
+      "    aggregate: ${8:total_revenue}",
+      "    order_by: ${8:total_revenue} desc",
+      "  }",
+      "</query>$0"
+    ]
+  },
+  "Dot Python Query": {
+    "prefix": "dot-query-python",
+    "description": "Python query reading upstream DataFrames and filter params",
+    "body": [
+      "<query name=\"${1:py_query}\" type=\"python\" inputs=\"${2:upstream_query}\" uses=\"${3:param_name}\">",
+      "import pandas as pd",
+      "from dot import params, load_df, save_df",
+      "",
+      "df = load_df(\"${2:upstream_query}\")",
+      "if df.empty:",
+      "    save_df(pd.DataFrame(columns=[\"${4:x}\", \"${5:y}\"]))",
+      "else:",
+      "    $0",
+      "    save_df(df)",
+      "</query>"
+    ]
+  },
+  "Dot Native Chart": {
+    "prefix": "dot-chart",
+    "description": "Declarative native chart bound to a query",
+    "body": [
+      "<chart source=\"${1:query_name}\" type=\"${2|bar,bar-h,stacked-bar,stacked-bar-100,line,area,combo,scatter,bubble,pie,heatmap,waterfall,treemap,gauge,plotly|}\"",
+      "       x=\"${3:month}\" y=\"${4:revenue}\"${5: series=\"category\"}",
+      "       fmt=\"${6|currency,integer,decimal,percent-ratio,percent-unit|}\"${7: currency=\"USD\"}",
+      "       title=\"${8:Chart Title}\"/>$0"
+    ]
+  },
+  "Dot KPI Strip": {
+    "prefix": "dot-kpis",
+    "description": "Typed KPI strip with shared sparkline series",
+    "body": [
+      "<kpis source=\"${1:totals}\">",
+      "  <kpi col=\"${2:revenue}\" title=\"${3:Revenue}\" fmt=\"${4|currency,integer,decimal,percent-ratio,percent-unit|}\" currency=\"USD\"",
+      "       spark-source=\"${5:monthly}\" spark-x=\"${6:month}\" spark-y=\"${2:revenue}\"/>",
+      "  <kpi col=\"${7:order_count}\" title=\"${8:Orders}\" fmt=\"integer\"",
+      "       spark-source=\"${5:monthly}\" spark-x=\"${6:month}\" spark-y=\"${7:order_count}\"/>",
+      "</kpis>$0"
+    ]
+  },
+  "Dot Pivot / Hierarchy Table": {
+    "prefix": "dot-table-pivot",
+    "description": "Hierarchical and pivoted data-table with formulas and formatting",
+    "body": [
+      "<data-table source=\"${1:leaf_query}\" title=\"${2:Performance}\"",
+      "            group-by=\"${3:category, product}\" group-label=\"${4:Product}\"",
+      "            pivot=\"${5:month:quarter, month:month}\" pivot-expand=\"all\"",
+      "            pivot-subtotals=\"false\" sort=\"${6:actual} desc\" visible-rows=\"12\">",
+      "  <column col=\"${6:actual}\" label=\"${7:Actual}\" fmt=\"currency\" currency=\"USD\" units=\"k\"/>",
+      "  <column name=\"share\" label=\"% of total\" formula=\"${6:actual} / total(${6:actual})\" fmt=\"percent-ratio\"/>",
+      "</data-table>$0"
+    ]
+  },
+  "Dot Filter": {
+    "prefix": "dot-filter",
+    "description": "Declare a data filter or client-side view control",
+    "body": [
+      "<filter name=\"${1:filter_name}\" type=\"${2|select,multi-select,searchable-multi-select,relative-date,date-range,date,segmented,pills,slider,toggle,number,text,tree,file|}\"",
+      "        ${3:table=\"orders\" column=\"region\"} label=\"${4:Label}\"${5: placeholder=\"All\"}${6: default=\"\"}/>$0"
+    ]
+  },
+  "Dot Action Query and Button": {
+    "prefix": "dot-action",
+    "description": "On-click Python action query paired with a trigger button",
+    "body": [
+      "<query name=\"${1:run_action}\" type=\"python\" trigger=\"action\" uses=\"${2:param_name}\">",
+      "import pandas as pd",
+      "from dot import params, save_df",
+      "",
+      "# Execute explicit side effect or batch job",
+      "$0",
+      "save_df(pd.DataFrame([{\"status\": \"Done\"}]))",
+      "</query>",
+      "",
+      "<!-- Place in <body>: -->",
+      "<!-- <button action=\"${1:run_action}\" class=\"px-4 py-2 rounded-lg bg-primary text-white text-sm font-medium\">${3:Run}</button> -->",
+      "<!-- <span>{{${1:run_action}.status}}</span> -->"
+    ]
+  }
+}

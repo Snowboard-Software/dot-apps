@@ -1,0 +1,476 @@
+"""Standalone FastAPI server for `dot-apps` (runtime API, SSE streaming, hot reload, static SPA)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import mimetypes
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from loguru import logger
+from pydantic import BaseModel, Field
+
+from dot_apps import __version__
+from dot_apps.auth import AuthConfig, install_oidc_routes, resolve_viewer, viewer_owner_key
+from dot_apps.parser.app_viewer_scope import ViewerScopeError
+from dot_apps.parser.json_utils import to_jsonable
+from dot_apps.runtime import AppRuntimeEngine
+from dot_apps.runtime.uploads import MAX_UPLOAD_BYTES
+from dot_apps.state import AppStateStore
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+class RuntimeRequest(BaseModel):
+    params: dict[str, Any] = Field(default_factory=dict)
+    refresh: bool = False
+    force_refresh: bool = False
+
+    @property
+    def should_refresh(self) -> bool:
+        return bool(self.refresh or self.force_refresh)
+
+
+class NamedQueryRequest(BaseModel):
+    params: dict[str, Any] = Field(default_factory=dict)
+    overrides: dict[str, Any] = Field(default_factory=dict)
+    refresh: bool = False
+
+
+class StateUpdateRequest(BaseModel):
+    key: str
+    value: Any = None
+    delete: bool = False
+
+
+class _ReloadHub:
+    """Tracks dev WebSocket clients and broadcasts file change events."""
+
+    def __init__(self) -> None:
+        self._clients: set[WebSocket] = set()
+
+    async def connect(self, ws: WebSocket) -> None:
+        await ws.accept()
+        self._clients.add(ws)
+
+    def disconnect(self, ws: WebSocket) -> None:
+        self._clients.discard(ws)
+
+    async def broadcast(self, payload: dict[str, Any]) -> None:
+        dead: list[WebSocket] = []
+        for ws in list(self._clients):
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self._clients.discard(ws)
+
+
+def create_app(
+    engine: AppRuntimeEngine,
+    *,
+    auth_config: AuthConfig | None = None,
+    dot_url: str | None = None,
+    static_dir: Path | None = None,
+) -> FastAPI:
+    auth = auth_config or AuthConfig.from_env()
+    dot_handoff_url = (dot_url or os.environ.get("DOT_URL") or "").strip().rstrip("/")
+    spa_dir = (static_dir or STATIC_DIR).resolve()
+    state_store = AppStateStore(engine.cache_dir / "state.sqlite")
+    reload_hub = _ReloadHub()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        watch_task: asyncio.Task[None] | None = None
+        if engine.dev_mode:
+            watch_task = asyncio.create_task(_watch_workspace(engine, reload_hub))
+        try:
+            yield
+        finally:
+            if watch_task is not None:
+                watch_task.cancel()
+                try:
+                    await watch_task
+                except asyncio.CancelledError:
+                    pass
+
+    app = FastAPI(title="Dot Apps", version=__version__, lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    install_oidc_routes(app, auth)
+
+    def _viewer(request: Request) -> dict[str, Any] | None:
+        return resolve_viewer(request, auth)
+
+    def _viewer_key(viewer: dict[str, Any] | None) -> str:
+        return viewer_owner_key(viewer)
+
+    @app.get("/healthz")
+    async def healthz() -> dict[str, Any]:
+        return {"ok": True, "version": __version__, "dev": engine.dev_mode}
+
+    @app.get("/api/config")
+    async def api_config(request: Request) -> dict[str, Any]:
+        viewer: dict[str, Any] | None = None
+        try:
+            viewer = _viewer(request)
+        except HTTPException:
+            viewer = None
+        return {
+            "version": __version__,
+            "dev": engine.dev_mode,
+            "auth_mode": auth.mode,
+            "dot_url": dot_handoff_url or None,
+            "python_sandbox": engine.python_sandbox,
+            "viewer": {"email": viewer.get("email"), "groups": viewer.get("groups", [])} if viewer else None,
+        }
+
+    @app.get("/api/apps")
+    async def api_list_apps(request: Request) -> dict[str, Any]:
+        _viewer(request)
+        entries = engine.list_apps()
+        return {
+            "apps": [
+                {
+                    "id": e.app_id,
+                    "title": e.title,
+                    "folder": e.folder,
+                    "rel_path": e.rel_path,
+                    "owner": e.owner,
+                    "refresh": e.refresh,
+                    "has_lock": e.has_lock,
+                    "mtime": e.mtime,
+                    "error_count": len(e.parse_errors),
+                }
+                for e in entries
+            ]
+        }
+
+    @app.get("/api/apps/{app_id:path}/shell")
+    async def api_app_shell(app_id: str, request: Request) -> dict[str, Any]:
+        viewer = _viewer(request)
+        try:
+            loaded = engine.load_app(app_id, viewer=viewer)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ViewerScopeError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+        payload: dict[str, Any] = {
+            "id": loaded.entry.app_id,
+            "title": loaded.entry.title,
+            "rel_path": loaded.entry.rel_path,
+            "has_lock": loaded.lock is not None,
+            "document": loaded.document.model_dump(mode="json"),
+            "parse_errors": [e.model_dump(mode="json") for e in loaded.parse_errors],
+        }
+        if engine.dev_mode:
+            payload["source_lines"] = loaded.source.splitlines()
+        return payload
+
+    @app.post("/api/apps/{app_id:path}/runtime/stream")
+    async def api_app_runtime_stream(app_id: str, body: RuntimeRequest, request: Request) -> StreamingResponse:
+        viewer = _viewer(request)
+        # Validate existence/RLS before starting stream so HTTP status is accurate
+        try:
+            engine.load_app(app_id, viewer=viewer)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ViewerScopeError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+        async def _event_gen():
+            queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+            loop = asyncio.get_running_loop()
+
+            def _produce() -> None:
+                try:
+                    for ev in engine.stream_app_runtime(
+                        app_id,
+                        param_values=body.params,
+                        viewer=viewer,
+                        refresh=body.should_refresh,
+                    ):
+                        loop.call_soon_threadsafe(queue.put_nowait, ev)
+                except Exception as exc:
+                    safe_err = engine.registry.redact_secrets(str(exc))
+                    loop.call_soon_threadsafe(queue.put_nowait, {"type": "error", "error": safe_err})
+                finally:
+                    loop.call_soon_threadsafe(queue.put_nowait, None)
+
+            producer = asyncio.to_thread(_produce)
+            task = asyncio.create_task(producer)
+            try:
+                while True:
+                    ev = await queue.get()
+                    if ev is None:
+                        break
+                    yield f"data: {json.dumps(to_jsonable(ev), allow_nan=False)}\n\n"
+            finally:
+                await task
+
+        return StreamingResponse(
+            _event_gen(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/api/apps/{app_id:path}/runtime")
+    async def api_app_runtime(app_id: str, body: RuntimeRequest, request: Request) -> dict[str, Any]:
+        viewer = _viewer(request)
+        try:
+            engine.load_app(app_id, viewer=viewer)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ViewerScopeError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+        datasets: dict[str, Any] = {}
+        artifacts: dict[str, Any] = {}
+        computed_at: str | None = None
+        for ev in await asyncio.to_thread(
+            lambda: list(
+                engine.stream_app_runtime(
+                    app_id,
+                    param_values=body.params,
+                    viewer=viewer,
+                    refresh=body.should_refresh,
+                )
+            )
+        ):
+            if ev["type"] == "dataset":
+                datasets[ev["query_name"]] = ev["dataset"]
+            elif ev["type"] == "artifact":
+                artifacts[ev["card_id"]] = ev["artifact"]
+            elif ev["type"] == "done":
+                computed_at = ev.get("data_computed_at")
+        return {
+            "id": app_id,
+            "datasets": datasets,
+            "artifacts": artifacts,
+            "data_computed_at": computed_at,
+        }
+
+    @app.post("/api/apps/{app_id:path}/queries/{query_name}")
+    async def api_named_query(
+        app_id: str,
+        query_name: str,
+        body: NamedQueryRequest,
+        request: Request,
+    ) -> dict[str, Any]:
+        viewer = _viewer(request)
+        merged = {**(body.params or {}), **(body.overrides or {})}
+        try:
+            ds, arts = await asyncio.to_thread(
+                engine.execute_named_query,
+                app_id,
+                query_name,
+                param_values=merged,
+                viewer=viewer,
+                refresh=body.refresh,
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ViewerScopeError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        return {
+            "dataset": ds.model_dump(mode="json"),
+            "artifacts": {a.card_id: a.model_dump(mode="json") for a in arts},
+        }
+
+    @app.post("/api/apps/{app_id:path}/actions/{action_name}")
+    async def api_action(
+        app_id: str,
+        action_name: str,
+        body: NamedQueryRequest,
+        request: Request,
+    ) -> dict[str, Any]:
+        viewer = _viewer(request)
+        merged = {**(body.params or {}), **(body.overrides or {})}
+        try:
+            ds, arts = await asyncio.to_thread(
+                engine.execute_named_query,
+                app_id,
+                action_name,
+                param_values=merged,
+                viewer=viewer,
+                refresh=True,
+            )
+        except (FileNotFoundError, KeyError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ViewerScopeError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        if ds.status == "failed":
+            raise HTTPException(status_code=400, detail=ds.error or "Action failed")
+        return {
+            "ok": True,
+            "message": ds.message or f"Action '{action_name}' completed.",
+            "dataset": ds.model_dump(mode="json"),
+            "artifacts": {a.card_id: a.model_dump(mode="json") for a in arts},
+        }
+
+    @app.post("/api/apps/{app_id:path}/uploads")
+    async def api_upload_file(app_id: str, request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
+        viewer = _viewer(request)
+        try:
+            engine.load_app(app_id, viewer=viewer)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ViewerScopeError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Uploaded file exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MiB limit.",
+                )
+            chunks.append(chunk)
+        content = b"".join(chunks)
+        try:
+            rec = engine.uploads.save(
+                file.filename or "upload.csv",
+                content,
+                owner_key=_viewer_key(viewer),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
+        return rec.to_public_dict()
+
+    @app.get("/api/apps/{app_id:path}/state")
+    async def api_get_state(app_id: str, request: Request) -> dict[str, Any]:
+        viewer = _viewer(request)
+        try:
+            engine.load_app(app_id, viewer=viewer)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ViewerScopeError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        return {"state": state_store.get(app_id, _viewer_key(viewer))}
+
+    @app.post("/api/apps/{app_id:path}/state")
+    async def api_set_state(app_id: str, body: StateUpdateRequest, request: Request) -> dict[str, Any]:
+        viewer = _viewer(request)
+        try:
+            engine.load_app(app_id, viewer=viewer)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ViewerScopeError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        try:
+            state = state_store.update(
+                app_id,
+                _viewer_key(viewer),
+                key=body.key,
+                value=body.value,
+                delete=body.delete,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
+        return {"state": state}
+
+    @app.get("/api/apps/{app_id:path}/assets/{asset_path:path}")
+    async def api_app_asset(app_id: str, asset_path: str, request: Request) -> FileResponse:
+        viewer = _viewer(request)
+        entries = {e.app_id: e for e in engine.list_apps()}
+        resolved_app_id = app_id
+        resolved_asset_path = asset_path
+        entry = entries.get(resolved_app_id)
+        if entry is None:
+            # `{app_id:path}` is greedy, so `/assets/` inside `asset_path` splits at the last `/assets/`.
+            combined = f"{app_id}/assets/{asset_path}"
+            for candidate_id in sorted(entries, key=len, reverse=True):
+                prefix = f"{candidate_id}/assets/"
+                if combined.startswith(prefix):
+                    resolved_app_id = candidate_id
+                    resolved_asset_path = combined[len(prefix):]
+                    entry = entries[candidate_id]
+                    break
+        if entry is None:
+            raise HTTPException(status_code=404, detail="App not found")
+        try:
+            engine.load_app(resolved_app_id, viewer=viewer)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ViewerScopeError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        assets_root = (entry.path.parent / "assets").resolve()
+        target = (assets_root / resolved_asset_path).resolve()
+        if not target.is_relative_to(assets_root) or not target.is_file():
+            raise HTTPException(status_code=404, detail="Asset not found")
+        media_type, _ = mimetypes.guess_type(str(target))
+        return FileResponse(target, media_type=media_type or "application/octet-stream")
+
+    @app.websocket("/ws/reload")
+    async def ws_reload(ws: WebSocket) -> None:
+        await reload_hub.connect(ws)
+        try:
+            while True:
+                await ws.receive_text()
+        except WebSocketDisconnect:
+            reload_hub.disconnect(ws)
+
+    # Serve prebuilt static SPA if available
+    if (spa_dir / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=str(spa_dir / "assets")), name="spa-assets")
+
+    @app.get("/{full_path:path}", response_model=None)
+    async def serve_spa(full_path: str):
+        if full_path.startswith("api/"):
+            return JSONResponse({"detail": "Not found"}, status_code=404)
+        direct = (spa_dir / full_path).resolve()
+        if full_path and direct.is_relative_to(spa_dir) and direct.is_file():
+            return FileResponse(direct)
+        index_html = spa_dir / "index.html"
+        if index_html.exists():
+            return FileResponse(index_html)
+        return HTMLResponse(
+            "<h1>Dot Apps</h1><p>UI bundle not built yet. Run <code>bun run build</code> in <code>packages/components</code>.</p>",
+            status_code=200,
+        )
+
+    return app
+
+
+async def _watch_workspace(engine: AppRuntimeEngine, hub: _ReloadHub) -> None:
+    try:
+        from watchfiles import awatch
+    except ImportError:
+        logger.warning("watchfiles not installed; hot reload disabled")
+        return
+
+    exts = {".app", ".lock", ".malloy", ".sql", ".yaml", ".yml", ".json", ".css", ".js", ".png", ".svg", ".jpg"}
+    async for changes in awatch(engine.base_dir):
+        relevant = []
+        for _change, raw_path in changes:
+            p = Path(raw_path)
+            if ".dot-apps-cache" in p.parts or "node_modules" in p.parts or ".git" in p.parts:
+                continue
+            if p.suffix.lower() in exts:
+                relevant.append(p.name)
+        if relevant:
+            engine.memo.clear()
+            if any(name.startswith("connections.") for name in relevant):
+                engine.reload_connections()
+            logger.info(f"Hot reload triggered by: {', '.join(sorted(set(relevant)))}")
+            await hub.broadcast({"type": "reload", "files": sorted(set(relevant))})

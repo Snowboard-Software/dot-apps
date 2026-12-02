@@ -1,0 +1,18 @@
+source: orders is duckdb.table('../data/orders.csv') extend {
+  dimension:
+    order_month is order_date.month
+    gross_profit is revenue - cost
+
+  measure:
+    total_revenue is revenue.sum()
+    total_target is target_revenue.sum()
+    total_cost is cost.sum()
+    total_profit is gross_profit.sum()
+    gross_margin is (revenue.sum() - cost.sum()) / nullif(revenue.sum(), 0)
+    target_attainment is revenue.sum() / nullif(target_revenue.sum(), 0)
+    total_deals is deals.sum()
+    total_won is won_deals.sum()
+    win_rate is won_deals.sum() / nullif(deals.sum(), 0)
+    avg_deal_size is revenue.sum() / nullif(won_deals.sum(), 0)
+    order_count is count()
+}

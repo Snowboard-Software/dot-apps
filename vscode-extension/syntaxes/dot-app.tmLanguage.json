@@ -1,0 +1,513 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Dot App",
+  "scopeName": "text.html.dot-app",
+  "fileTypes": [
+    "app"
+  ],
+  "patterns": [
+    {
+      "include": "#query-raw-sql"
+    },
+    {
+      "include": "#query-malloy"
+    },
+    {
+      "include": "#query-python"
+    },
+    {
+      "include": "#query-data"
+    },
+    {
+      "include": "#style-block"
+    },
+    {
+      "include": "#script-block"
+    },
+    {
+      "include": "#dot-interpolation"
+    },
+    {
+      "include": "#dot-custom-tags"
+    },
+    {
+      "include": "text.html.basic"
+    }
+  ],
+  "repository": {
+    "query-raw-sql": {
+      "name": "meta.embedded.block.sql.dot-app",
+      "begin": "(<)(query)(?=\\s[^>]*\\btype\\s*=\\s*(['\"])raw-sql\\3)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.dot-app.query"
+        }
+      },
+      "end": "(</)(query)\\s*(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.dot-app.query"
+        },
+        "3": {
+          "name": "punctuation.definition.tag.end.html"
+        }
+      },
+      "patterns": [
+        {
+          "begin": "(>)",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.tag.end.html"
+            }
+          },
+          "end": "(?=</query\\s*>)",
+          "contentName": "source.sql",
+          "patterns": [
+            {
+              "include": "#dot-param"
+            },
+            {
+              "include": "source.sql"
+            }
+          ]
+        },
+        {
+          "include": "#tag-attributes"
+        }
+      ]
+    },
+    "query-malloy": {
+      "name": "meta.embedded.block.malloy.dot-app",
+      "begin": "(<)(query)(?=\\s[^>]*\\btype\\s*=\\s*(['\"])(?:raw-)?malloy\\3)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.dot-app.query"
+        }
+      },
+      "end": "(</)(query)\\s*(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.dot-app.query"
+        },
+        "3": {
+          "name": "punctuation.definition.tag.end.html"
+        }
+      },
+      "patterns": [
+        {
+          "begin": "(>)",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.tag.end.html"
+            }
+          },
+          "end": "(?=</query\\s*>)",
+          "contentName": "source.malloy",
+          "patterns": [
+            {
+              "include": "#malloy-grammar"
+            }
+          ]
+        },
+        {
+          "include": "#tag-attributes"
+        }
+      ]
+    },
+    "query-python": {
+      "name": "meta.embedded.block.python.dot-app",
+      "begin": "(<)(query)(?=\\s[^>]*\\btype\\s*=\\s*(['\"])python\\3)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.dot-app.query"
+        }
+      },
+      "end": "(</)(query)\\s*(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.dot-app.query"
+        },
+        "3": {
+          "name": "punctuation.definition.tag.end.html"
+        }
+      },
+      "patterns": [
+        {
+          "begin": "(>)",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.tag.end.html"
+            }
+          },
+          "end": "(?=</query\\s*>)",
+          "contentName": "source.python",
+          "patterns": [
+            {
+              "include": "source.python"
+            }
+          ]
+        },
+        {
+          "include": "#tag-attributes"
+        }
+      ]
+    },
+    "query-data": {
+      "name": "meta.embedded.block.json.dot-app",
+      "begin": "(<)(query)(?=\\s[^>]*\\btype\\s*=\\s*(['\"])data\\3)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.dot-app.query"
+        }
+      },
+      "end": "(</)(query)\\s*(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.dot-app.query"
+        },
+        "3": {
+          "name": "punctuation.definition.tag.end.html"
+        }
+      },
+      "patterns": [
+        {
+          "begin": "(>)",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.tag.end.html"
+            }
+          },
+          "end": "(?=</query\\s*>)",
+          "contentName": "source.json",
+          "patterns": [
+            {
+              "include": "source.json"
+            }
+          ]
+        },
+        {
+          "include": "#tag-attributes"
+        }
+      ]
+    },
+    "style-block": {
+      "name": "meta.embedded.block.css.dot-app",
+      "begin": "(<)(style)(?=\\s|>)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.style.html"
+        }
+      },
+      "end": "(</)(style)\\s*(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.style.html"
+        },
+        "3": {
+          "name": "punctuation.definition.tag.end.html"
+        }
+      },
+      "patterns": [
+        {
+          "begin": "(>)",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.tag.end.html"
+            }
+          },
+          "end": "(?=</style\\s*>)",
+          "contentName": "source.css",
+          "patterns": [
+            {
+              "include": "source.css"
+            }
+          ]
+        },
+        {
+          "include": "#tag-attributes"
+        }
+      ]
+    },
+    "script-block": {
+      "name": "meta.embedded.block.javascript.dot-app",
+      "begin": "(<)(script)(?=\\s|>)(?![^>]*\\bsrc\\s*=)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.script.html"
+        }
+      },
+      "end": "(</)(script)\\s*(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.script.html"
+        },
+        "3": {
+          "name": "punctuation.definition.tag.end.html"
+        }
+      },
+      "patterns": [
+        {
+          "begin": "(>)",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.tag.end.html"
+            }
+          },
+          "end": "(?=</script\\s*>)",
+          "contentName": "source.js",
+          "patterns": [
+            {
+              "include": "source.js"
+            }
+          ]
+        },
+        {
+          "include": "#tag-attributes"
+        }
+      ]
+    },
+    "dot-custom-tags": {
+      "patterns": [
+        {
+          "name": "meta.tag.dot-app.open",
+          "begin": "(<)(theme|filter-bar|filter|query|kpis|kpi|chart|data-table|column-group|column|control|tabs|tab|grid|row|alert|if|note|highlight|ref-line|ref-band|delta|trend|markers)(?=[\\s/>])",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.tag.begin.html"
+            },
+            "2": {
+              "name": "support.class.component.dot-app"
+            }
+          },
+          "end": "(/?>)",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.definition.tag.end.html"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#tag-attributes"
+            }
+          ]
+        },
+        {
+          "name": "meta.tag.dot-app.close",
+          "match": "(</)(theme|filter-bar|filter|query|kpis|kpi|chart|data-table|column-group|column|control|tabs|tab|grid|row|alert|if|note|highlight|ref-line|ref-band|delta|trend|markers)\\s*(>)",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.tag.begin.html"
+            },
+            "2": {
+              "name": "support.class.component.dot-app"
+            },
+            "3": {
+              "name": "punctuation.definition.tag.end.html"
+            }
+          }
+        }
+      ]
+    },
+    "tag-attributes": {
+      "patterns": [
+        {
+          "name": "meta.attribute.dot-app",
+          "begin": "\\b([a-zA-Z_][a-zA-Z0-9_:-]*)\\s*(=)\\s*",
+          "beginCaptures": {
+            "1": {
+              "name": "entity.other.attribute-name.html"
+            },
+            "2": {
+              "name": "punctuation.separator.key-value.html"
+            }
+          },
+          "end": "(?<=[\"'])|(?=[\\s/>])",
+          "patterns": [
+            {
+              "name": "string.quoted.double.html",
+              "begin": "\"",
+              "end": "\"",
+              "patterns": [
+                {
+                  "include": "#dot-interpolation"
+                },
+                {
+                  "include": "#dot-param"
+                },
+                {
+                  "name": "variable.other.placeholder.dot-app",
+                  "match": "\\{[a-zA-Z_][a-zA-Z0-9_]*\\}"
+                }
+              ]
+            },
+            {
+              "name": "string.quoted.single.html",
+              "begin": "'",
+              "end": "'",
+              "patterns": [
+                {
+                  "include": "#dot-interpolation"
+                },
+                {
+                  "include": "#dot-param"
+                },
+                {
+                  "name": "variable.other.placeholder.dot-app",
+                  "match": "\\{[a-zA-Z_][a-zA-Z0-9_]*\\}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "entity.other.attribute-name.html",
+          "match": "\\b[a-zA-Z_][a-zA-Z0-9_:-]*\\b"
+        }
+      ]
+    },
+    "dot-interpolation": {
+      "name": "meta.interpolation.dot-app",
+      "match": "(\\{\\{)\\s*([a-zA-Z_][a-zA-Z0-9_-]*)(\\.)([a-zA-Z_][a-zA-Z0-9_-]*)\\s*(\\}\\})",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.template-expression.begin.dot-app"
+        },
+        "2": {
+          "name": "variable.other.object.dot-app"
+        },
+        "3": {
+          "name": "punctuation.accessor.dot-app"
+        },
+        "4": {
+          "name": "variable.other.property.dot-app"
+        },
+        "5": {
+          "name": "punctuation.definition.template-expression.end.dot-app"
+        }
+      }
+    },
+    "dot-param": {
+      "patterns": [
+        {
+          "name": "variable.parameter.identifier.dot-app",
+          "match": "\\$\\[[A-Za-z_][A-Za-z0-9_]*\\]"
+        },
+        {
+          "name": "variable.parameter.dot-app",
+          "match": "\\$[A-Za-z_][A-Za-z0-9_]*"
+        }
+      ]
+    },
+    "malloy-grammar": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.malloy",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.line.double-dash.malloy",
+          "match": "--.*$"
+        },
+        {
+          "name": "comment.block.malloy",
+          "begin": "/\\*",
+          "end": "\\*/"
+        },
+        {
+          "include": "#dot-param"
+        },
+        {
+          "name": "string.quoted.single.malloy",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.malloy",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.malloy",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.malloy",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "variable.other.quoted.malloy",
+          "begin": "`",
+          "end": "`"
+        },
+        {
+          "name": "constant.other.timestamp.malloy",
+          "match": "@[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2}(?:[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2})?)?)?|-Q[1-4]|-WK[0-9]{2})?"
+        },
+        {
+          "name": "keyword.control.clause.malloy",
+          "match": "\\b(run|source|query|import|extend|where|having|group_by|aggregate|calculate|nest|order_by|limit|top|select|project|index|dimension|measure|view|join_one|join_many|join_cross|primary_key|accept|except|rename|declare|timezone|partition_by)\\s*(?=:)"
+        },
+        {
+          "name": "keyword.control.malloy",
+          "match": "\\b(run|source|query|import|extend|is|with|on|pick|when|else|asc|desc|to|for|from|and|or|not|in|all|exclude|now|as|by)\\b"
+        },
+        {
+          "name": "constant.language.malloy",
+          "match": "\\b(null|true|false)\\b"
+        },
+        {
+          "name": "support.function.malloy",
+          "match": "\\b(count|sum|avg|min|max|nullif|coalesce|concat|lower|upper|round|floor|ceil|abs|days|months|years|quarters|weeks|hours|minutes|seconds)\\b(?=\\s*\\()"
+        },
+        {
+          "name": "keyword.operator.malloy",
+          "match": "(->|::|!=|<=|>=|!~|[=?~|&<>+\\-*/])"
+        },
+        {
+          "name": "constant.numeric.malloy",
+          "match": "\\b[0-9]+(?:\\.[0-9]+)?\\b"
+        }
+      ]
+    }
+  }
+}

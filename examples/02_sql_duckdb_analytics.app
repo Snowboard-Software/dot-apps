@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <title>DuckDB SQL Explorer</title>
+  <meta name="connection" content="warehouse">
+  <meta name="refresh" content="5m">
+  <theme color="#2563EB" base="slate" radius="0.5" space="3" card-style="bordered"/>
+
+  <filter name="region" type="multi-select" label="Region" column="region" table="orders"/>
+  <filter name="product" type="select" label="Product" column="product" table="orders"/>
+
+  <query name="summary" type="raw-sql" connection="warehouse">
+    SELECT
+      SUM(revenue) AS total_revenue,
+      SUM(revenue - cost) AS gross_profit,
+      SUM(won_deals) AS won_deals,
+      COUNT(*) AS records
+    FROM orders
+    WHERE ($region IS NULL OR region IN ($region))
+      AND ($product IS NULL OR product = $product)
+  </query>
+
+  <query name="portfolio_tree" type="raw-sql" connection="warehouse">
+    SELECT region, segment, product, SUM(revenue) AS revenue
+    FROM orders
+    WHERE ($region IS NULL OR region IN ($region))
+      AND ($product IS NULL OR product = $product)
+    GROUP BY 1, 2, 3
+    ORDER BY revenue DESC
+  </query>
+
+  <query name="region_product_heat" type="raw-sql" connection="warehouse">
+    SELECT region, product, ROUND(SUM(revenue - cost) / NULLIF(SUM(revenue), 0) * 100, 1) AS margin_pct
+    FROM orders
+    WHERE ($region IS NULL OR region IN ($region))
+      AND ($product IS NULL OR product = $product)
+    GROUP BY 1, 2
+  </query>
+
+  <query name="region_detail" type="raw-sql" connection="warehouse" on-demand="true">
+    SELECT order_id, order_date, region, segment, product, revenue, won_deals
+    FROM orders
+    WHERE ($region IS NULL OR region IN ($region))
+      AND ($product IS NULL OR product = $product)
+    ORDER BY revenue DESC
+    LIMIT 50
+  </query>
+</head>
+<body class="space-y-4 p-4">
+  <header class="space-y-1">
+    <h1 class="text-2xl font-semibold tracking-tight">DuckDB SQL Explorer</h1>
+    <p class="text-sm opacity-75">
+      Direct SQL queries over DuckDB returning <strong>${{summary.total_revenue}}</strong> across <strong>{{summary.won_deals}}</strong> won deals.
+    </p>
+  </header>
+
+  <filter-bar/>
+
+  <kpis source="summary">
+    <kpi col="total_revenue" title="Revenue" fmt="currency" currency="USD"/>
+    <kpi col="gross_profit" title="Gross Profit" fmt="currency" currency="USD"/>
+    <kpi col="won_deals" title="Won Deals" fmt="integer"/>
+    <kpi col="records" title="Records" fmt="integer"/>
+  </kpis>
+
+  <tabs>
+    <tab label="Portfolio Treemap & Margin">
+      <grid cols="2">
+        <chart id="portfolio-treemap" source="portfolio_tree" type="treemap"
+               path="region,segment,product" y="revenue" fmt="currency" currency="USD" height="380"
+               title="Revenue Hierarchy"/>
+        <chart source="region_product_heat" type="heatmap"
+               x="product" y="region" value="margin_pct" fmt="percent-unit" height="380"
+               title="Gross Margin % by Region & Product"/>
+      </grid>
+    </tab>
+    <tab label="Top Records">
+      <data-table source="portfolio_tree" title="Segment & Product Summary" sort="revenue desc">
+        <column col="region" label="Region"/>
+        <column col="segment" label="Segment"/>
+        <column col="product" label="Product"/>
+        <column col="revenue" label="Revenue" fmt="currency" currency="USD" bar/>
+      </data-table>
+    </tab>
+  </tabs>
+</body>
+</html>

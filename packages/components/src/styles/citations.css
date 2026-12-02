@@ -1,0 +1,54 @@
+/* A citation in an answer's prose (<cite:df_x>): a small numbered chip.
+   utils/citations.js draws the chips; flash() from @/utils/motion marks where one leads. */
+.citation-section {
+  position: relative;
+  display: inline-block;
+  vertical-align: top;
+  font-size: 0.7rem;
+  margin: 0 2px;
+}
+
+.citation-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.2rem;
+  height: 1.2rem;
+  padding: 0 0.25rem;
+  color: theme('colors.gray.500');
+  background-color: theme('colors.gray.100 / 50%');
+  border-radius: 0.9rem;
+  font-size: 0.65rem;
+  font-weight: 400;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) ease,
+    background-color var(--duration-fast) ease;
+  outline: none;
+  user-select: none;
+}
+
+.citation-button:focus {
+  outline: 2px solid rgb(var(--primary-700));
+  outline-offset: 1px;
+}
+
+.citation-button:hover {
+  color: theme('colors.gray.700');
+  background-color: theme('colors.gray.200 / 80%');
+}
+
+.dark .citation-button {
+  color: theme('colors.gray.400');
+  background-color: theme('colors.gray.800 / 50%');
+}
+
+.dark .citation-button:hover {
+  color: theme('colors.gray.300');
+  background-color: theme('colors.gray.700 / 80%');
+}
+
+.dark .citation-button:focus {
+  outline: 2px solid rgb(var(--primary-400));
+  outline-offset: 1px;
+}

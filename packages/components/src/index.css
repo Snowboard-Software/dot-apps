@@ -1,0 +1,1587 @@
+@import 'tailwindcss/base';
+@import 'tailwindcss/components';
+@import 'tailwindcss/utilities';
+@import './styles/reset.css';
+@import './styles/theme-overrides.css';
+@import './styles/typography.css';
+@import './styles/motion.css';
+
+/* DINDOT, the same files as getdot.ai's (cut by dot-marketing's scripts/dindot-site-fonts.py).
+   Each face is three files: the core (English and German), which every page loads, -latin-ext
+   and -ext (Greek, Cyrillic and Vietnamese), which a browser fetches only for a page with one
+   of their letters. */
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-Regular.woff2?v=0.22.0-2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+0304, U+0308, U+0329, U+1E9E, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-Regular-latin-ext.woff2?v=0.22.0-2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-024F, U+0300-0303, U+0305-0307, U+0309-0328, U+032A-036F, U+20A0-20AB, U+20AD-20CF, U+2100-2121, U+2123-214F, U+2160-217F, U+2194-21FF;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-Regular-ext.woff2?v=0.22.0-2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0370-04FF, U+1EA0-1EF9;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-Medium.woff2?v=0.22.0-2') format('woff2');
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+0304, U+0308, U+0329, U+1E9E, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-Medium-latin-ext.woff2?v=0.22.0-2') format('woff2');
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-024F, U+0300-0303, U+0305-0307, U+0309-0328, U+032A-036F, U+20A0-20AB, U+20AD-20CF, U+2100-2121, U+2123-214F, U+2160-217F, U+2194-21FF;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-Medium-ext.woff2?v=0.22.0-2') format('woff2');
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0370-04FF, U+1EA0-1EF9;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-SemiBold.woff2?v=0.22.0-2') format('woff2');
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+0304, U+0308, U+0329, U+1E9E, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-SemiBold-latin-ext.woff2?v=0.22.0-2') format('woff2');
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-024F, U+0300-0303, U+0305-0307, U+0309-0328, U+032A-036F, U+20A0-20AB, U+20AD-20CF, U+2100-2121, U+2123-214F, U+2160-217F, U+2194-21FF;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-SemiBold-ext.woff2?v=0.22.0-2') format('woff2');
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0370-04FF, U+1EA0-1EF9;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-Bold.woff2?v=0.22.0-2') format('woff2');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+0304, U+0308, U+0329, U+1E9E, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-Bold-latin-ext.woff2?v=0.22.0-2') format('woff2');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-024F, U+0300-0303, U+0305-0307, U+0309-0328, U+032A-036F, U+20A0-20AB, U+20AD-20CF, U+2100-2121, U+2123-214F, U+2160-217F, U+2194-21FF;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-Bold-ext.woff2?v=0.22.0-2') format('woff2');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0370-04FF, U+1EA0-1EF9;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-Italic.woff2?v=0.22.0-2') format('woff2');
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+0304, U+0308, U+0329, U+1E9E, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-Italic-latin-ext.woff2?v=0.22.0-2') format('woff2');
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-024F, U+0300-0303, U+0305-0307, U+0309-0328, U+032A-036F, U+20A0-20AB, U+20AD-20CF, U+2100-2121, U+2123-214F, U+2160-217F, U+2194-21FF;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-Italic-ext.woff2?v=0.22.0-2') format('woff2');
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0370-04FF, U+1EA0-1EF9;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-MediumItalic.woff2?v=0.22.0-2') format('woff2');
+  font-style: italic;
+  font-weight: 500;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+0304, U+0308, U+0329, U+1E9E, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-MediumItalic-latin-ext.woff2?v=0.22.0-2') format('woff2');
+  font-style: italic;
+  font-weight: 500;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-024F, U+0300-0303, U+0305-0307, U+0309-0328, U+032A-036F, U+20A0-20AB, U+20AD-20CF, U+2100-2121, U+2123-214F, U+2160-217F, U+2194-21FF;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-MediumItalic-ext.woff2?v=0.22.0-2') format('woff2');
+  font-style: italic;
+  font-weight: 500;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0370-04FF, U+1EA0-1EF9;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-SemiBoldItalic.woff2?v=0.22.0-2') format('woff2');
+  font-style: italic;
+  font-weight: 600;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+0304, U+0308, U+0329, U+1E9E, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-SemiBoldItalic-latin-ext.woff2?v=0.22.0-2') format('woff2');
+  font-style: italic;
+  font-weight: 600;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-024F, U+0300-0303, U+0305-0307, U+0309-0328, U+032A-036F, U+20A0-20AB, U+20AD-20CF, U+2100-2121, U+2123-214F, U+2160-217F, U+2194-21FF;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-SemiBoldItalic-ext.woff2?v=0.22.0-2') format('woff2');
+  font-style: italic;
+  font-weight: 600;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0370-04FF, U+1EA0-1EF9;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-BoldItalic.woff2?v=0.22.0-2') format('woff2');
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+0304, U+0308, U+0329, U+1E9E, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-BoldItalic-latin-ext.woff2?v=0.22.0-2') format('woff2');
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-024F, U+0300-0303, U+0305-0307, U+0309-0328, U+032A-036F, U+20A0-20AB, U+20AD-20CF, U+2100-2121, U+2123-214F, U+2160-217F, U+2194-21FF;
+}
+
+@font-face {
+  font-family: 'DINDOT';
+  src: url('/fonts/dindot/DINDOT-BoldItalic-ext.woff2?v=0.22.0-2') format('woff2');
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  size-adjust: 105%;
+  unicode-range: U+0370-04FF, U+1EA0-1EF9;
+}
+
+.font-dindot {
+  font-family: 'DINDOT', Inter, sans-serif;
+}
+
+/* Type roles: DINDOT titles and figures, each at a size the app's titles already had, so a role
+   never makes a title bigger. Pick by the title's place, not by how loud it should be. Each sets
+   face, size, weight and spacing; color stays with the caller. Component layer, so a one-off
+   utility such as `truncate` or `leading-tight` still wins. */
+@layer components {
+  .heading-lg {
+    font-family: 'DINDOT', Inter, sans-serif;
+    font-size: 1.5rem;
+    line-height: 2rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .heading-md {
+    font-family: 'DINDOT', Inter, sans-serif;
+    font-size: 1.125rem;
+    line-height: 1.75rem;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+  }
+  .heading-sm {
+    font-family: 'DINDOT', Inter, sans-serif;
+    font-size: 1rem;
+    line-height: 1.5rem;
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+  .heading-xs {
+    font-family: 'DINDOT', Inter, sans-serif;
+    font-size: 0.9375rem;
+    line-height: 1.375rem;
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+  .heading-2xs {
+    font-family: 'DINDOT', Inter, sans-serif;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+  .figure-lg {
+    font-family: 'DINDOT', Inter, sans-serif;
+    font-size: 2.125rem;
+    line-height: 2.375rem;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    font-variant-numeric: tabular-nums;
+  }
+  .figure-md {
+    font-family: 'DINDOT', Inter, sans-serif;
+    font-size: 1.25rem;
+    line-height: 1.75rem;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* A mono input holds a literal, but its placeholder is a hint ("Leave blank for the
+   default branch"), so it reads in the body font. Inter by name: font-sans is not Inter. */
+.font-mono::placeholder {
+  font-family: Inter, sans-serif;
+}
+
+/* A 13px literal field keeps the 20px line of the 14px fields beside it, so every field in a
+   form has one height. */
+input.text-13,
+textarea.text-13 {
+  line-height: 1.25rem;
+}
+
+:root {
+  --primary-50: 254 249 240;
+  --primary-100: 253 240 212;
+  --primary-200: 251 223 168;
+  --primary-300: 248 201 107;
+  --primary-400: 245 178 58;
+  --primary-500: 232 150 10;
+  --primary-600: 208 134 9;
+  --primary-700: 184 119 8;
+  --primary-800: 143 92 6;
+  --primary-900: 102 66 5;
+  --rust: 184 92 10;
+  --rust-hover: 154 77 8;
+  --rust-dark: 125 63 7;
+  --rust-light: 212 116 58;
+  --primary-btn-text: #1e0602;
+  /* Fire, the brand gradient on primary actions. useTheme.js derives the three stops from a
+     white-label color, so a customer's color gets its own gradient. */
+  --fire-from: 255 178 26;
+  --fire-via: 245 148 8;
+  --fire-to: 232 90 25;
+
+  /* Neutrals as RGB channels: Den, Cream and the gray ramp (Tailwind `den`, `cream`, `gray-*`),
+     the same in both themes. They sit on Fire's warm hue, each gray step at the OKLCH lightness of
+     the stone step it replaced. useTheme.js re-hues every neutral in this file, these and the
+     semantic and shadcn colors below, toward a white-label color: a blue brand gets cool grays. */
+  --den: 45 35 25;
+  --cream: 255 247 236;
+  --gray-50: 252 250 248;
+  --gray-100: 247 243 240;
+  --gray-200: 233 229 225;
+  --gray-300: 216 210 204;
+  --gray-400: 169 162 155;
+  --gray-500: 120 113 108;
+  --gray-600: 89 82 76;
+  --gray-700: 69 64 58;
+  --gray-800: 42 38 33;
+  --gray-900: 28 25 21;
+  --gray-950: 13 11 9;
+
+  /* Semantic colors as RGB channels (Tailwind `ink`, `line`, `surface`), redefined under .dark.
+     Text: ink (Den), ink-muted, ink-subtle. Borders: line between rows, line-strong around a
+     control. Surfaces: the page, a soft fill (sidebar), a raised card or menu. */
+  --ink: 45 35 25;
+  --ink-muted: 89 82 76;
+  --ink-subtle: 114 106 99;
+  --line: 233 229 225;
+  --line-strong: 216 210 204;
+  --surface: 255 255 255;
+  --surface-alt: 247 243 240;
+  --surface-raised: 255 255 255;
+
+  /* Motion tokens (--ease-*, --duration-*) live in styles/motion.css. */
+
+  /* shadcn-vue CSS variables, mapped to Dot gold brand and the semantic colors above */
+  --background: 0 0% 100%;
+  --foreground: 30 28.6% 13.7%;
+  --card: 0 0% 100%;
+  --card-foreground: 30 28.6% 13.7%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 30 28.6% 13.7%;
+  --primary: 36 92% 47%;
+  --primary-foreground: 36 30% 15%;
+  --secondary: 25.7 30.4% 95.5%;
+  --secondary-foreground: 30 28.6% 13.7%;
+  --muted: 25.7 30.4% 95.5%;
+  --muted-foreground: 24 5% 45%;
+  --accent: 30 15% 93%;
+  --accent-foreground: 30 28.6% 13.7%;
+  --destructive: 0 84% 60%;
+  --destructive-foreground: 0 0% 98%;
+  --border: 30 15.4% 89.8%;
+  --input: 30 13.3% 82.4%;
+  --ring: 36 92% 47%;
+  --radius: 0.75rem;
+}
+
+.dark {
+  --ink: 243 239 234;
+  --ink-muted: 207 201 196;
+  --ink-subtle: 152 145 138;
+  --line: 42 38 33;
+  --line-strong: 69 64 58;
+  --surface: 13 11 9;
+  --surface-alt: 28 25 21;
+  --surface-raised: 34 30 26;
+
+  --background: 30 18.2% 4.3%;
+  --foreground: 33.3 27.3% 93.5%;
+  --card: 30 18.2% 4.3%;
+  --card-foreground: 33.3 27.3% 93.5%;
+  --popover: 30 18.2% 4.3%;
+  --popover-foreground: 33.3 27.3% 93.5%;
+  --primary: 36 89% 52%;
+  --primary-foreground: 36 30% 10%;
+  --secondary: 34.3 14.3% 9.6%;
+  --secondary-foreground: 33.3 27.3% 93.5%;
+  --muted: 34.3 14.3% 9.6%;
+  --muted-foreground: 30 7.5% 63.5%;
+  --accent: 33.3 12% 14.7%;
+  --accent-foreground: 33.3 27.3% 93.5%;
+  --destructive: 0 63% 31%;
+  --destructive-foreground: 0 0% 98%;
+  --border: 33.3 12% 14.7%;
+  --input: 32.7 8.7% 24.9%;
+  --ring: 36 89% 52%;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none; /* IE and Edge */
+  scrollbar-width: none; /* Firefox */
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none; /* Chrome, Safari, Opera */
+}
+
+/* Keep the surrounding chat chrome unchanged while Hebrew answers flow RTL. */
+.rtl-chat-message {
+  direction: rtl;
+  text-align: right;
+}
+
+.rtl-chat-answer {
+  direction: rtl;
+  margin-left: auto;
+  margin-right: 0;
+  text-align: right;
+}
+
+.rtl-chat-answer p,
+.rtl-chat-answer li,
+.rtl-chat-answer blockquote,
+.rtl-chat-answer h1,
+.rtl-chat-answer h2,
+.rtl-chat-answer h3,
+.rtl-chat-answer h4,
+.rtl-chat-answer h5,
+.rtl-chat-answer h6 {
+  overflow-wrap: anywhere;
+}
+
+.rtl-chat-answer ul,
+.rtl-chat-answer ol {
+  margin-left: 0 !important;
+  margin-right: 1.5rem;
+  padding-left: 0;
+}
+
+.rtl-chat-answer pre {
+  direction: ltr;
+  text-align: left;
+}
+
+/* Technical content keeps its natural reading order inside an RTL answer. */
+.rtl-chat-answer code,
+.rtl-chat-answer .citation-section {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.rtl-chat-answer .table-scroll-wrapper,
+.rtl-chat-answer table,
+.rtl-chat-answer table th,
+.rtl-chat-answer table td {
+  overflow-wrap: normal;
+  text-align: start;
+  word-break: normal;
+}
+
+/* Tailwind Typography puts the quote rule on the left by default. */
+.rtl-chat-answer blockquote {
+  border-right-color: hsl(var(--border));
+  border-right-style: solid;
+  border-left-width: 0;
+  border-right-width: 0.25rem;
+  padding-left: 0;
+  padding-right: 1rem;
+}
+
+/* Style the WebKit time selector icon */
+.schedule_time_input::-webkit-calendar-picker-indicator {
+  color: #fff;
+}
+
+/* Lucide ships a 2px stroke, which reads bolder than the label beside it; 1.5
+   matches Inter at the 14-16px sizes we render. Kept OUT of @layer base because
+   Tailwind purges layered selectors whose classes never appear in source, and
+   `iconify--lucide` is added by Iconify at runtime. The width sits on an inner
+   <g> as a presentation attribute, so the descendant selector is what wins. */
+svg.iconify--lucide,
+svg.iconify--lucide * {
+  stroke-width: 1.5;
+}
+
+@layer base {
+  /* Bare buttons ease their colour on hover. Any transition utility or button class
+     replaces this, so it only reaches buttons that declare nothing. */
+  button {
+    transition-property: color, background-color, border-color, opacity;
+    transition-duration: var(--duration-fast);
+    transition-timing-function: ease;
+  }
+
+  body {
+    @apply bg-surface text-ink;
+  }
+
+  hr {
+    @apply border-gray-300 dark:border-gray-700;
+  }
+
+  /* Links in rendered markdown. Markdown writes them without a class; an anchor with one
+     (a file card, a table cell's web address) is styled where it is made. */
+  .answer-container a:not([class]),
+  .streaming-log-content a:not([class]),
+  .assistant-message a:not([class]),
+  .ticket-summary a:not([class]) {
+    @apply link;
+  }
+
+  .dot-tooltip__body a:not([class]),
+  .mcp-answer-text a:not([class]) {
+    @apply link-dots;
+  }
+
+  /* Override the browser's and tailwind.forms.js's focus styles: a subtle border only */
+  input:focus,
+  textarea:focus,
+  select:focus,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    @apply border-gold-500 outline-none;
+    --tw-ring-color: transparent !important;
+    box-shadow: none !important;
+  }
+
+  /* Override browser autofill blue background */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  input:-webkit-autofill:active {
+    -webkit-box-shadow: 0 0 0 30px theme('colors.gray.50') inset !important;
+    -webkit-text-fill-color: rgb(var(--ink)) !important;
+  }
+
+  .dark input:-webkit-autofill,
+  .dark input:-webkit-autofill:hover,
+  .dark input:-webkit-autofill:focus,
+  .dark input:-webkit-autofill:active {
+    -webkit-box-shadow: 0 0 0 30px theme('colors.gray.900') inset !important;
+    -webkit-text-fill-color: white !important;
+  }
+
+  /* The select chevron of tailwind.forms.js, in gray-500. An image cannot read a CSS variable,
+     so useTheme.js writes --select-chevron when it re-hues the grays. */
+  select:not([size]) {
+    background-image: var(
+      --select-chevron,
+      url("data:image/svg+xml,%3csvg aria-hidden='true' xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 10 6'%3e %3cpath stroke='%2378716C' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m1 1 4 4 4-4'/%3e %3c/svg%3e")
+    );
+  }
+}
+
+@layer components {
+  /* App-viewer toolbar pill (Present/Ask/Edit/PDF/Share) at the top row's h-8 height.
+     In the component layer so per-instance utilities beat the base `inline-flex`. */
+  .toolbar-btn {
+    @apply inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-300 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200;
+  }
+}
+
+@layer utilities {
+  /* Press feedback: pressable elements scale down slightly on :active so the UI
+     feels like it heard the tap. Skipped when disabled. The primary button presses
+     through its lip and gradient instead; danger declares its own transition
+     (box-shadow) below, these only need transform. */
+  .secondary-btn,
+  .gray-btn,
+  .outline-btn,
+  .cancel-btn {
+    transition: scale var(--duration-press) var(--ease-out);
+  }
+
+  .danger-btn:active:not(:disabled),
+  .secondary-btn:active:not(:disabled),
+  .gray-btn:active:not(:disabled),
+  .outline-btn:active:not(:disabled),
+  .cancel-btn:active:not(:disabled) {
+    scale: 0.97;
+  }
+
+  /* A row or card a search result revealed; the ring is removed after a moment. */
+  .setting-focus-ring {
+    @apply rounded-16 ring-2 ring-gold-500 ring-offset-2 ring-offset-white dark:ring-offset-gray-950;
+  }
+
+  /* Fire: the brand gradient. Hover slides it toward the deeper stop. */
+  .bg-fire {
+    background-color: rgb(var(--fire-via));
+    background-image: linear-gradient(
+      108deg,
+      rgb(var(--fire-from)) 0%,
+      rgb(var(--fire-via)) 46%,
+      rgb(var(--fire-to)) 100%
+    );
+    background-position: 0% 50%;
+    background-size: 180% 100%;
+    transition:
+      background-position 360ms var(--ease-out),
+      box-shadow 120ms var(--ease-out),
+      filter 120ms var(--ease-out);
+  }
+
+  .bg-fire:hover:not(:disabled) {
+    background-position: 100% 50%;
+    filter: brightness(1.015) saturate(1.02);
+  }
+
+  .bg-fire:active:not(:disabled) {
+    filter: brightness(0.97);
+  }
+
+  /* Buttons: one variant for the look (primary, gray, secondary, outline, danger, cancel) and
+     at most one size (btn-xs 28px, btn-sm 32px, 40px by default, btn-lg 48px). A size sets
+     height, padding, font size and gap only; the radius stays rounded-16, so a small button
+     comes out fully round and a large one keeps straight sides. The ring shows for keyboard
+     focus only, never on a click. */
+  .primary-btn,
+  .danger-btn,
+  .gray-btn,
+  .secondary-btn,
+  .outline-btn,
+  .cancel-btn {
+    @apply rounded-16 flex h-10 w-full shrink-0 items-center justify-center gap-2 px-4 text-center text-sm font-medium focus:outline-none focus-visible:ring-4 focus-visible:ring-gold-300 disabled:cursor-not-allowed dark:focus-visible:ring-gold-800 sm:w-auto;
+    --btn-lip: 3px;
+  }
+
+  /* One per view. The pressed lip lifts on hover. */
+  .primary-btn {
+    @apply bg-fire text-brand-brown-dark;
+    box-shadow: inset 0 calc(-1 * var(--btn-lip)) 0 rgb(var(--den) / 0.24);
+  }
+
+  .primary-btn:hover:not(:focus-visible) {
+    box-shadow: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bg-fire {
+      background-position: 50% 50%;
+      transition:
+        box-shadow 80ms ease,
+        filter 80ms ease;
+    }
+  }
+
+  /* Links: Den, over a row of round dots in the primary color that connect into a line on
+     hover. `link-dots` alone keeps the surrounding text color. The dots are a background,
+     because browsers draw a dotted underline as squares. */
+  .link-dots {
+    /* Whole-pixel tiles with each dot centered on a pixel corner keep the dots round on 1x
+       screens, where a fractional tile drew them as sticks. `space` ends the row on a whole dot.
+       On hover a line runs from the first dot's center to the last one's, led by a dot, so the
+       dots round both of its ends. `clone` gives each line of a wrapped link its own row. */
+    --link-dot: radial-gradient(circle at 2px 2px, rgb(var(--primary-500)) 1.15px, transparent 1.65px);
+    --link-line: linear-gradient(
+      transparent 1px,
+      rgb(var(--primary-500)) 1px,
+      rgb(var(--primary-500)) 3px,
+      transparent 3px
+    );
+    background-image: var(--link-dot), var(--link-line), var(--link-dot);
+    background-position:
+      0 100%,
+      2px 100%,
+      0 100%;
+    background-repeat:
+      no-repeat,
+      no-repeat,
+      space no-repeat;
+    background-size:
+      5px 4px,
+      0 4px,
+      5px 4px;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+    padding-bottom: 2px;
+    text-decoration: none;
+    transition:
+      background-position 400ms var(--ease-out),
+      background-size 400ms var(--ease-out);
+  }
+
+  /* Sharp enough to see the shapes (zoomed in, or a Retina screen): the line takes the dots'
+     own profile, so it reads as one rounded stroke instead of a thinner line through beads. */
+  @media (min-resolution: 1.5dppx) {
+    .link-dots {
+      --link-line: linear-gradient(
+        transparent 0.35px,
+        rgb(var(--primary-500)) 0.85px,
+        rgb(var(--primary-500)) 3.15px,
+        transparent 3.65px
+      );
+    }
+  }
+
+  .link-dots:hover,
+  .link-dots:focus-visible {
+    background-position:
+      100% 100%,
+      2px 100%,
+      0 100%;
+    background-size:
+      5px 4px,
+      calc(100% - 5px) 4px,
+      5px 4px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .link-dots {
+      transition: none;
+    }
+  }
+
+  .link {
+    @apply link-dots text-den dark:text-gray-100;
+  }
+
+  /* A defined term (a card title, a table header): a faint dotted underline that darkens on hover
+     and keyboard focus. The definition is its tooltip, so on paper it reads as plain words. */
+  .dot-defined {
+    text-decoration: underline dotted 1px;
+    text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+    text-underline-offset: 3px;
+  }
+
+  .dot-defined:hover,
+  .dot-defined:focus-visible {
+    text-decoration-color: color-mix(in srgb, currentColor 75%, transparent);
+  }
+
+  @media print {
+    .dot-defined {
+      text-decoration: none;
+    }
+  }
+
+  .danger-btn {
+    @apply bg-red-500 text-white hover:bg-red-600 focus-visible:ring-red-300 dark:bg-red-600 dark:hover:bg-red-700 dark:focus-visible:ring-red-800;
+    box-shadow: inset 0 calc(-1 * var(--btn-lip)) 0 0 rgba(0, 0, 0, 0.25);
+    transition:
+      box-shadow 160ms var(--ease-out),
+      scale var(--duration-press) var(--ease-out);
+  }
+
+  .danger-btn:hover:not(:focus-visible) {
+    box-shadow: inset 0 0px 0 0 rgba(0, 0, 0, 0);
+  }
+
+  .secondary-btn {
+    @apply bg-transparent text-gray-700 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800;
+  }
+
+  .gray-btn {
+    @apply bg-gray-ds-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-white dark:hover:bg-gray-700;
+  }
+
+  .outline-btn {
+    @apply border border-gray-400 hover:bg-gray-ds-100 dark:border-gray-500 dark:text-white dark:hover:bg-gray-800;
+  }
+
+  /* A quiet destructive action (Remove, Delete): red text with no fill, so it reads as
+     destructive before the hover. A red per theme that reads at 4.5:1 on the page and on its
+     own hover fill; text-danger is for error text. danger-btn is the filled confirm. */
+  .cancel-btn {
+    @apply cursor-pointer bg-transparent text-red-600 hover:bg-gray-100 hover:text-red-700 dark:text-red-400 dark:hover:bg-gray-800 dark:hover:text-red-300 sm:w-max;
+  }
+
+  /* Sizes, after the variants so they win over the 40px default. The two small sizes press
+     through a thinner lip. */
+  .btn-xs {
+    @apply h-7 gap-1 px-3 text-xs;
+    --btn-lip: 2px;
+  }
+
+  .btn-sm {
+    @apply h-8 gap-1.5 px-3.5 text-[0.8125rem] leading-5;
+    --btn-lip: 2px;
+  }
+
+  .btn-lg {
+    @apply h-12 gap-2 px-6 text-base;
+  }
+
+  /* Icon only: a square at whichever size, never stretched across a phone screen. */
+  .btn-icon {
+    @apply aspect-square w-auto px-0;
+  }
+
+  /* One disabled look for every variant: no lip, no hover, faded text, and where the variant
+     has a fill, gray-btn's own resting fill, so a disabled button never looks heavier than an
+     enabled one. */
+  :is(.primary-btn, .danger-btn, .gray-btn, .outline-btn):disabled {
+    @apply border-transparent bg-gray-100 bg-none text-gray-400 dark:border-transparent dark:bg-gray-800 dark:text-gray-500;
+    box-shadow: none;
+  }
+
+  :is(.secondary-btn, .cancel-btn):disabled {
+    @apply bg-transparent text-gray-400 dark:bg-transparent dark:text-gray-600;
+  }
+
+  .connection-edit-btn {
+    @apply gray-btn min-w-[86px];
+  }
+
+  .connection-sync-btn {
+    @apply primary-btn min-w-[86px];
+  }
+
+  .connection-delete-btn {
+    @apply cancel-btn min-w-[86px];
+  }
+
+  /* A drawer's actions, under its title (SidebarModal's #actions). Every button keeps its
+     own width at every size, a phone included, so the row reads the same everywhere and a
+     lone primary never turns into a full-width banner. A delete that ends the row sits
+     apart, at the far right. */
+  .drawer-actions :is(.primary-btn, .danger-btn, .gray-btn, .secondary-btn, .outline-btn, .cancel-btn) {
+    @apply w-auto flex-none;
+  }
+
+  .drawer-actions :is(.cancel-btn, .danger-btn):last-child:not(:first-child) {
+    @apply ml-auto;
+  }
+
+  .primary-border {
+    @apply border-line;
+  }
+  .primary-text {
+    @apply text-dark-text dark:text-white;
+  }
+  .sub-text {
+    @apply text-gray-500 dark:text-gray-400;
+  }
+  .primary-input {
+    @apply rounded-16 w-full border border-line-strong bg-gray-50 p-2.5 text-sm text-dark-text outline-none ring-0 focus:border-gold-500 focus:ring-0 dark:bg-gray-900 dark:text-white dark:placeholder-gray-400 dark:focus:border-gold-500;
+  }
+  /* A literal in a field reads at 13px, the size the connection forms set their mono fields in. */
+  .primary-input.font-mono {
+    @apply text-[0.813rem] leading-5;
+  }
+  .primary-label {
+    @apply mb-2 block text-sm font-medium;
+  }
+  .primary-toggle {
+    @apply relative h-5 w-10 flex-shrink-0 rounded-xl;
+    transition: background-color 150ms ease;
+  }
+  /* Checked: Den with a Cream mark on light, gold on dark, like the toggles. */
+  .primary-checkbox {
+    @apply h-5 w-5 rounded border-gray-300 bg-gray-100 text-den focus:ring-1 focus:ring-gold-300 focus:ring-offset-0 dark:border-gray-600 dark:bg-gray-700 dark:text-gold-500 dark:focus:ring-gold-600;
+  }
+  /* Two @applys: in one, the base class's h-5 w-5 would win over h-4 w-4. */
+  .primary-checkbox-sm {
+    @apply primary-checkbox;
+    @apply h-4 w-4;
+  }
+  .primary-checkbox:checked:not(.dark *),
+  .primary-checkbox-sm:checked:not(.dark *) {
+    background-image: url("data:image/svg+xml,%3csvg viewBox='0 0 16 16' fill='none' stroke='%23FFF7EC' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round' xmlns='http://www.w3.org/2000/svg'%3e%3cpath d='M3.5 8.5l3 3 6-6'/%3e%3c/svg%3e") !important;
+  }
+  .primary-checkbox:indeterminate:not(.dark *),
+  .primary-checkbox-sm:indeterminate:not(.dark *) {
+    background-image: url("data:image/svg+xml,%3csvg viewBox='0 0 16 16' fill='none' stroke='%23FFF7EC' stroke-width='2.5' stroke-linecap='round' xmlns='http://www.w3.org/2000/svg'%3e%3cpath d='M4 8h8'/%3e%3c/svg%3e") !important;
+  }
+
+  /* On gold (dark mode, or a checkbox colored gold): a contrast-aware mark, swapped via
+     --primary-checkmark set in useTheme.js */
+  input[type='checkbox']:checked {
+    background-image: var(
+      --primary-checkmark,
+      url("data:image/svg+xml,%3csvg viewBox='0 0 16 16' fill='none' stroke='%232D2319' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round' xmlns='http://www.w3.org/2000/svg'%3e%3cpath d='M3.5 8.5l3 3 6-6'/%3e%3c/svg%3e")
+    ) !important;
+    background-size: 0.85em 0.85em !important;
+    background-position: center !important;
+    background-repeat: no-repeat !important;
+  }
+  /* Some of a set picked (a "select all" with files left out): a dash, contrast-aware like the
+     checkmark (--primary-checkdash set in useTheme.js). */
+  input[type='checkbox']:indeterminate {
+    background-image: var(
+      --primary-checkdash,
+      url("data:image/svg+xml,%3csvg viewBox='0 0 16 16' fill='none' stroke='%232D2319' stroke-width='2.5' stroke-linecap='round' xmlns='http://www.w3.org/2000/svg'%3e%3cpath d='M4 8h8'/%3e%3c/svg%3e")
+    ) !important;
+    background-size: 0.85em 0.85em !important;
+    background-position: center !important;
+    background-repeat: no-repeat !important;
+  }
+  .tag {
+    @apply flex w-max cursor-pointer items-center gap-1 rounded-full bg-gray-950 px-3 py-1 font-mono text-xs font-medium text-white hover:bg-gray-600 dark:bg-white dark:text-den dark:hover:bg-gray-400;
+  }
+  /* A chat label is a word the person typed, not an identifier: the same pill, in Inter. */
+  .tag-word {
+    font-family: Inter, sans-serif;
+  }
+  /* Toggles: Den on light, Fire on dark. */
+  .toggle-parent-active {
+    @apply dark:bg-fire bg-den;
+  }
+  /* The track of a checkbox switch, after its <input class="peer sr-only">. */
+  .switch-track {
+    @apply dark:peer-checked:bg-fire h-6 w-11 rounded-full bg-gray-200 after:absolute after:start-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:border after:border-gray-300 after:bg-gray-400 after:transition after:content-[''] peer-checked:bg-den peer-checked:after:translate-x-full peer-checked:after:border-cream peer-checked:after:bg-cream peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-gold-300 dark:border-gray-600 dark:bg-gray-700 dark:peer-checked:after:border-transparent dark:peer-checked:after:bg-brand-brown-dark dark:peer-focus:ring-gold-800 rtl:peer-checked:after:-translate-x-full;
+  }
+  .toggle-parent-inactive {
+    @apply bg-gray-200 dark:bg-gray-700;
+  }
+  .ellipsis {
+    @apply w-full overflow-hidden overflow-ellipsis whitespace-nowrap;
+  }
+
+  .text-10 {
+    @apply text-[0.625rem];
+  }
+  .text-11 {
+    @apply text-[0.688rem];
+  }
+  .text-12 {
+    @apply text-[0.75rem];
+  }
+  .text-13 {
+    @apply text-[0.813rem];
+  }
+  .text-14 {
+    @apply text-[0.875rem];
+  }
+  .text-15 {
+    @apply text-[0.938rem];
+  }
+  .text-16 {
+    @apply text-[1rem];
+  }
+  .text-17 {
+    @apply text-[1.063rem];
+  }
+  .text-18 {
+    @apply text-[1.125rem];
+  }
+  .text-19 {
+    @apply text-[1.188rem];
+  }
+  .text-20 {
+    @apply text-[1.25rem];
+  }
+  .text-24 {
+    @apply text-[1.5rem];
+  }
+  .text-25 {
+    @apply text-[1.563rem];
+  }
+  .text-30 {
+    @apply text-[1.875rem];
+  }
+  .text-35 {
+    @apply text-[2.188rem];
+  }
+  .text-40 {
+    @apply text-[2.5rem];
+  }
+
+  .rounded-4 {
+    @apply rounded-[0.25rem];
+  }
+  .rounded-5 {
+    @apply rounded-[0.313rem];
+  }
+  .rounded-6 {
+    @apply rounded-[0.375rem];
+  }
+  .rounded-7 {
+    @apply rounded-[0.438rem];
+  }
+  .rounded-8 {
+    @apply rounded-[0.5rem];
+  }
+  .rounded-9 {
+    @apply rounded-[0.563rem];
+  }
+  .rounded-10 {
+    @apply rounded-[0.625rem];
+  }
+  .rounded-12 {
+    @apply rounded-[0.75rem];
+  }
+  .rounded-15 {
+    @apply rounded-[0.938rem];
+  }
+  .rounded-16 {
+    @apply rounded-[1rem];
+  }
+  .rounded-20 {
+    @apply rounded-[1.25rem];
+  }
+  .rounded-24 {
+    @apply rounded-[1.5rem];
+  }
+  .rounded-25 {
+    @apply rounded-[1.563rem];
+  }
+  .rounded-30 {
+    @apply rounded-[1.875rem];
+  }
+  .dot {
+    @apply h-2 w-2 rounded-full;
+  }
+  .center-child {
+    @apply items-center justify-center;
+  }
+
+  /* Input and label */
+  .input-group {
+    @apply relative;
+  }
+
+  .input-group label {
+    @apply absolute -top-[10px] left-4 z-10 inline-block h-max w-max bg-white px-[2px] text-dark-text transition-colors dark:bg-gray-950 dark:text-white;
+  }
+
+  .input-group input,
+  .input-group textarea {
+    @apply z-[9];
+  }
+
+  .input-group input:focus + label,
+  .input-group textarea:focus + label {
+    /* Label should stay in place even when the input is focused */
+  }
+
+  .input-group label {
+    @apply text-gray-500 dark:text-gray-400;
+  }
+
+  /* Design System Utility Classes */
+  .table-wrapper {
+    @apply primary-border custom-scroll relative mt-4 overflow-x-auto rounded-xl border;
+  }
+
+  .primary-table {
+    @apply w-full text-left text-sm text-gray-500 dark:text-gray-400;
+  }
+
+  /* A list's column labels: semibold muted words on a warm band, so the header reads as one at
+     a glance and the rows stay the content. Never cut (BaseTable keeps a column at least as
+     wide as its label). */
+  .table-header {
+    @apply text-12 bg-surface-alt text-ink-muted;
+  }
+
+  .table-header th {
+    @apply whitespace-nowrap border-b border-line font-semibold;
+  }
+
+  .table-body:not(.exclude-dividers) {
+    @apply divide-y divide-line;
+  }
+
+  .table-body tr {
+    @apply bg-white hover:bg-gray-50 dark:bg-gray-950 dark:hover:bg-gray-800;
+  }
+
+  .table-body tr:last-child td:first-child {
+    @apply rounded-bl-xl;
+  }
+
+  .table-body tr:last-child td:last-child {
+    @apply rounded-br-xl;
+  }
+
+  .pagination-btn {
+    @apply flex cursor-pointer items-center justify-center gap-1 bg-transparent px-3 py-2.5 text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800;
+  }
+
+  .pagination-btn-prev {
+    @apply pagination-btn rounded-l-[0.5rem];
+  }
+
+  .pagination-btn-next {
+    @apply pagination-btn primary-border rounded-r-[0.5rem] border-l-[1px];
+  }
+
+  .pagination-btn-wrapper {
+    @apply primary-border flex items-center rounded-[0.5rem] border;
+  }
+
+  .pagination-wrapper {
+    @apply flex flex-col items-center gap-2 py-2 text-sm dark:bg-gray-950 sm:flex-row sm:gap-0;
+  }
+
+  .sidebar-action-shadow {
+    box-shadow: 0px -4px 11.3px 0px rgba(0, 0, 0, 0.02);
+  }
+
+  /* The app's top line: every section's first row, so the sidebar header,
+     page tabs and corner chrome read as one line across sections. */
+  .top-row {
+    @apply flex h-12 shrink-0 items-center;
+  }
+
+  .tab-wrapper {
+    @apply rounded-16 no-scrollbar my-4 flex w-max max-w-full items-center gap-1 overflow-x-auto bg-gray-100 p-1 dark:bg-gray-900;
+  }
+
+  .tab-content {
+    @apply px-0 py-4;
+  }
+
+  .inactive-tab {
+    @apply font-normal dark:text-gray-400;
+  }
+
+  .active-tab {
+    @apply bg-white font-bold dark:bg-gray-800 dark:text-white;
+  }
+
+  /* h-7 matches .toolbar-btn and puts the strip at 36px in its p-1 wrapper;
+     short enough to leave air inside the 48px top row. */
+  .primary-tab {
+    @apply text-14 rounded-12 flex h-7 w-max shrink-0 cursor-pointer items-center px-4 transition-colors duration-150 ease-out hover:bg-white dark:hover:bg-gray-800 md:px-8;
+  }
+
+  .tab-wrapper-compact .primary-tab {
+    @apply md:px-4;
+  }
+}
+
+/* ─── Quiet result controls ───
+   Secondary controls on a result (table actions, refresh, cell modes, pager
+   arrows) stay out of the way until the result is hovered or holds focus.
+   Touch screens have no hover, so there they always show. A control whose menu
+   is open, or that is busy (refreshing, downloading), stays visible too.
+   They wait a beat before appearing and linger before leaving, so a pointer
+   passing over a result on its way somewhere else does not flash them. */
+@media (hover: hover) {
+  .reveal-scope .reveal-on-hover {
+    opacity: 0;
+    transition: opacity 300ms var(--ease-out) 150ms;
+  }
+
+  .reveal-scope:hover .reveal-on-hover,
+  .reveal-scope:focus-within .reveal-on-hover,
+  .reveal-on-hover:has([data-state='open']),
+  [data-state='open'] .reveal-on-hover,
+  .reveal-on-hover[aria-busy='true'],
+  .reveal-on-hover:has([aria-busy='true']) {
+    opacity: 1;
+    transition: opacity 200ms var(--ease-out) 60ms;
+  }
+
+  /* A disabled pager arrow (the first page's "previous") hides and shows with
+     its sibling, dimmed: the disabled utility alone left it on show while the
+     working arrow was hidden, and at full strength once revealed. */
+  .reveal-scope .dt-icon-btn.reveal-on-hover:disabled {
+    opacity: 0;
+  }
+
+  .reveal-scope:is(:hover, :focus-within) .dt-icon-btn.reveal-on-hover:disabled {
+    opacity: 0.4;
+  }
+}
+
+/* Icon-only control on a result: the table's actions, Refresh, the pager arrows.
+   Sized in em so it is 28px in a 14px tab row and 24px in the 12px table footer. */
+.dt-icon-btn {
+  @apply inline-flex size-[2em] shrink-0 items-center justify-center rounded-lg text-gray-500 transition-colors duration-150 hover:bg-gray-100 hover:text-gray-800 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100;
+}
+
+/* ─── Answer / Agentic folder tabs ─── */
+
+/* Shared colors for the inverse-corner radial gradients */
+.answer-tabs {
+  --tab-bg: white;
+  --tab-border: theme('colors.gray.300');
+
+  @apply relative z-[1] flex w-full items-end;
+  margin-bottom: -1px;
+}
+
+:is(.dark) .answer-tabs {
+  --tab-bg: theme('colors.gray.900'); /* matches chart/table containers */
+  --tab-border: theme('colors.gray.900'); /* same as fill, invisible border */
+}
+
+.answer-tabs > li {
+  @apply flex-1 md:flex-none;
+}
+
+/* Inactive tab: plain text, no decoration */
+.answertab {
+  @apply w-full cursor-pointer text-sm font-medium text-gray-500 dark:text-gray-400 md:w-auto;
+  position: relative;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 8px 16px;
+  outline: none;
+  transition:
+    color 150ms ease,
+    scale var(--duration-press) var(--ease-out);
+}
+
+/* Press feedback on inactive tabs only: scaling the selected tab would distort
+   its concave ::before/::after seam that joins it to the content border. */
+.answertab:not([aria-selected='true']):active {
+  scale: 0.97;
+}
+
+.answertab:hover {
+  color: theme('colors.gray.900');
+}
+
+.answertab:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -3px;
+  border-radius: 10px 10px 0 0;
+}
+
+:is(.dark) .answertab:hover {
+  color: theme('colors.gray.300');
+}
+
+/* Active tab: merges with content border below */
+.answertab[aria-selected='true'] {
+  color: theme('colors.gray.900');
+  background: var(--tab-bg);
+  border: 1px solid var(--tab-border);
+  border-bottom: 1px solid var(--tab-bg);
+  border-radius: 10px 10px 0 0;
+}
+
+:is(.dark) .answertab[aria-selected='true'] {
+  color: theme('colors.gray.200');
+  background: var(--tab-bg);
+  border: 1px solid var(--tab-border);
+  border-bottom: 1px solid var(--tab-bg);
+  border-radius: 10px 10px 0 0;
+}
+
+/* Inverse rounded corners: concave curve connecting tab to content border */
+.answertab[aria-selected='true']::before,
+.answertab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  width: 10px;
+  height: 10px;
+}
+
+.answertab[aria-selected='true']::before {
+  left: -10px;
+  background: radial-gradient(
+    circle at 0 0,
+    transparent 8.5px,
+    var(--tab-border) 9px,
+    var(--tab-border) 10px,
+    var(--tab-bg) 10.5px
+  );
+}
+
+.answertab[aria-selected='true']::after {
+  right: -10px;
+  background: radial-gradient(
+    circle at 100% 0,
+    transparent 8.5px,
+    var(--tab-border) 9px,
+    var(--tab-border) 10px,
+    var(--tab-bg) 10.5px
+  );
+}
+
+/* First tab: no left bow (flush with content edge) */
+.answer-tabs > li:first-child > .answertab[aria-selected='true']::before {
+  display: none;
+}
+
+/* Dark mode: inverse corners still render but blend in (border = fill color) */
+
+/* Content area: rounded corners, top-left flush when first tab is active */
+.answer-tab-content {
+  @apply overflow-hidden border border-gray-300 px-2;
+  border-radius: 0 12px 12px 12px;
+}
+
+/* Dark mode: the chart/table fill, invisible border */
+:is(.dark) .answer-tab-content {
+  background-color: theme('colors.gray.900');
+  border-color: theme('colors.gray.900');
+}
+
+/* When a non-first tab is active, round all top corners */
+.answer-tabs:has(> li:not(:first-child) > .answertab[aria-selected='true']) + .answer-tab-content {
+  border-radius: 12px;
+}
+
+/* Remove wrapper borders that duplicate the content area border */
+.answer-tab-content [class*='md:border'],
+.answer-tab-content table[class*='border-gray'] {
+  border-color: transparent !important;
+}
+
+/* Remove inner rounding: content area overflow-hidden handles clipping */
+.answer-tab-content pre,
+.answer-tab-content table,
+.answer-tab-content [role='tabpanel'] [class*='rounded-xl']:not(button) {
+  border-radius: 0 !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+}
+
+/* A data table's header band sits inset in the pane, so its corners soften to match the pane's. */
+.answer-tab-content [role='tabpanel'] .dt-card.rounded-xl {
+  border-radius: 6px !important;
+}
+
+/* Inside Full logs (a gray card) the folder tab and its pane are one surface the result
+   sits on. In light mode that surface is white. In dark mode it keeps the card's gray-900,
+   the color charts paint their plot area (PlotlyChart's DARK_PAPER) and code blocks use,
+   so nothing inside shows a frame; an outline keeps the selected tab from vanishing. */
+.full-logs .answer-tab-content,
+.full-logs .answer-tab-content pre {
+  background-color: white;
+}
+
+:is(.dark) .full-logs .answer-tabs {
+  --tab-border: theme('colors.gray.800');
+}
+
+:is(.dark) .full-logs .answer-tab-content,
+:is(.dark) .full-logs .answer-tab-content pre {
+  background-color: theme('colors.gray.900');
+}
+
+:is(.dark) .full-logs .answer-tab-content {
+  border-color: theme('colors.gray.800');
+}
+
+/* Wraps wide HTML tables (injected via v-html in chat/tool results) so they
+   scroll horizontally instead of clipping. width:0 + min-width:100% keeps the
+   wrapper at the parent's width so a w-max table overflows it and scrolls. */
+.table-scroll-wrapper {
+  width: 0;
+  min-width: 100%;
+  overflow-x: auto;
+}
+
+/* v-scroll-fade (directives/scrollFade.js) measures which edges of a scroller hide content and
+   sets the attribute and the three bar sizes; this is the one mask every such scroller takes.
+   Four layers: the fade, drawn from the scroller's outer edges and stopping at a classic vertical
+   scrollbar; the strip a horizontal one sits in; and two that together keep the scroller's own
+   border ring, so a frame stays whole. The two widths do not inherit, so reaching an edge
+   restyles the scroller alone rather than every cell in it. */
+@property --scroll-fade-left {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --scroll-fade-right {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+[data-scroll-fade] {
+  --scroll-fade-left: 0px;
+  --scroll-fade-right: 0px;
+  --scroll-fade-start: var(--scroll-fade-bar-left, 0px);
+  --scroll-fade-end: calc(100% - var(--scroll-fade-bar-right, 0px));
+  mask-image:
+    linear-gradient(
+      to right,
+      #000 var(--scroll-fade-start),
+      transparent var(--scroll-fade-start),
+      #000 calc(var(--scroll-fade-start) + var(--scroll-fade-left)),
+      #000 calc(var(--scroll-fade-end) - var(--scroll-fade-right)),
+      transparent var(--scroll-fade-end),
+      #000 var(--scroll-fade-end)
+    ),
+    linear-gradient(#000 0 0), linear-gradient(#000 0 0), linear-gradient(#000 0 0);
+  mask-size:
+    100% 100%,
+    100% var(--scroll-fade-bar-bottom, 0px),
+    100% 100%,
+    100% 100%;
+  mask-position:
+    0 0,
+    0 100%,
+    0 0,
+    0 0;
+  mask-repeat: no-repeat;
+  mask-origin: border-box, padding-box, padding-box, border-box;
+  mask-clip: padding-box, padding-box, padding-box, border-box;
+  mask-composite: add, add, exclude, add;
+}
+
+[data-scroll-fade~='left'] {
+  --scroll-fade-left: 48px;
+}
+
+[data-scroll-fade~='right'] {
+  --scroll-fade-right: 48px;
+}
+
+/* A markdown table in an answer reads like the data table beside it: Inter, a white header with
+   semibold labels as written, figures in tabular numerals. Code in a cell stays mono. */
+#custom-table {
+  @apply w-max min-w-full border border-line;
+}
+
+#custom-table > thead {
+  @apply sticky -top-[1px] z-[2] border-b border-line bg-white dark:bg-gray-900;
+}
+
+#custom-table > thead > tr > th {
+  @apply text-12 border-r border-line px-2 py-1.5 font-semibold last:border-r-0;
+  /* Over the cells, not centered above them; a markdown alignment (---:) still wins inline. */
+  text-align: start;
+}
+
+#custom-table > tbody > tr {
+  @apply hover:bg-gray-100 dark:hover:bg-gray-800;
+}
+
+#custom-table > tbody > tr > td {
+  @apply relative max-w-[450px] border-r border-line px-2 py-1 text-[0.813rem] tabular-nums last:border-r-0;
+}
+
+/**
+ * Custom Scrollbar
+ */
+
+/* width */
+.custom-scroll::-webkit-scrollbar,
+*::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+/* Track */
+.custom-scroll::-webkit-scrollbar-track,
+*::-webkit-scrollbar-track {
+  @apply bg-transparent;
+  border-radius: 5px;
+}
+
+/* Handle */
+.custom-scroll::-webkit-scrollbar-thumb,
+*::-webkit-scrollbar-thumb {
+  @apply bg-gray-300 dark:bg-gray-700;
+  border-radius: 5px;
+}
+
+/* Handle on hover */
+.custom-scroll::-webkit-scrollbar-thumb:hover,
+*::-webkit-scrollbar-thumb:hover {
+  @apply cursor-pointer bg-gray-500 dark:bg-gray-600;
+}
+
+.hide-scrollbar {
+  /* For Internet Explorer */
+  -ms-overflow-style: none; /* IE 10+ */
+
+  /* For Firefox */
+  scrollbar-width: none; /* Firefox */
+}
+
+.hide-scrollbar::-webkit-scrollbar {
+  display: none; /* Chrome, Safari, Edge */
+}
+
+/* Show scrollbar on hover or focus */
+.hide-scrollbar.show-scrollbar:focus::-webkit-scrollbar,
+.hide-scrollbar.show-scrollbar:hover::-webkit-scrollbar,
+.hide-scrollbar.show-scrollbar:focus-visible::-webkit-scrollbar {
+  display: block;
+}
+
+.hide-scrollbar.show-scrollbar:focus,
+.hide-scrollbar.show-scrollbar:hover,
+.hide-scrollbar.show-scrollbar:focus-visible {
+  /* For Internet Explorer */
+  -ms-overflow-style: auto; /* IE 10+ */
+
+  /* For Firefox */
+  scrollbar-width: auto; /* Firefox */
+}
+
+@keyframes loading {
+  0% {
+    transform: translateX(0%);
+  }
+  50% {
+    transform: translateX(200%);
+  }
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+/* Reduced motion is handled once, in styles/motion.css. */
+
+/* Dashboard-selection chips share the inline-<code> palette from styles/code.css. */
+.dot-selection-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  padding: 0.18em 0.5em;
+  border-radius: 0.3em;
+  background-color: theme('colors.gray.200');
+  color: theme('colors.gray.700');
+  transition: background-color 120ms ease;
+}
+.dot-selection-chip:hover {
+  background-color: theme('colors.gray.300');
+}
+.dark .dot-selection-chip {
+  background-color: rgba(255, 255, 255, 0.08);
+  color: theme('colors.gray.300');
+}
+.dark .dot-selection-chip:hover {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+/* Compact list actions follow the Apps toolbar, without changing form buttons. */
+.compact-list-action {
+  @apply inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-gray-100 px-3.5 text-sm leading-tight text-gray-900 transition-colors hover:bg-gray-200 dark:bg-gray-800 dark:text-white dark:hover:bg-gray-700;
+}
+.compact-list-filter {
+  @apply !h-8 !min-h-0 !rounded-full !border-gray-200 !bg-white !px-3 !py-0 !text-sm !leading-tight dark:!border-gray-700 dark:!bg-gray-900;
+}
+
+/* A diff hunk's "@@ -6,12 +6,4 @@" is git bookkeeping, not something a reader needs: the line
+   numbers already say where a change sits. The band stays for its buttons, which reveal the
+   unchanged lines around a change. */
+.diff-line-hunk-content > div {
+  visibility: hidden;
+}
+
+/* Every focus ring in the chart kit (class dot-chart-focus): the product's
+   gold, with a hairline of the text colour inside it, so it reads on a light
+   card, where the gold alone is 2.5:1, and on a dark one. One unscoped rule,
+   so the tools a chart slots into its frame (a zoom's reset) or hands to its
+   card's header carry it too. The heatmap draws the same ring inside its
+   grid, which its scrolling viewport would clip, and the KPI trend holds it
+   clear of its latest point. */
+.dot-chart-focus:focus-visible {
+  outline: 2px solid hsl(var(--ring, 36 92% 47%));
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px hsl(var(--foreground, 24 10% 10%));
+}

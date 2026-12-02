@@ -1,0 +1,264 @@
+/* Code highlighting styles */
+
+pre {
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  font-family: var(--font-mono) !important;
+  font-size: 14px !important;
+  opacity: 1;
+  background-color: theme('colors.gray.50');
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+  border: none;
+  overflow: auto;
+  max-height: 430px;
+}
+
+code {
+  color: theme('colors.gray.700');
+  font-family: var(--font-mono) !important;
+  font-size: 0.9em !important;
+  padding: 0.15em 0.35em;
+  border-radius: 0.25em;
+  background-color: theme('colors.gray.200');
+  border: none;
+}
+
+/* Reset styling for code inside pre blocks (multiline code) */
+pre code {
+  padding: 0;
+  border-radius: 0;
+  background-color: transparent;
+  font-size: inherit !important;
+}
+
+.dark code {
+  color: theme('colors.gray.300');
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+/* `.dark code` (specificity 1,0,1) would otherwise beat `pre code` (0,0,2)
+   and paint each visual line of a code block with the inline-code background
+   — a striped artifact since <code> is display:inline. */
+.dark pre code {
+  background-color: transparent;
+}
+
+.dark pre {
+  background-color: theme('colors.gray.900');
+}
+
+/* light code theme */
+/* based on stackoverflow light */
+.hljs {
+  /* var(--highlight-color) */
+  color: #1c1a18;
+  /* var(--highlight-bg) */
+  /*background: rgba(136, 117, 96, 0.1);*/
+}
+
+.hljs-subst {
+  /* var(--highlight-color) */
+  color: #1c1a18;
+}
+
+.hljs-comment {
+  /* var(--highlight-comment) */
+  color: #776d65;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-meta .hljs-keyword,
+.hljs-doctag,
+.hljs-section {
+  /* var(--highlight-keyword) */
+  color: rgb(8, 91, 215);
+}
+
+.hljs-attr {
+  /* var(--highlight-attribute); */
+  color: rgb(8, 91, 215);
+}
+
+.hljs-attribute {
+  /* var(--highlight-symbol) */
+  color: #5b3cb5;
+}
+
+.hljs-name,
+.hljs-type,
+.hljs-number,
+.hljs-selector-id,
+.hljs-quote,
+.hljs-template-tag {
+  /* var(--highlight-namespace) */
+  color: rgb(180, 83, 9);
+}
+
+.hljs-symbol,
+.hljs-selector-class {
+  /* var(--highlight-keyword) */
+  color: rgb(8, 91, 215);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-link,
+.hljs-selector-attr {
+  /* var(--highlight-variable) */
+  /*color: #6c3cb5;*/
+  color: rgb(180, 83, 9);
+}
+
+.hljs-meta,
+.hljs-selector-pseudo {
+  /* var(--highlight-keyword) */
+  color: rgb(8, 91, 215);
+}
+
+.hljs-built_in,
+.hljs-title,
+.hljs-literal {
+  /* var(--highlight-literal) */
+  color: rgb(180, 83, 9);
+}
+
+.hljs-bullet,
+.hljs-code {
+  /* var(--highlight-punctuation) */
+  color: #535a60;
+}
+
+.hljs-meta .hljs-string {
+  /* var(--highlight-variable) */
+  color: #54790d;
+}
+
+.hljs-deletion {
+  /* var(--highlight-deletion) */
+  color: #c02d2e;
+}
+
+.hljs-addition {
+  /* var(--highlight-addition) */
+  color: #2f6f44;
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: bold;
+}
+
+.hljs-formula,
+.hljs-operator,
+.hljs-params,
+.hljs-property,
+.hljs-punctuation,
+.hljs-tag {
+  /* purposely ignored */
+}
+
+/* based on stackoverflow dark */
+
+.dark .hljs {
+  /* var(--highlight-color) */
+  color: #fff4ea;
+  /* var(--highlight-bg) */
+  /*background: rgba(136, 117, 96, 0.1);*/
+}
+
+.dark .hljs-subst {
+  /* var(--highlight-color) */
+  color: #1c1a18;
+}
+
+.dark .hljs-comment {
+  /* var(--highlight-comment) */
+  color: #776d65;
+}
+
+.dark .hljs-keyword,
+.hljs-selector-tag,
+.hljs-meta .hljs-keyword,
+.hljs-doctag,
+.hljs-section {
+  /* var(--highlight-keyword) */
+  color: rgb(118, 169, 250);
+}
+
+.dark .hljs-attr {
+  /* var(--highlight-attribute); */
+  color: rgb(118, 169, 250);
+}
+
+.dark .hljs-attribute {
+  /* var(--highlight-symbol) */
+  color: #6543cc;
+}
+
+.dark .hljs-name,
+.dark .hljs-type,
+.dark .hljs-number,
+.dark .hljs-selector-id,
+.dark .hljs-quote,
+.dark .hljs-template-tag {
+  /* var(--highlight-namespace) */
+  color: orange;
+}
+
+.dark .hljs-selector-class,
+.dark .hljs-symbol {
+  /* var(--highlight-keyword) */
+  color: rgb(118, 169, 250);
+}
+
+.dark .hljs-string,
+.dark .hljs-regexp,
+.dark .hljs-variable,
+.dark .hljs-template-variable,
+.dark .hljs-link,
+.dark .hljs-selector-attr {
+  /* var(--highlight-variable) */
+  /*color: #6c3cb5;*/
+  color: orange;
+}
+
+.dark .hljs-meta,
+.dark .hljs-selector-pseudo {
+  /* var(--highlight-keyword) */
+  color: rgb(118, 169, 250);
+}
+
+.dark .hljs-built_in,
+.dark .hljs-title,
+.dark .hljs-literal {
+  /* var(--highlight-literal) */
+  color: orange;
+}
+
+.hljs-bullet,
+.hljs-code {
+  /* var(--highlight-punctuation) */
+  color: #535a60;
+}
+
+.hljs-meta .hljs-string {
+  /* var(--highlight-variable) */
+  color: #54790d;
+}
+
+.hljs-deletion {
+  /* var(--highlight-deletion) */
+  color: #c02d2e;
+}
+
+.hljs-addition {
+  /* var(--highlight-addition) */
+  color: #2f6f44;
+}

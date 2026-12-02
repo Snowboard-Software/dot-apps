@@ -1,0 +1,827 @@
+/* ── Presentation baseline for Dot apps ──
+ *
+ * Quality floor for reveal.js decks (`.deck > .reveal > .slides > section`).
+ * Two tiers:
+ *  - Structural contract (deck box, slide flex layout, card blending, reveal
+ *    chrome): normal specificity + !important where reveal.js/card chrome
+ *    must be beaten. Authors should never need to re-author these.
+ *  - Type & anatomy classes (.eyebrow .dek .body .footer .cover .accent …):
+ *    wrapped in :where() so they have ZERO specificity — any author selector
+ *    overrides them.
+ * Colors come from the dashboard theme vars, so a deck with no author CSS at
+ * all still tracks light/dark and the workspace primary color.
+ */
+
+/* ── Inline source citations ──
+   Every `{{query.column}}` value renders as a .dot-cite — click opens the
+   SourceModal with the query that produced the number. The affordance is a
+   whisper: faint dotted underline, stronger on hover, gone in print. */
+.dot-app-scope .dot-cite {
+  cursor: pointer;
+  text-decoration: underline dotted 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 30%, transparent);
+  text-underline-offset: 3px;
+}
+
+.dot-app-scope .dot-cite:hover,
+.dot-app-scope .dot-cite:focus-visible {
+  text-decoration-color: color-mix(in srgb, currentColor 75%, transparent);
+}
+
+/* ── Structural contract ── */
+
+.dot-app-scope .deck {
+  position: relative;
+  height: min(82vh, calc(100dvh - 5rem));
+  background: hsl(var(--card, 0 0% 100%));
+  color: hsl(var(--foreground, 24 10% 10%));
+  border: 1px solid hsl(var(--border, 24 6% 90%));
+  border-radius: var(--dot-card-radius, 0.75rem);
+  overflow: hidden;
+}
+
+/* reveal.css pins literal colors on .reveal — track the deck's theme. */
+.dot-app-scope .deck .reveal {
+  height: 100%;
+  color: inherit;
+}
+
+/* reveal.css paints .reveal-viewport white (its themes normally override
+   it; we load none). The deck owns its surface — keep reveal transparent
+   so the themed background tracks light/dark. */
+.dot-app-scope .deck .reveal.reveal-viewport {
+  background: transparent;
+}
+
+.dot-app-scope .deck .reveal .slides {
+  text-align: left;
+}
+
+/* Reveal toggles section display itself; flex must win so the
+   eyebrow/headline/body/footer column layout holds. (Never pin `.slides
+   { top: 0 }` — reveal centers slides with top:50% + translate.) */
+.dot-app-scope .deck .reveal .slides > section {
+  display: flex !important;
+  flex-direction: column;
+  height: 100%;
+  box-sizing: border-box;
+  padding: clamp(1.6rem, 4.5vw, 3.4rem) clamp(1.8rem, 5.5vw, 4.5rem) clamp(1.2rem, 3vw, 2.4rem);
+}
+
+/* Cards blend into the slide: charts lose their chrome, KPIs become
+   left-ruled callouts. min-height:0 also neutralizes the dashboard chart
+   floor (min-height:32rem) that would clip slides on laptop screens. */
+.dot-app-scope .deck .dot-default-card:not(.dot-kpi-card) {
+  border: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+  min-height: 0 !important;
+}
+
+.dot-app-scope .deck .dot-kpi-card {
+  background: transparent !important;
+  border: none !important;
+  border-left: 2px solid hsl(var(--primary, 36 92% 47%)) !important;
+  border-radius: 0 !important;
+  padding: 0.35rem 0 0.35rem 1.1rem !important;
+  box-shadow: none !important;
+  min-height: 0 !important;
+}
+
+.dot-app-scope .deck .reveal .controls {
+  color: hsl(var(--primary, 36 92% 47%));
+}
+
+.dot-app-scope .deck .reveal .progress {
+  color: hsl(var(--primary, 36 92% 47%));
+  background: hsl(var(--muted, 30 10% 96%));
+  height: 3px;
+}
+
+/* ── Slide anatomy — zero specificity, authors override freely ── */
+
+:where(.dot-app-scope .deck .reveal section) .eyebrow {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: hsl(var(--primary, 36 92% 47%));
+  padding-bottom: 0.7rem;
+  border-bottom: 2px solid hsl(var(--primary, 36 92% 47%));
+  margin-bottom: 1.4rem;
+  align-self: flex-start;
+}
+
+/* Type rules carry real specificity (not :where) so they beat reveal.css's
+   own `.reveal h1 {…}` defaults. Authors override by matching the scope —
+   e.g. `.deck .reveal h1` — which ties on specificity and wins on order
+   (author styles mount after the bundle). */
+.dot-app-scope .deck .reveal h1 {
+  font-size: clamp(1.6rem, 3.2vw, 2.75rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  margin: 0 0 0.5rem;
+  text-transform: none;
+  color: inherit;
+}
+
+/* Pivot slides — the one or two beats the whole deck turns on. */
+.dot-app-scope .deck .reveal section.pivot h1 {
+  font-size: clamp(2rem, 4.2vw, 3.6rem);
+  letter-spacing: -0.035em;
+  line-height: 1.05;
+}
+
+.dot-app-scope .deck .reveal .dek {
+  font-size: clamp(0.95rem, 1.15vw, 1.1rem);
+  color: hsl(var(--muted-foreground, 24 5% 45%));
+  margin: 0 0 1.5rem;
+  max-width: 62ch;
+}
+
+:where(.dot-app-scope .deck .reveal section) .body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+:where(.dot-app-scope .deck .reveal section) .footer {
+  margin-top: 1.5rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid hsl(var(--border, 24 6% 90%));
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: hsl(var(--muted-foreground, 24 5% 45%));
+}
+
+/* One accented figure per slide, bound to the chart's emphasis color. */
+:where(.dot-app-scope .deck, .dot-app-scope .scrolly, .dot-app-scope .essay-hero, .dot-app-scope .essay-coda) .accent {
+  color: hsl(var(--primary, 36 92% 47%));
+}
+
+:where(.dot-app-scope .deck .reveal section.cover) {
+  justify-content: center;
+}
+
+.dot-app-scope .deck .reveal section.cover h1 {
+  font-size: clamp(2.4rem, 5.5vw, 4.2rem);
+  line-height: 1.03;
+  letter-spacing: -0.035em;
+  max-width: 20ch;
+  margin-bottom: 1rem;
+}
+
+.dot-app-scope .deck .reveal section.cover .dek {
+  font-size: clamp(1.05rem, 1.5vw, 1.3rem);
+  max-width: 55ch;
+}
+
+:where(.dot-app-scope .deck .reveal section.cover) .meta {
+  margin-top: 3rem;
+  font-size: 0.75rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: hsl(var(--muted-foreground, 24 5% 45%));
+}
+
+/* Pulsing marker for covers — the "alive" cue. */
+:where(.dot-app-scope .deck) .deck-pulse {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: hsl(var(--primary, 36 92% 47%));
+  box-shadow:
+    0 0 22px 6px hsl(var(--primary, 36 92% 47%) / 0.18),
+    0 0 60px 16px hsl(var(--primary, 36 92% 47%) / 0.12);
+  animation: dot-deck-pulse 3.4s ease-in-out infinite;
+  margin-bottom: 1.6rem;
+}
+
+@keyframes dot-deck-pulse {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+/* ── Scrollytelling archetype ("essay in scrolls") ──
+ *
+ * One sticky, evolving graphic on the left; full-viewport narrative steps on
+ * the right. The step JS engine (IntersectionObserver + scroll scrub) lives
+ * in the authored app; this baseline owns the layout so it can't be
+ * mis-authored. Markup contract:
+ *   <div class="scrolly">
+ *     <div class="scrolly-graphic"><svg/></div>
+ *     <div class="scrolly-steps"> <div class="step">…<div class="copy">…</div></div> … </div>
+ *   </div>
+ */
+
+.dot-app-scope .scrolly {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  column-gap: 3vw;
+}
+
+.dot-app-scope .scrolly .scrolly-graphic {
+  position: sticky;
+  top: 3.5rem;
+  align-self: start;
+  height: calc(100dvh - 5rem);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.dot-app-scope .scrolly .scrolly-graphic svg {
+  width: 100%;
+  height: auto;
+  max-height: 100%;
+  display: block;
+}
+
+.dot-app-scope .scrolly .step {
+  min-height: 92vh;
+  display: flex;
+  align-items: center;
+}
+
+/* Inactive steps stay readable as a faint table of contents. */
+.dot-app-scope .scrolly .step .copy {
+  max-width: 46ch;
+  opacity: 0.25;
+  transform: translateY(10px);
+  transition:
+    opacity 0.5s ease,
+    transform 0.5s ease;
+}
+
+.dot-app-scope .scrolly .step.is-active .copy {
+  opacity: 1;
+  transform: none;
+}
+
+.dot-app-scope :is(.scrolly, .essay-hero, .essay-coda) .kicker {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: hsl(var(--primary, 36 92% 47%));
+  margin: 0 0 0.8rem;
+}
+
+/* Real specificity (not :where) so the dashboard's generic h2/p defaults
+   can't shrink the narrative type. Override by matching the scope. */
+.dot-app-scope .scrolly .copy h2 {
+  font-size: clamp(1.4rem, 2.3vw, 2.1rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.12;
+  margin: 0 0 0.6rem;
+  color: inherit;
+}
+
+.dot-app-scope .scrolly .copy p {
+  font-size: clamp(0.95rem, 1.05vw, 1.05rem);
+  line-height: 1.55;
+  margin: 0.6rem 0 0;
+  color: inherit;
+}
+
+/* Full-viewport opening and closing beats around the scrolly grid. */
+:where(.dot-app-scope) .essay-hero {
+  min-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.4rem;
+}
+
+.dot-app-scope section.essay-hero h1 {
+  font-size: clamp(2.6rem, 7vw, 5.5rem);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 0.98;
+  margin: 0;
+  color: inherit;
+}
+
+.dot-app-scope section.essay-hero .dek {
+  margin-top: 1.2rem;
+  max-width: 58ch;
+  font-size: clamp(1rem, 1.5vw, 1.3rem);
+  color: hsl(var(--muted-foreground, 24 5% 45%));
+}
+
+:where(.dot-app-scope .essay-hero) .scroll-cue {
+  margin-top: 4rem;
+  font-size: 0.7rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: hsl(var(--muted-foreground, 24 5% 45%));
+  animation: dot-scroll-bob 2s ease-in-out infinite;
+}
+
+@keyframes dot-scroll-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.5;
+  }
+  50% {
+    transform: translateY(8px);
+    opacity: 1;
+  }
+}
+
+:where(.dot-app-scope) .essay-coda {
+  min-height: 60vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.dot-app-scope section.essay-coda h2 {
+  font-size: clamp(1.8rem, 4.5vw, 3.4rem);
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  margin: 0;
+  color: inherit;
+}
+
+@media (max-width: 760px) {
+  .dot-app-scope .scrolly {
+    display: block;
+  }
+
+  /* Graphic pins as a header band; copy scrolls beneath it. */
+  .dot-app-scope .scrolly .scrolly-graphic {
+    height: 44vh;
+    top: 3rem;
+    z-index: 5;
+    background: hsl(var(--background, 0 0% 100%));
+    border-bottom: 1px solid hsl(var(--border, 24 6% 90%));
+  }
+
+  .dot-app-scope .scrolly .step {
+    min-height: 72vh;
+    align-items: flex-start;
+    padding-top: 8vh;
+  }
+}
+
+@media (max-width: 640px) {
+  .dot-app-scope .deck .reveal .slides > section {
+    padding: 1.4rem 1.2rem 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot-app-scope .deck *,
+  .dot-app-scope .deck-pulse,
+  .dot-app-scope .essay-hero .scroll-cue {
+    animation: none !important;
+    transition-duration: 0.01s !important;
+  }
+
+  .dot-app-scope .scrolly .step .copy {
+    transition: opacity 0.2s linear !important;
+    transform: none !important;
+  }
+}
+
+/* ── Print / Save-as-PDF: page-break-aware output ──────────────────────
+   Makes ⌘P (and server-side printToPDF) paginate cleanly: data blocks
+   never split across pages, headings never orphan from their section,
+   and tinted surfaces (heatmaps, washes) keep their backgrounds. */
+@page {
+  margin: 16mm 14mm;
+}
+
+@media print {
+  /* The SPA shell pins body to 100vh with hidden overflow — that clips
+     print to a single page. Restore document flow so every page prints. */
+  html,
+  body,
+  #app,
+  #app > * {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
+  /* The fixed embed footer is hidden below; its screen-only reservation
+     must disappear too, or invisible browser chrome adds a printed page. */
+  .dot-embed {
+    padding-bottom: 0 !important;
+  }
+
+  .dot-app-scope {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  /* The report centers at ~1080px for screen. On paper, let the page box
+     own the width so the browser renders at full size instead of
+     shrink-to-fitting the widest element down to tiny text. */
+  .dot-app-scope .report {
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  /* Two-up pairs are too tight on a portrait page — stack them. */
+  .dot-app-scope .report .duo {
+    grid-template-columns: 1fr !important;
+  }
+
+  .dot-app-scope .dot-card,
+  .dot-app-scope .dot-default-card,
+  .dot-app-scope .chart-card,
+  .dot-app-scope .finding,
+  .dot-app-scope .stat-band,
+  .dot-app-scope .callout,
+  .dot-app-scope .kpis,
+  .dot-app-scope .duo,
+  .dot-app-scope table,
+  .dot-app-scope figure,
+  .dot-app-scope .heatmap,
+  .dot-app-scope .sec-sub {
+    break-inside: avoid;
+  }
+
+  /* Tall facet groups need normal block fragmentation in Chromium print.
+     Keeping the nested flex card together can produce a border-only page. */
+  .dot-app-scope .dot-default-card:has(.dot-facets),
+  .dot-app-scope .dot-card:has(.dot-facets),
+  .dot-app-scope .dot-card-content:has(.dot-facets),
+  .dot-app-scope .dot-chart-bleed:has(.dot-facets) {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    break-inside: auto;
+  }
+  .dot-app-scope .dot-default-card:has(.dot-facets) {
+    break-before: page;
+  }
+  .dot-app-scope .dot-facet-grid {
+    display: block !important;
+    break-inside: auto;
+    /* Each line is a complete panel row; keeping two lines together would
+       strand the heading on a blank page when two rows exceed its remainder. */
+    orphans: 1;
+    widows: 1;
+  }
+  .dot-app-scope .dot-facet-panel {
+    display: inline-block;
+    width: calc(100% / var(--facet-columns, 2) - 16px);
+    margin: 0 12px 16px 0;
+    vertical-align: top;
+    break-before: auto !important;
+    break-after: auto !important;
+    break-inside: avoid;
+  }
+
+  /* Dashboard card grids: Chrome's print engine mis-fragments CSS grid AND
+     flexbox across page breaks — a tall card's content paints over the next
+     row and the block after the grid overlaps it (the reported overlap).
+     Inline-block is the one multi-column layout Chrome paginates reliably
+     (line-box fragmentation), so grids drop to block flow and multi-column
+     ones lay cards out inline-block 2-up — dense, but each card stays whole.
+     The 2-up is gated on `sm:grid-cols-2` (the token every 2-to-6 column
+     content grid carries) so a single-column grid (`cols=1`: a wide trend
+     chart or full-width table) stays full width instead of stranding at
+     48.5% with half the page blank and the table clipped. */
+  .dot-app-scope [class*='grid-cols']:has(> .dot-default-card:not(.dot-kpi-card)) {
+    display: block !important;
+    /* Each line is a whole row of cards. The default of two lines on either side of a break
+       would keep a two-row grid from breaking between its rows, moving it, and the heading
+       above it, to the next page. */
+    orphans: 1;
+    widows: 1;
+  }
+  .dot-app-scope [class*='sm:grid-cols-2'] > .dot-default-card:not(.dot-kpi-card) {
+    display: inline-block !important;
+    width: 48.5% !important;
+    vertical-align: top;
+    margin: 0 0 14px !important;
+    break-inside: avoid;
+  }
+  .dot-app-scope [class*='sm:grid-cols-2'] > .dot-default-card:not(.dot-kpi-card):nth-child(odd) {
+    margin-right: 2.5% !important;
+  }
+  /* A multi-panel chart must remain fragmentable even inside a two-up grid.
+     Beat the generic inline-block card rule above at the same specificity. */
+  .dot-app-scope [class*='sm:grid-cols-2'] > .dot-default-card:has(.dot-facets) {
+    display: block !important;
+    width: 100% !important;
+    break-inside: auto;
+  }
+
+  /* Native heatmaps print as row-fragmentable matrices. Release every card
+     wrapper: an oversized flex item otherwise creates blank pages before it. */
+  .dot-app-scope :is(.dot-default-card, .dot-card, .dot-card-content, .dot-chart-bleed):has(.dot-heatmap-paged),
+  .dot-app-scope [class*='sm:grid-cols-2'] > .dot-default-card:has(.dot-heatmap-paged) {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    break-inside: auto;
+  }
+  .dot-app-scope table.dot-heat-print {
+    break-inside: auto;
+  }
+  .dot-app-scope table.dot-heat-print--compact {
+    break-inside: avoid;
+  }
+  /* The export adds its live link after the app body. A compact cohort can
+     fit its title, matrix and notes on one page; a 40px link margin alone
+     must not strand that link on an otherwise empty second page. */
+  :is(.report, .dot-app-body):has(.dot-heat-print--compact) > .dot-pdf-origin {
+    margin: 4px 0 0 !important;
+    padding-top: 0 !important;
+    break-inside: avoid;
+  }
+  .dot-app-body:has(.dot-heat-print--compact) {
+    /* The PDF page margin already reserves vertical space. Duplicate screen
+       body padding must not strand the final live link on its own page. */
+    padding-block: 0 !important;
+  }
+
+  /* Hide interactive table chrome in print but keep the "1–10 of 50" row
+     count, so a table showing only its first 10 rows is never read as the
+     complete table. */
+  .dot-app-scope .dot-table-controls button:not(.dt-range),
+  .dot-app-scope .dot-table-controls .download-dropdown,
+  .dot-app-scope .dot-table-controls .dt-rows-per-page,
+  .dot-app-scope .dot-table-controls .dt-viz-toggle,
+  .dot-app-scope .dot-table-controls .dt-range svg {
+    display: none !important;
+  }
+
+  /* A native table longer than a page continues onto the next one, its header
+     repeated, instead of being pushed whole onto a fresh page and clipped. The
+     card and its wrappers let go of their height and flex layout for it, and a
+     two-up grid gives it the full width. */
+  .dot-app-scope :is(.dot-default-card, .dot-card, .dot-card-content, .dot-table-bleed):has(.dot-ntable--paged) {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    break-inside: auto !important;
+  }
+  .dot-app-scope [class*='sm:grid-cols-2'] > .dot-default-card:has(.dot-ntable--paged) {
+    display: block !important;
+    width: 100% !important;
+    margin-right: 0 !important;
+  }
+  .dot-app-scope .dot-ntable--paged table {
+    break-inside: auto;
+  }
+
+  /* Tabbed dashboards: a PDF that showed only the active tab would silently
+     drop the others. Reveal every (non-lazy) panel stacked, each headed by
+     its tab name; the print-media-then-resize in render_app_pdf reflows the
+     charts that were hidden. Hide the interactive tab pills. */
+  .dot-app-scope [role='tablist'] {
+    display: none !important;
+  }
+  .dot-app-scope .dot-tab-panel {
+    display: block !important;
+    margin-top: 18px;
+  }
+  .dot-app-scope .dot-tab-panel[data-tab-label]::before {
+    content: attr(data-tab-label);
+    display: block;
+    margin: 0 0 10px;
+    font-weight: 600;
+    font-size: 1.05rem;
+    break-after: avoid;
+  }
+
+  /* Decks (reveal.js) → one slide per page. The deck shell clips to ~82vh
+     with overflow:hidden and reveal absolutely-positions every slide on top
+     of the first — together they collapse the whole deck to one overlapping
+     page. Release the clip and drop reveal's centering transform so the slides
+     flow. Each slide is then pinned to one landscape page (fixed height, not
+     min-height: a tall chart growing past the page would otherwise spill its
+     footer onto a blank page). The print-media-then-resize in render_app_pdf
+     reflows each slide's chart to that bounded height. */
+  .dot-app-scope .deck,
+  .dot-app-scope .deck .reveal,
+  .dot-app-scope .deck .reveal .slides {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    position: static !important;
+    transform: none !important;
+    inset: auto !important;
+    zoom: 1 !important;
+  }
+  /* Strip the deck shell's frame so it can't draw a box spanning every page. */
+  .dot-app-scope .deck {
+    border: none !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+  }
+  .dot-app-scope .deck .reveal .slides > section {
+    display: flex !important;
+    position: relative !important;
+    transform: none !important;
+    inset: auto !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    height: 165mm !important;
+    overflow: hidden;
+    break-inside: avoid;
+    break-after: page;
+    page-break-after: always;
+  }
+  .dot-app-scope .deck .reveal .slides > section:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+  /* A slide that pairs a chart with other content (bullets, footer) drew the
+     chart at the taller render-viewport slide height, so it overflowed onto
+     the content below. Bound the chart to its flex slot so the resize re-fits
+     it and the siblings keep their space. */
+  .dot-app-scope .deck .reveal .slides > section .body {
+    min-height: 0 !important;
+    overflow: hidden;
+  }
+  .dot-app-scope .deck .reveal .slides > section .body .dot-default-card {
+    height: 100% !important;
+    min-height: 0 !important;
+  }
+  /* Reveal's chrome, slide backgrounds, and speaker notes (which reveal.css
+     un-hides in print for handouts) only add blank or duplicate pages. */
+  .dot-app-scope .deck .reveal .controls,
+  .dot-app-scope .deck .reveal .progress,
+  .dot-app-scope .deck .reveal .backgrounds,
+  .dot-app-scope .deck .reveal .slide-number,
+  .dot-app-scope .deck .reveal .speaker-notes,
+  .dot-app-scope .deck .reveal .pause-overlay,
+  .dot-app-scope .deck .reveal .aria-status,
+  .dot-app-scope .deck .reveal .playback,
+  .dot-app-scope .deck .reveal aside.notes {
+    display: none !important;
+  }
+  /* Every fragment build-step is visible on paper. */
+  .dot-app-scope .deck .reveal .fragment {
+    opacity: 1 !important;
+    visibility: visible !important;
+    transform: none !important;
+  }
+
+  /* Scrollytelling → a readable static essay. On screen the steps are
+     viewport-tall and every step but the scroll-active one is dimmed to 25%,
+     while the graphic is sticky — none of which survives onto paper, where
+     each non-active step would otherwise print as a faint, page-tall ghost.
+     Stack the columns, collapse the steps to their natural height at full
+     opacity, and let the (formerly sticky) graphic sit inline as a banner
+     above the narrative it introduces. */
+  .dot-app-scope .scrolly {
+    display: block !important;
+  }
+  .dot-app-scope .scrolly .scrolly-graphic {
+    position: static !important;
+    height: auto !important;
+    max-height: 110mm !important;
+    border-bottom: none !important;
+    margin-bottom: 10mm;
+    break-inside: avoid;
+  }
+  .dot-app-scope .scrolly .step {
+    min-height: 0 !important;
+    display: block !important;
+    padding-top: 0 !important;
+    margin-bottom: 8mm;
+    break-inside: avoid;
+  }
+  .dot-app-scope .scrolly .step .copy {
+    opacity: 1 !important;
+    transform: none !important;
+    max-width: none !important;
+  }
+  /* Hero/coda reserve ~88vh for full-bleed screen drama; on paper that is a
+     near-empty page. Size them to content and drop the animated scroll cue. */
+  .dot-app-scope .essay-hero,
+  .dot-app-scope .essay-coda {
+    min-height: 0 !important;
+    padding: 14mm 0 !important;
+  }
+  .dot-app-scope .essay-hero .scroll-cue {
+    display: none !important;
+  }
+
+  /* A heatmap's title/legend row stays with its grid */
+  .dot-app-scope .heatmap-head {
+    break-after: avoid;
+  }
+
+  .dot-app-scope h1,
+  .dot-app-scope h2,
+  .dot-app-scope h3,
+  .dot-app-scope .sec-head,
+  .dot-app-scope .sec-sub {
+    break-after: avoid;
+  }
+
+  /* Reports paginate by section: the masthead + findings become the cover
+     page and every numbered section opens fresh. Without this, tall
+     avoid-blocks punch unpredictable half-page holes mid-section and
+     section headings strand at page bottoms. The FIRST section flows
+     naturally instead — when the findings ledger spills past the cover
+     page, section 01 fills that page rather than stranding one finding
+     alone above a forced break. The short-cover case self-corrects: the
+     sec-head/sec-sub break-after chain moves the heading to a fresh page
+     whenever the section's first block doesn't fit, so the first section
+     only ever shares the cover when there is genuine room for it. */
+  .dot-app-scope .report section {
+    break-before: page;
+  }
+
+  .dot-app-scope .report section:first-of-type {
+    break-before: auto;
+  }
+
+  /* Never strand 1-2 lines of a paragraph across a page break */
+  .dot-app-scope p {
+    orphans: 3;
+    widows: 3;
+  }
+
+  /* Authored heatmaps that pin a min-height with stretched cells make
+     aspect-ratio derive WIDTH from height — wider than the print column,
+     so the grid clips at the page edge. Let width drive again on paper. */
+  .dot-app-scope .heatmap {
+    min-height: 0 !important;
+    align-items: start !important;
+  }
+
+  /* Inline source citations read as plain numbers on paper */
+  .dot-app-scope .dot-cite {
+    text-decoration: none;
+  }
+
+  /* Interactive chrome has no place on paper */
+  .dot-app-scope .dot-chart-frame-tools {
+    display: none !important;
+  }
+  .dot-app-scope .dot-card-pane-tabs,
+  .dot-present-hide,
+  .dot-embed-footer,
+  body:has(.dot-present-root) aside,
+  body:has(.dot-present-root) header.fixed {
+    display: none !important;
+  }
+  /* ...and neither has the room kept for the fixed footer: a report ending
+     within 40px of a page edge printed one blank page more. */
+  .dot-embed {
+    padding-bottom: 0 !important;
+  }
+}
+
+/* Card highlight when lineage sends you back to it ("show it on the dashboard"):
+   one gold ring, held while the smooth scroll lands, then faded. Opacity only, so
+   it also plays under reduced motion. Its length is FLASH_MS in @/utils/motion. */
+.dot-card-flash {
+  position: relative;
+  border-radius: inherit;
+}
+.dot-card-flash::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 0 3px rgb(232 150 10 / 0.9);
+  animation: dot-card-flash 1800ms var(--ease-out) forwards;
+}
+@keyframes dot-card-flash {
+  0%,
+  45% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}

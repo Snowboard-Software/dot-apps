@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: astral-sh/setup-uv@v5
+      - name: Install malloy-engine dependencies
+        working-directory: packages/malloy-engine
+        run: npm ci
+      - name: Install dot-apps (Python 3.12)
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python -e ".[dev]"
+      - name: Run pytest suite
+        run: .venv/bin/pytest -vv
+      - name: Validate example apps (SQL EXPLAIN + Malloy compile + Python AST)
+        run: .venv/bin/dot-app validate ./examples
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Install & test @getdot/app-components
+        working-directory: packages/components
+        run: |
+          bun install --frozen-lockfile || bun install
+          bun run test:unit
+          bun run build
+          bun run build:lib
