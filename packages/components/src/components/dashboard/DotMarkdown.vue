@@ -2,7 +2,7 @@
   <div
     class="dot-markdown"
     :class="node.attrs?.class"
-    :style="node.attrs?.style"
+    :style="resolvedStyle"
     data-dot-tag="md"
     @click="onProseClick"
   >
@@ -28,6 +28,8 @@
   import { segmentText, queryBodyByName, queryMetaByName } from '@/utils/appLineage'
   import { useLineage } from '@/components/lineage/useLineage'
   import { APP_CONTEXT_KEY } from '@/composables/appContext'
+  import { getApiBaseUrl } from '@/axiosInstance'
+  import { resolveAssetUrlContext, rewriteCssAssetUrls, rewriteRelativeAssetUrl } from '@/utils/appAssetUrl'
 
   // Strictly html: false for XSS safety — raw HTML tags in markdown prose are always escaped.
   const md = new MarkdownIt({
@@ -36,17 +38,76 @@
     typographer: true,
   })
 
-  // Open external http(s) links safely in a new tab.
+  const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
+  const ALLOWED_SCHEME_RE = /^(?:https?:\/\/|mailto:)/i
+  const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,[A-Za-z0-9+/]+=*$/i
+  const SCHEME_PREFIX_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/
+
+  /**
+   * Strict URL validation applied to final Markdown `href` and `src` values
+   * after citation substitution and normalization.
+   *
+   * Allows:
+   * - `#fragment`
+   * - relative paths without a scheme (excluding protocol-relative `//` or `\\`)
+   * - `http://`, `https://`, `mailto:`
+   * - safe raster `data:image/(png|jpeg|jpg|gif|webp|avif);base64,...`
+   *
+   * Rejects `file:`, `javascript:`, `vbscript:`, `data:text/html`, `data:image/svg+xml`,
+   * protocol-relative URLs, unknown schemes, and ASCII control characters.
+   */
+  export function isSafeMarkdownUrl(rawUrl) {
+    if (typeof rawUrl !== 'string') return false
+    if (CONTROL_CHAR_RE.test(rawUrl)) return false
+    const trimmed = rawUrl.trim()
+    if (!trimmed) return false
+    if (/^[\\/]{2}/.test(trimmed)) return false
+    if (trimmed.startsWith('#')) return true
+    if (SCHEME_PREFIX_RE.test(trimmed)) {
+      if (ALLOWED_SCHEME_RE.test(trimmed)) return md.validateLink(trimmed)
+      if (SAFE_DATA_IMAGE_RE.test(trimmed)) return true
+      return false
+    }
+    const firstSegment = trimmed.split(/[/?#]/, 1)[0]
+    if (firstSegment.includes(':')) return false
+    return md.validateLink(trimmed)
+  }
+
+  // Open external http(s) links safely in a new tab and rewrite relative `assets/...` links.
   const defaultLinkOpen =
     md.renderer.rules.link_open || ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
 
   md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
-    const href = tokens[idx].attrGet('href') || ''
+    const rawHref = tokens[idx].attrGet('href') || ''
+    const href = env?.assetCtx ? rewriteRelativeAssetUrl(rawHref, env.assetCtx) : rawHref
+    if (!isSafeMarkdownUrl(href)) {
+      return ''
+    }
+    if (href !== rawHref) {
+      tokens[idx].attrSet('href', href)
+    }
     if (/^https?:\/\//i.test(href)) {
       tokens[idx].attrSet('target', '_blank')
       tokens[idx].attrSet('rel', 'noopener noreferrer')
     }
     return defaultLinkOpen(tokens, idx, options, env, self)
+  }
+
+  const defaultImageRule =
+    md.renderer.rules.image || ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
+
+  md.renderer.rules.image = (tokens, idx, options, env, self) => {
+    const token = tokens[idx]
+    const rawSrc = token.attrGet('src') || ''
+    const src = env?.assetCtx ? rewriteRelativeAssetUrl(rawSrc, env.assetCtx) : rawSrc
+    if (token.meta?.unsafeSrc || !isSafeMarkdownUrl(src)) {
+      const alt = self.renderInlineAsText(token.children || [], options, env)
+      return alt ? escapeHtml(alt) : ''
+    }
+    if (src !== rawSrc) {
+      token.attrSet('src', src)
+    }
+    return defaultImageRule(tokens, idx, options, env, self)
   }
 
   function escapeHtml(str) {
@@ -56,6 +117,169 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;')
+  }
+
+  function replacePlaceholdersPlain(str, citeMap, citePattern) {
+    if (!str || !citeMap || !citePattern) return str
+    const re = new RegExp(citePattern, 'g')
+    return String(str).replace(re, match => {
+      const seg = citeMap.get(match)
+      return seg ? seg.text : match
+    })
+  }
+
+  function processTokensForCitations(tokens, Token, citeMap, citePattern, plainOnly = false) {
+    if (!Array.isArray(tokens)) return tokens
+    const out = []
+    for (const token of tokens) {
+      // Resolve citation placeholders inside all HTML attributes (href, src, title, alt, …)
+      // as plain text; markdown-it's renderAttrs HTML-escapes every attribute value safely.
+      if (Array.isArray(token.attrs)) {
+        for (const attr of token.attrs) {
+          if (typeof attr[1] === 'string') {
+            const original = attr[1]
+            const resolved = replacePlaceholdersPlain(original, citeMap, citePattern)
+            if (resolved !== original && (attr[0] === 'href' || attr[0] === 'src')) {
+              if (CONTROL_CHAR_RE.test(resolved)) {
+                // Keep control chars intact so sanitizeUrlsInTokens rejects the URL explicitly.
+                attr[1] = resolved
+              } else {
+                const trimmed = resolved.trim()
+                attr[1] = trimmed ? md.normalizeLink(trimmed) : ''
+              }
+            } else {
+              attr[1] = resolved
+            }
+          }
+        }
+      }
+
+      // Image children become the `alt` attribute via renderInlineAsText — never emit HTML buttons.
+      if (token.type === 'image') {
+        if (Array.isArray(token.children)) {
+          token.children = processTokensForCitations(token.children, Token, citeMap, citePattern, true)
+        }
+        out.push(token)
+        continue
+      }
+
+      if (Array.isArray(token.children)) {
+        token.children = processTokensForCitations(token.children, Token, citeMap, citePattern, plainOnly)
+      }
+
+      if (token.type === 'code_inline' || token.type === 'code_block' || token.type === 'fence') {
+        token.content = replacePlaceholdersPlain(token.content, citeMap, citePattern)
+        out.push(token)
+        continue
+      }
+
+      if (token.type === 'text' && typeof token.content === 'string') {
+        if (plainOnly) {
+          token.content = replacePlaceholdersPlain(token.content, citeMap, citePattern)
+          out.push(token)
+          continue
+        }
+        const re = new RegExp(citePattern, 'g')
+        let last = 0
+        let m
+        let matched = false
+        while ((m = re.exec(token.content)) !== null) {
+          const seg = citeMap.get(m[0])
+          if (!seg) continue
+          matched = true
+          if (m.index > last) {
+            const textTok = new Token('text', '', 0)
+            textTok.content = token.content.slice(last, m.index)
+            out.push(textTok)
+          }
+          const citeTok = new Token('dot_cite', 'button', 0)
+          citeTok.content = seg.text
+          citeTok.meta = seg
+          out.push(citeTok)
+          last = m.index + m[0].length
+        }
+        if (!matched) {
+          out.push(token)
+        } else if (last < token.content.length) {
+          const tailTok = new Token('text', '', 0)
+          tailTok.content = token.content.slice(last)
+          out.push(tailTok)
+        }
+        continue
+      }
+
+      out.push(token)
+    }
+    return out
+  }
+
+  /**
+   * Revalidate final normalized `href` and `src` attributes after citation
+   * substitution. Strips unsafe `<a>` wrappers (preserving inner link text) and
+   * strips unsafe image `src` attributes so blocked images render inert alt text.
+   */
+  function sanitizeUrlsInTokens(tokens) {
+    if (!Array.isArray(tokens)) return tokens
+    const out = []
+    const linkDropStack = []
+    for (const token of tokens) {
+      if (Array.isArray(token.children)) {
+        token.children = sanitizeUrlsInTokens(token.children)
+      }
+      if (token.type === 'link_open') {
+        const href = token.attrGet('href') || ''
+        if (!isSafeMarkdownUrl(href)) {
+          linkDropStack.push(true)
+          continue
+        }
+        linkDropStack.push(false)
+        out.push(token)
+        continue
+      }
+      if (token.type === 'link_close') {
+        const shouldDrop = linkDropStack.pop()
+        if (shouldDrop) continue
+        out.push(token)
+        continue
+      }
+      if (token.type === 'image') {
+        const src = token.attrGet('src') || ''
+        if (!isSafeMarkdownUrl(src)) {
+          token.meta = { ...(token.meta || {}), unsafeSrc: true }
+          if (Array.isArray(token.attrs)) {
+            token.attrs = token.attrs.filter(([name]) => name !== 'src')
+          }
+        }
+        out.push(token)
+        continue
+      }
+      out.push(token)
+    }
+    return out
+  }
+
+  md.core.ruler.push('dot_citations', state => {
+    const citeMap = state.env?.citeMap
+    const citePattern = state.env?.citePattern
+    if (!citeMap || !citeMap.size || !citePattern) return
+    state.tokens = processTokensForCitations(state.tokens, state.Token, citeMap, citePattern, false)
+  })
+
+  md.core.ruler.push('dot_sanitize_urls', state => {
+    state.tokens = sanitizeUrlsInTokens(state.tokens)
+  })
+
+  md.renderer.rules.dot_cite = (tokens, idx, _options, env) => {
+    const seg = tokens[idx].meta
+    if (!seg?.cite) return escapeHtml(tokens[idx].content || '')
+    const isOutdated = env?.isOutdated?.(seg.cite.q)
+    const cls = isOutdated ? 'dot-cite dot-cite--outdated' : 'dot-cite'
+    return (
+      `<button type="button" class="${cls}" ` +
+      `data-cite-q="${escapeHtml(seg.cite.q)}" ` +
+      `data-cite-col="${escapeHtml(seg.cite.col)}">` +
+      `${escapeHtml(seg.text)}</button>`
+    )
   }
 
   /** Strip common leading indentation so indented <md> blocks in .app files render as prose, not code blocks. */
@@ -115,6 +339,12 @@
       rawMarkdown() {
         return dedentMarkdown(extractRawMarkdown(this.node))
       },
+      assetUrlContext() {
+        return resolveAssetUrlContext(this.appContext, getApiBaseUrl() ?? '')
+      },
+      resolvedStyle() {
+        return rewriteCssAssetUrls(this.node.attrs?.style, this.assetUrlContext)
+      },
       renderedHtml() {
         const src = this.rawMarkdown
         if (!src) return ''
@@ -124,30 +354,25 @@
         let prefix = 'DOTCITE'
         while (src.includes(prefix)) prefix += 'X'
 
-        const tokens = []
+        const citeMap = new Map()
         let composed = ''
         for (const seg of segments) {
           if (seg.cite) {
-            const placeholder = `${prefix}${tokens.length}END`
-            tokens.push({ placeholder, seg })
+            const placeholder = `${prefix}${citeMap.size}END`
+            citeMap.set(placeholder, seg)
             composed += placeholder
           } else {
             composed += seg.text
           }
         }
 
-        let html = md.render(composed)
-        for (const { placeholder, seg } of tokens) {
-          const isOutdated = this.outdated(seg.cite.q)
-          const cls = isOutdated ? 'dot-cite dot-cite--outdated' : 'dot-cite'
-          const btnHtml =
-            `<button type="button" class="${cls}" ` +
-            `data-cite-q="${escapeHtml(seg.cite.q)}" ` +
-            `data-cite-col="${escapeHtml(seg.cite.col)}">` +
-            `${escapeHtml(seg.text)}</button>`
-          html = html.split(placeholder).join(btnHtml)
-        }
-        return html
+        const citePattern = citeMap.size ? `${prefix}\\d+END` : null
+        return md.render(composed, {
+          assetCtx: this.assetUrlContext,
+          citeMap,
+          citePattern,
+          isOutdated: name => this.outdated(name),
+        })
       },
     },
     methods: {

@@ -3,7 +3,7 @@
     v-if="isActionButton"
     v-bind="actionButtonAttrs"
     :class="['dot-action-btn', layoutClasses, { 'dot-action-btn--running': actionRunning }]"
-    :disabled="actionRunning || Boolean(node.attrs?.disabled)"
+    :disabled="isActionDisabled"
     :aria-busy="actionRunning"
     @click="handleActionClick"
   >
@@ -217,6 +217,12 @@
   import { useGlobalStore } from '@/stores/globalStore'
   import { APP_CONTEXT_KEY } from '@/composables/appContext'
   import { getApiBaseUrl } from '@/axiosInstance'
+  import {
+    encodeAppPath,
+    resolveAssetUrlContext,
+    rewriteCssAssetUrls,
+    rewriteElementAssetAttrs,
+  } from '@/utils/appAssetUrl'
   import { buildCardTintStyle, mergeCardStyle } from '@/utils/cardTint'
   import { nodeSelectionAttrs } from '@/utils/dashboardSelection'
   import { queryBodyByName, queryMetaByName } from '@/utils/appLineage'
@@ -233,6 +239,7 @@
   import { APP_LAYOUT_EDITOR, CARD_EDIT } from './layout/editorKey'
   import { gridColumns, isEditableText } from '@/utils/appLayout'
   import { ensureAppUtilitiesLoaded } from '@/composables/useAppUtilities'
+  import { isStaticBundleMode } from '@/utils/staticBundle'
   import './presentation.css'
 
   // Lazy-load DotChartCard to keep Plotly.js (4.5MB) out of the critical path.
@@ -278,6 +285,16 @@
   function canonicalTag(node) {
     const tag = node?.tag || 'div'
     return LEGACY_TAG_ALIASES[tag] || tag
+  }
+
+  // HTML boolean `disabled` parses to `""` (empty string) in the AST; test key
+  // presence and only treat explicit `false` / `"false"` as enabled.
+  function isDisabledAttr(attrs) {
+    return (
+      Object.prototype.hasOwnProperty.call(attrs || {}, 'disabled') &&
+      attrs.disabled !== false &&
+      attrs.disabled !== 'false'
+    )
   }
 
   // Tailwind JIT needs literal class names. Chart cards need full width to
@@ -437,11 +454,20 @@
       isActionButton() {
         return this.tagName === 'button' && Boolean(this.node.attrs?.action)
       },
+      isStaticMode() {
+        return Boolean(this.appContext?.staticMode || isStaticBundleMode())
+      },
+      isActionDisabled() {
+        return this.actionRunning || this.isStaticMode || isDisabledAttr(this.node.attrs)
+      },
       actionButtonAttrs() {
         const attrs = { ...this.passthroughAttrs }
         delete attrs.action
         delete attrs.disabled
         if (!attrs.type) attrs.type = 'button'
+        if (this.isStaticMode && !attrs.title) {
+          attrs.title = 'Unavailable in static snapshot'
+        }
         return attrs
       },
       isCustomComponent() {
@@ -527,6 +553,9 @@
         const lifted = drag?.id === this.node.id || held?.lifted === this.node.id ? 'dot-layout-lifted' : ''
         return `${this.spanClass} dot-layout-card ${lifted}`.replace(/\s+/g, ' ').trim()
       },
+      assetUrlContext() {
+        return resolveAssetUrlContext(this.appContext, getApiBaseUrl() ?? '')
+      },
       passthroughAttrs() {
         const attrs = { ...(this.node.attrs || {}) }
         // The server-side parser lowercases attribute names, but SVG attrs
@@ -546,6 +575,10 @@
         // Layout/source attrs aren't valid HTML attrs — drop to silence warnings.
         delete attrs.cols
         delete attrs.source
+        // Rewrite relative `assets/...` / `./assets/...` references on live apps
+        // (img/source/video/audio `src`, `a`/`image` `href`, `poster`, `srcset`,
+        // and inline `style` `url(...)`). Skipped in static bundle mode.
+        rewriteElementAssetAttrs(attrs, this.assetUrlContext)
         // Selection metadata — only on text-bearing leaves (headings, paragraphs),
         // not layout scaffolding (grid/row/kpis), so selection stays meaningful.
         if (this.node.text) Object.assign(attrs, nodeSelectionAttrs(this.node))
@@ -600,7 +633,8 @@
       },
       cardStyle() {
         const tint = buildCardTintStyle(this.node.attrs?.color, this.isDarkMode)
-        const style = mergeCardStyle(this.node.attrs?.style, tint)
+        const rawStyle = rewriteCssAssetUrls(this.node.attrs?.style, this.assetUrlContext)
+        const style = mergeCardStyle(rawStyle, tint)
         return this.aloneWidth ? { ...style, width: this.aloneWidth } : style
       },
       /** A card on the page itself being pulled narrower (or just pulled, until the saved
@@ -615,9 +649,9 @@
     methods: {
       async handleActionClick() {
         const actionName = this.node.attrs?.action
-        if (!actionName || this.actionRunning) return
-        const appId = this.appContext?.appId
-        const rawBase = this.appContext?.baseUrl ?? getApiBaseUrl() ?? ''
+        if (!actionName || this.actionRunning || this.isStaticMode || isDisabledAttr(this.node.attrs)) return
+        const appId = this.appContext?.appId || this.appContext?.activeAppId
+        const rawBase = this.appContext?.apiBase ?? this.appContext?.baseUrl ?? getApiBaseUrl() ?? ''
         const baseUrl = String(rawBase).replace(/\/+$/, '')
         if (!appId) {
           this.globalStore?.notify?.error('Action button requires an active app context.')
@@ -625,7 +659,7 @@
         }
         this.actionRunning = true
         try {
-          const encodedAppId = String(appId).split('/').map(encodeURIComponent).join('/')
+          const encodedAppId = encodeAppPath(appId)
           const res = await fetch(
             `${baseUrl}/api/apps/${encodedAppId}/actions/${encodeURIComponent(actionName)}`,
             {

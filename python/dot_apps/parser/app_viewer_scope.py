@@ -18,9 +18,10 @@ resolved here, server-side, from the identity that is actually executing; it is
 never read from the request. Resolution failure denies: a "my accounts" dashboard
 that quietly falls back to *everyone's* accounts is the failure this prevents.
 
-The convenience never becomes the control. A viewer who edits the filter to a
-colleague's value gets whatever row-level security grants them for it — nothing,
-when the table is governed and the colleague's rows are not theirs.
+The resolved value is server-enforced by default: client-supplied filter values
+cannot override a viewer-bound filter (or any filter marked ``locked="true"`` or
+``filterable=False``) unless the author explicitly marks the filter
+``editable="true"`` to request an editable default instead of enforced RLS.
 """
 
 from __future__ import annotations
@@ -152,6 +153,16 @@ def _resolved_value(token: str, param_type: str, org_id: str, user: dict | None)
     return values[0]
 
 
+def is_enforced_param(param: Any) -> bool:
+    """True if this param is server-enforced and must ignore client overrides."""
+    if _param_field(param, "enforced"):
+        return True
+    filterable = _param_field(param, "filterable")
+    if filterable is False:
+        return True
+    return False
+
+
 def resolve_viewer_defaults(
     params: Mapping[str, Any] | None,
     org_id: str,
@@ -185,10 +196,14 @@ def resolve_viewer_defaults(
         if type_error:
             raise ViewerScopeError(type_error)
         value = _resolved_value(token, param_type, org_id, user)
+        enforced = bool(_param_field(param, "enforced")) or not bool(_param_field(param, "editable"))
         if isinstance(param, Mapping):
-            resolved[key] = {**param, "default": value}
+            resolved[key] = {**param, "default": value, "enforced": enforced}
         else:
-            resolved[key] = param.model_copy(update={"default": value})
+            updates: dict[str, Any] = {"default": value}
+            if hasattr(param, "enforced"):
+                updates["enforced"] = enforced
+            resolved[key] = param.model_copy(update=updates)
     return resolved
 
 
@@ -234,6 +249,7 @@ __all__ = [
     "VIEWER_DEFAULT_TYPES",
     "VIEWER_TOKEN_RE",
     "ViewerScopeError",
+    "is_enforced_param",
     "looks_like_viewer_token",
     "document_with_viewer_defaults",
     "params_without_viewer_defaults",

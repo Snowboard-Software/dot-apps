@@ -24,7 +24,7 @@
           role="group"
           :aria-label="`${formatLabel(name)}`"
           :aria-disabled="isDisabled(name)"
-          :title="isDisabled(name) ? 'Unavailable with the current view' : null"
+          :title="disabledTitle(name)"
         >
           <span v-if="labelShown(param, name)" class="dot-segmented-label">{{ labelShown(param, name) }}</span>
           <div class="dot-segmented-track">
@@ -34,6 +34,7 @@
               type="button"
               class="dot-segmented-btn"
               :class="{ 'dot-segmented-btn-active': String(valueFor(name)) === String(optionValue(opt)) }"
+              :disabled="isDisabled(name)"
               :aria-pressed="String(valueFor(name)) === String(optionValue(opt))"
               :data-test="`segment-${name}-${optionValue(opt)}`"
               @click="handleChange(name, optionValue(opt))"
@@ -51,7 +52,7 @@
           v-bind="pillSelectionAttrs(name)"
           :data-test="`filter-${name}`"
           :aria-disabled="isDisabled(name)"
-          :title="isDisabled(name) ? 'Unavailable with the current view' : null"
+          :title="disabledTitle(name)"
         >
           <span class="dot-filter-label">{{ formatLabel(name) }}</span>
           <input
@@ -61,6 +62,7 @@
             :max="param.max ?? 100"
             :step="param.step || 1"
             :value="sliderValue(param, name)"
+            :disabled="isDisabled(name)"
             :aria-label="formatLabel(name)"
             :data-test="`slider-${name}`"
             @input="handleContinuousChange(name, Number($event.target.value))"
@@ -79,7 +81,7 @@
           role="group"
           :aria-label="formatLabel(name)"
           :aria-disabled="isDisabled(name)"
-          :title="isDisabled(name) ? 'Unavailable with the current view' : null"
+          :title="disabledTitle(name)"
         >
           <span v-if="labelShown(param, name)" class="dot-segmented-label">{{ labelShown(param, name) }}</span>
           <div class="dot-segmented-track">
@@ -89,6 +91,7 @@
               type="button"
               class="dot-segmented-btn"
               :class="{ 'dot-segmented-btn-active': pillArray(name).includes(String(optionValue(opt))) }"
+              :disabled="isDisabled(name)"
               :aria-pressed="pillArray(name).includes(String(optionValue(opt)))"
               :data-test="`pill-${name}-${optionValue(opt)}`"
               @click="togglePill(name, optionValue(opt))"
@@ -108,6 +111,8 @@
           :rows="treeRows(param)"
           :label="formatLabel(name)"
           :pill-attrs="pillSelectionAttrs(name)"
+          :disabled="isDisabled(name)"
+          :disabled-title="disabledTitle(name)"
           @commit="handleChange(name, $event)"
         />
 
@@ -117,12 +122,14 @@
           class="dot-filter-pill dot-file-filter"
           :class="{
             'dot-filter-active': Boolean(valueFor(name)),
-            'dot-file-filter--dragging': fileDragOver[name],
+            'dot-file-filter--dragging': fileDragOver[name] && !isDisabled(name),
             'dot-control-disabled': isDisabled(name),
           }"
           v-bind="pillSelectionAttrs(name)"
+          :aria-disabled="isDisabled(name)"
+          :title="disabledTitle(name)"
           :data-test="`filter-${name}`"
-          @dragover.prevent="fileDragOver[name] = true"
+          @dragover.prevent="!isDisabled(name) && (fileDragOver[name] = true)"
           @dragleave.prevent="fileDragOver[name] = false"
           @drop.prevent="onFileDrop(name, param, $event)"
         >
@@ -145,7 +152,8 @@
             <button
               type="button"
               class="dot-file-chip"
-              :title="fileDisplayName(name)"
+              :disabled="isDisabled(name)"
+              :title="isDisabled(name) ? disabledTitle(name) : fileDisplayName(name)"
               @click="triggerFilePicker(name)"
             >
               <span class="dot-file-chip-name">{{ fileDisplayName(name) }}</span>
@@ -153,6 +161,7 @@
             <button
               type="button"
               class="dot-file-clear"
+              :disabled="isDisabled(name)"
               aria-label="Clear uploaded file"
               title="Remove file"
               @click.stop="clearFile(name)"
@@ -176,18 +185,21 @@
           v-else-if="
             param.type === 'select' || param.type === 'multi_select' || param.type === 'searchable_multi_select'
           "
-          :open="openState[name]"
-          @update:open="openState[name] = $event"
+          :open="isDisabled(name) ? false : openState[name]"
+          @update:open="!isDisabled(name) && (openState[name] = $event)"
         >
           <PopoverTrigger as-child>
             <button
               class="dot-filter-pill"
               v-bind="pillSelectionAttrs(name)"
-              :class="{ 'dot-filter-active': isActive(name) }"
+              :class="{ 'dot-filter-active': isActive(name), 'dot-control-disabled': isDisabled(name) }"
+              :disabled="isDisabled(name)"
+              :aria-disabled="isDisabled(name)"
+              :title="disabledTitle(name)"
               :data-test="`filter-${name}`"
               role="combobox"
               aria-haspopup="listbox"
-              :aria-expanded="!!openState[name]"
+              :aria-expanded="!isDisabled(name) && !!openState[name]"
               :aria-label="`${formatLabel(name)} filter`"
             >
               <span class="dot-filter-label">{{ formatLabel(name) }}</span>
@@ -363,16 +375,19 @@
         <!-- Date: single day picker -->
         <Popover
           v-else-if="param.type === 'date'"
-          :open="openState[name]"
-          @update:open="openState[name] = $event"
+          :open="isDisabled(name) ? false : openState[name]"
+          @update:open="!isDisabled(name) && (openState[name] = $event)"
         >
           <PopoverTrigger as-child>
             <button
               class="dot-filter-pill"
               v-bind="pillSelectionAttrs(name)"
-              :class="{ 'dot-filter-active': isActive(name) }"
+              :class="{ 'dot-filter-active': isActive(name), 'dot-control-disabled': isDisabled(name) }"
+              :disabled="isDisabled(name)"
+              :aria-disabled="isDisabled(name)"
+              :title="disabledTitle(name)"
               :data-test="`filter-${name}`"
-              :aria-expanded="!!openState[name]"
+              :aria-expanded="!isDisabled(name) && !!openState[name]"
             >
               <span class="dot-filter-label">{{ formatLabel(name) }}</span>
               <span class="dot-filter-value">{{ valueFor(name) || 'Pick date' }}</span>
@@ -403,16 +418,19 @@
         <!-- Date range: two-month range calendar -->
         <Popover
           v-else-if="param.type === 'date_range'"
-          :open="openState[name]"
-          @update:open="openState[name] = $event"
+          :open="isDisabled(name) ? false : openState[name]"
+          @update:open="!isDisabled(name) && (openState[name] = $event)"
         >
           <PopoverTrigger as-child>
             <button
               class="dot-filter-pill"
               v-bind="pillSelectionAttrs(name)"
-              :class="{ 'dot-filter-active': isActive(name) }"
+              :class="{ 'dot-filter-active': isActive(name), 'dot-control-disabled': isDisabled(name) }"
+              :disabled="isDisabled(name)"
+              :aria-disabled="isDisabled(name)"
+              :title="disabledTitle(name)"
               :data-test="`filter-${name}`"
-              :aria-expanded="!!openState[name]"
+              :aria-expanded="!isDisabled(name) && !!openState[name]"
             >
               <span class="dot-filter-label">{{ formatLabel(name) }}</span>
               <span class="dot-filter-value">{{ formatDateRange(valueFor(name)) }}</span>
@@ -458,16 +476,19 @@
         <!-- Month / Year picker -->
         <Popover
           v-else-if="param.type === 'month'"
-          :open="openState[name]"
-          @update:open="openState[name] = $event"
+          :open="isDisabled(name) ? false : openState[name]"
+          @update:open="!isDisabled(name) && (openState[name] = $event)"
         >
           <PopoverTrigger as-child>
             <button
               class="dot-filter-pill"
               v-bind="pillSelectionAttrs(name)"
-              :class="{ 'dot-filter-active': isActive(name) }"
+              :class="{ 'dot-filter-active': isActive(name), 'dot-control-disabled': isDisabled(name) }"
+              :disabled="isDisabled(name)"
+              :aria-disabled="isDisabled(name)"
+              :title="disabledTitle(name)"
               :data-test="`filter-${name}`"
-              :aria-expanded="!!openState[name]"
+              :aria-expanded="!isDisabled(name) && !!openState[name]"
             >
               <span class="dot-filter-label">{{ formatLabel(name) }}</span>
               <span class="dot-filter-value">{{ formatMonth(valueFor(name)) }}</span>
@@ -553,18 +574,21 @@
         <!-- Relative date: Last N days / presets, plus a custom-range sub-option -->
         <Popover
           v-else-if="param.type === 'relative_date'"
-          :open="openState[name]"
-          @update:open="setRelativeDateOpen(name, $event)"
+          :open="isDisabled(name) ? false : openState[name]"
+          @update:open="!isDisabled(name) && setRelativeDateOpen(name, $event)"
         >
           <PopoverTrigger as-child>
             <button
               class="dot-filter-pill"
               v-bind="pillSelectionAttrs(name)"
-              :class="{ 'dot-filter-active': isActive(name) }"
+              :class="{ 'dot-filter-active': isActive(name), 'dot-control-disabled': isDisabled(name) }"
+              :disabled="isDisabled(name)"
+              :aria-disabled="isDisabled(name)"
+              :title="disabledTitle(name)"
               :data-test="`filter-${name}`"
               role="combobox"
               aria-haspopup="listbox"
-              :aria-expanded="!!openState[name]"
+              :aria-expanded="!isDisabled(name) && !!openState[name]"
               :aria-label="`${formatLabel(name)} filter`"
             >
               <span class="dot-filter-label">{{ formatLabel(name) }}</span>
@@ -675,9 +699,15 @@
           v-else
           class="dot-filter-pill"
           v-bind="pillSelectionAttrs(name)"
-          :class="{ 'dot-filter-active': isActive(name), 'dot-filter-pill-clickable': param.type === 'toggle' }"
+          :class="{
+            'dot-filter-active': isActive(name),
+            'dot-filter-pill-clickable': param.type === 'toggle' && !isDisabled(name),
+            'dot-control-disabled': isDisabled(name),
+          }"
+          :aria-disabled="isDisabled(name)"
+          :title="disabledTitle(name)"
           :data-test="`filter-${name}`"
-          @click="param.type === 'toggle' ? flipToggle(name) : undefined"
+          @click="param.type === 'toggle' && !isDisabled(name) ? flipToggle(name) : undefined"
         >
           <span class="dot-filter-label">{{ formatLabel(name) }}</span>
 
@@ -687,6 +717,7 @@
             :id="'filter-' + name"
             type="number"
             class="dot-filter-input w-20"
+            :disabled="isDisabled(name)"
             :model-value="valueFor(name) ?? ''"
             :placeholder="param.placeholder || '...'"
             @update:model-value="handleContinuousChange(name, Number($event))"
@@ -700,6 +731,7 @@
             <input
               type="number"
               class="dot-filter-input w-16"
+              :disabled="isDisabled(name)"
               :value="valueFor(name)?.min ?? param.min ?? 0"
               :min="param.min"
               :max="param.max"
@@ -711,6 +743,7 @@
             <input
               type="number"
               class="dot-filter-input w-16"
+              :disabled="isDisabled(name)"
               :value="valueFor(name)?.max ?? param.max ?? 100"
               :min="param.min"
               :max="param.max"
@@ -736,6 +769,7 @@
             :id="'filter-' + name"
             type="text"
             class="dot-filter-input"
+            :disabled="isDisabled(name)"
             :model-value="valueFor(name) || ''"
             :placeholder="param.placeholder || '...'"
             @update:model-value="handleContinuousChange(name, $event)"
@@ -763,6 +797,7 @@
   import { useGlobalStore } from '@/stores/globalStore'
   import { APP_CONTEXT_KEY } from '@/composables/appContext'
   import { getApiBaseUrl } from '@/axiosInstance'
+  import { isStaticBundleMode } from '@/utils/staticBundle'
   import { normalizeTreeValue, OPTIONS_LIMIT, SHOWN_OPTIONS } from '@/utils/treeSelection'
   import DotTreeFilter from './DotTreeFilter.vue'
 
@@ -963,11 +998,25 @@
         }
         return this.paramValues?.[name]
       },
+      isStaticMode() {
+        return Boolean(this.appContext?.staticMode || isStaticBundleMode())
+      },
+      // Data-scoped filters require a backend re-query, so they are frozen in
+      // offline static HTML snapshots; view-scoped controls stay 100% live.
+      isFrozenInStatic(name) {
+        if (!this.isStaticMode()) return false
+        return this.params[name]?.scope !== 'view'
+      },
+      disabledTitle(name) {
+        if (this.isFrozenInStatic(name)) return 'Frozen in static snapshot'
+        return this.isDisabled(name) ? 'Unavailable with the current view' : null
+      },
       // Conditional disable: `disabled-when="other=v1,v2"` (disabled when control
       // `other`'s value is in the list) or `other!=v"` (disabled unless equal).
       // Greys the control + ignores input — e.g. Scale `disabled-when="basis!=Raw"`
       // since % change / rebase force a linear axis. Display-only.
       isDisabled(name) {
+        if (this.isFrozenInStatic(name)) return true
         const expr = this.params[name]?.disabled_when
         if (!expr) return false
         if (expr.includes('!=')) {
@@ -1034,7 +1083,7 @@
         else delete this.fileInputRefs[name]
       },
       triggerFilePicker(name) {
-        if (this.isDisabled(name) || this.fileUploading[name]) return
+        if (this.isStaticMode() || this.isDisabled(name) || this.fileUploading[name]) return
         this.fileInputRefs[name]?.click()
       },
       fileDisplayName(name) {
@@ -1044,20 +1093,23 @@
         return String(v)
       },
       clearFile(name) {
+        if (this.isStaticMode() || this.isDisabled(name)) return
         if (this.fileInputRefs[name]) this.fileInputRefs[name].value = ''
         this.commit(name, null)
       },
       onFilePicked(name, param, event) {
+        if (this.isStaticMode() || this.isDisabled(name)) return
         const file = event?.target?.files?.[0]
         if (file) this.uploadFile(name, param, file)
       },
       onFileDrop(name, param, event) {
         this.fileDragOver[name] = false
-        if (this.isDisabled(name) || this.fileUploading[name]) return
+        if (this.isStaticMode() || this.isDisabled(name) || this.fileUploading[name]) return
         const file = event?.dataTransfer?.files?.[0]
         if (file) this.uploadFile(name, param, file)
       },
       async uploadFile(name, _param, file) {
+        if (this.isStaticMode() || this.isDisabled(name)) return
         const appId = this.appContext?.appId
         const rawBase = this.appContext?.baseUrl ?? getApiBaseUrl() ?? ''
         const baseUrl = String(rawBase).replace(/\/+$/, '')

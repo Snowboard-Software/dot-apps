@@ -194,7 +194,7 @@ def test_interactive_python_sliders_plotly_upload_and_action():
     )
     assert act.status_code == 200
     assert act.json()["ok"] is True
-    assert "Scenario logged:" in act.json()["message"]
+    assert "Scenario snapshot captured (session preview):" in act.json()["message"]
 
 
 def test_lockfile_replay_and_tamper_detection(tmp_path: Path):

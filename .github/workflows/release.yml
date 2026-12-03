@@ -25,11 +25,12 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Build bundled SPA into python/dot_apps/static/
+      - name: Build bundled SPA and standalone HTML viewer into python/dot_apps/static/
         working-directory: packages/components
         run: |
           bun install --frozen-lockfile || bun install
           bun run build
+          bun run build:static
 
       - name: Build Python sdist and wheel
         run: |
@@ -49,7 +50,10 @@ jobs:
 
           required = [
               "dot_apps/_examples/02_sql_duckdb_analytics.app",
+              "dot_apps/_skills/dot-app/SKILL.md",
               "dot_apps/static/index.html",
+              "dot_apps/static/standalone/static-viewer.js",
+              "dot_apps/static/standalone/static-viewer.css",
           ]
           with zipfile.ZipFile(wheel_path) as zf:
               names = set(zf.namelist())
@@ -70,6 +74,8 @@ jobs:
           /tmp/smoke-venv/bin/dot-app validate ./examples/02_sql_duckdb_analytics.app
           BUNDLED_APP=$(/tmp/smoke-venv/bin/python -c "import pathlib, dot_apps; print(pathlib.Path(dot_apps.__file__).parent / '_examples' / '02_sql_duckdb_analytics.app')")
           (cd /tmp && /tmp/smoke-venv/bin/dot-app validate "$BUNDLED_APP")
+          (cd /tmp && /tmp/smoke-venv/bin/dot-app export "$BUNDLED_APP" -o /tmp/smoke_export.html)
+          /tmp/smoke-venv/bin/python -c "txt = open('/tmp/smoke_export.html', encoding='utf-8').read(); assert 'Standalone viewer assets were not bundled' not in txt, 'Static HTML export fell back to missing-viewer table!'"
 
       - name: Upload Python distribution artifacts
         uses: actions/upload-artifact@v4

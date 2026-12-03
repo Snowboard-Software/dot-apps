@@ -23,10 +23,11 @@ const registeredTypes = new Set(['scatter', ...EAGER_MODULES.map(m => m.name)])
 const hierarchyLoader = () => import('./plotlyLazy/hierarchy.js')
 const boxViolinLoader = () => import('./plotlyLazy/boxViolin.js')
 const polarLoader = () => import('./plotlyLazy/polar.js')
+const geoLoader = () => import('./plotlyLazy/geo.js')
 
 const LAZY_LOADERS = {
-  scattergeo: () => import('plotly.js/lib/scattergeo'),
-  choropleth: () => import('plotly.js/lib/choropleth'),
+  scattergeo: geoLoader,
+  choropleth: geoLoader,
   scattermapbox: () => import('plotly.js/lib/scattermapbox'),
   choroplethmapbox: () => import('plotly.js/lib/choroplethmapbox'),
   scattermap: () => import('plotly.js/lib/scattermap'),

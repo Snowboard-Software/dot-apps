@@ -33,6 +33,22 @@
         </button>
       </div>
 
+      <!-- Gallery Home navigation button (multi-app workspaces) -->
+      <div v-if="hasGallery" class="dot-shell-gallery-nav">
+        <button
+          type="button"
+          class="dot-shell-gallery-btn"
+          :class="{ 'dot-shell-gallery-btn--active': showGallery }"
+          data-test="nav-gallery"
+          :aria-current="showGallery ? 'page' : undefined"
+          @click="openGallery()"
+        >
+          <Icon icon="lucide:layout-grid" class="h-3.5 w-3.5 shrink-0 opacity-75" />
+          <span class="truncate">Gallery</span>
+          <span class="dot-shell-folder-count">{{ apps.length }}</span>
+        </button>
+      </div>
+
       <!-- Fuzzy search -->
       <div class="dot-shell-search-wrap">
         <Icon icon="lucide:search" class="dot-shell-search-icon h-3.5 w-3.5" />
@@ -59,6 +75,10 @@
       <!-- Grouped folder & app tree -->
       <nav class="dot-shell-nav" aria-label="Apps">
         <div v-if="loadingApps && !apps.length" class="dot-shell-nav-empty">Loading apps…</div>
+        <div v-else-if="appsLoadError && !apps.length" class="dot-shell-nav-empty" role="alert">
+          <span>Failed to load apps</span>
+          <button type="button" class="dot-shell-nav-retry" @click="fetchApps">Retry</button>
+        </div>
         <div v-else-if="!filteredGroups.length" class="dot-shell-nav-empty">
           {{ apps.length ? 'No matching apps' : 'No .app files found' }}
         </div>
@@ -160,12 +180,17 @@
             <Icon icon="lucide:panel-left-open" class="h-4 w-4" />
           </button>
 
-          <div class="dot-shell-breadcrumb" aria-label="Current app">
-            <template v-if="activeAppFolder">
-              <span class="dot-shell-breadcrumb-folder dot-shell-hide-mobile">{{ activeAppFolder }}</span>
-              <span class="dot-shell-breadcrumb-sep dot-shell-hide-mobile" aria-hidden="true">/</span>
+          <div class="dot-shell-breadcrumb" :aria-label="showGallery ? 'Gallery' : 'Current app'">
+            <template v-if="showGallery">
+              <span class="dot-shell-app-title">Gallery</span>
             </template>
-            <span class="dot-shell-app-title">{{ activeAppTitle || 'Dot Apps' }}</span>
+            <template v-else>
+              <template v-if="activeAppFolder">
+                <span class="dot-shell-breadcrumb-folder dot-shell-hide-mobile">{{ activeAppFolder }}</span>
+                <span class="dot-shell-breadcrumb-sep dot-shell-hide-mobile" aria-hidden="true">/</span>
+              </template>
+              <span class="dot-shell-app-title">{{ activeAppTitle || 'Dot Apps' }}</span>
+            </template>
           </div>
 
           <span
@@ -429,6 +454,42 @@
           />
         </div>
 
+        <GalleryHome
+          v-else-if="showGallery"
+          :apps="sortedApps"
+          :title="galleryTitle"
+          :wide="wideMode"
+          :dark="userStore.isDarkMode"
+          :href-for-app="hrefForApp"
+          @select="selectApp"
+        />
+
+        <div
+          v-else-if="!loadingApps && appsLoadError"
+          class="dot-shell-empty-state"
+          role="alert"
+          data-test="apps-load-error"
+        >
+          <div class="dot-shell-starter-card">
+            <div class="dot-shell-starter-head">
+              <Icon icon="lucide:alert-triangle" class="h-8 w-8 text-red-500" />
+              <h2 class="text-base font-semibold">Unable to load apps</h2>
+              <p class="max-w-md text-center text-sm opacity-75">
+                {{ appsLoadError }}
+              </p>
+              <button
+                type="button"
+                class="dot-shell-btn dot-shell-btn--primary mt-2"
+                data-test="apps-retry-btn"
+                @click="fetchApps"
+              >
+                <Icon icon="lucide:refresh-cw" class="h-3.5 w-3.5 shrink-0" />
+                <span>Retry</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
         <div v-else-if="!loadingApps" class="dot-shell-empty-state">
           <div class="dot-shell-starter-card">
             <div class="dot-shell-starter-head">
@@ -653,6 +714,7 @@
   import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
   import { Icon } from '@iconify/vue'
   import DotApp from './DotApp.vue'
+  import GalleryHome from './GalleryHome.vue'
   import ToastStack from './ToastStack.vue'
   import QueryInspectorDrawer from './QueryInspectorDrawer.vue'
   import { useUserStore } from '@/stores/userStore'
@@ -684,6 +746,7 @@
   const isStaticMode = ref(Boolean(initialStaticBundle))
   const apps = ref(initialStaticBundle ? resolveStaticAppsList(initialStaticBundle) : [])
   const loadingApps = ref(!initialStaticBundle)
+  const appsLoadError = ref(null)
   const serverConfig = ref(initialStaticBundle ? resolveStaticConfig(initialStaticBundle) : {})
   const activeAppId = ref(
     initialStaticBundle
@@ -691,23 +754,33 @@
       : null
   )
   const hideSidebar = computed(() => isStaticMode.value && apps.value.length <= 1)
+  const hasGallery = computed(() => apps.value.length > 1 && !hideSidebar.value)
+  const showGallery = computed(() => hasGallery.value && !activeAppId.value)
+  const galleryTitle = computed(() => {
+    const t = String(serverConfig.value?.title || '').trim()
+    if (!t || t.toLowerCase() === 'dot apps') return 'Dot Apps Gallery'
+    return t
+  })
   if (hideSidebar.value) {
     sidebarCollapsed.value = true
   }
-  const activeState = ref({
-    title: '',
-    hasLock: false,
-    streaming: false,
-    loadingShell: false,
-    dataAsOf: null,
-    parseErrors: [],
-    relPath: '',
-    paramValues: {},
-    queries: [],
-    queryTelemetry: {},
-    runWallTimeMs: 0,
-    datasets: {},
-  })
+  function createEmptyActiveState() {
+    return {
+      title: '',
+      hasLock: false,
+      streaming: false,
+      loadingShell: false,
+      dataAsOf: null,
+      parseErrors: [],
+      relPath: '',
+      paramValues: {},
+      queries: [],
+      queryTelemetry: {},
+      runWallTimeMs: 0,
+      datasets: {},
+    }
+  }
+  const activeState = ref(createEmptyActiveState())
 
   function readStoredWideMode() {
     try {
@@ -1037,6 +1110,30 @@
     return null
   }
 
+  function openGallery({ pushHistory = true } = {}) {
+    if (!hasGallery.value) return
+    if (activeAppId.value) {
+      globalStore.clearToasts()
+      activeState.value = createEmptyActiveState()
+      activeAppId.value = null
+    }
+    if (isMobile.value) {
+      sidebarCollapsed.value = true
+    }
+    if (typeof document !== 'undefined') {
+      document.title = galleryTitle.value
+    }
+    if (!isStaticMode.value && pushHistory && typeof window !== 'undefined' && window.history?.pushState) {
+      if (window.location.pathname !== '/' || window.location.search) {
+        try {
+          window.history.pushState({ view: 'gallery' }, '', '/')
+        } catch {
+          /* ignore restricted origins */
+        }
+      }
+    }
+  }
+
   function selectApp(id, { pushHistory = true } = {}) {
     if (!id) return
     const changed = activeAppId.value !== id
@@ -1117,6 +1214,16 @@
 
   // Command Palette items
   const commandDefinitions = computed(() => [
+    ...(hasGallery.value
+      ? [
+          {
+            key: 'cmd-open-gallery',
+            label: 'Open Gallery',
+            icon: 'lucide:layout-grid',
+            run: () => openGallery(),
+          },
+        ]
+      : []),
     ...(!isStaticMode.value
       ? [
           {
@@ -1268,21 +1375,32 @@
 
   async function fetchApps() {
     loadingApps.value = true
+    appsLoadError.value = null
     try {
       const res = await fetch(`${trimmedBase.value}/api/apps`, { credentials: 'same-origin' })
-      if (!res.ok) return
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null)
+        appsLoadError.value =
+          errBody?.detail || errBody?.error || `Failed to load apps (HTTP ${res.status})`
+        return
+      }
       const payload = await res.json()
       const list = Array.isArray(payload) ? payload : Array.isArray(payload?.apps) ? payload.apps : []
       apps.value = list
+      appsLoadError.value = null
       const fromUrl = parseAppIdFromUrl()
       if (fromUrl) {
         activeAppId.value = fromUrl
-      } else if (!activeAppId.value && list.length > 0) {
+      } else if (!activeAppId.value && list.length === 1) {
         const firstId = filteredGroups.value[0]?.items?.[0]?.id || list[0].id
         selectApp(firstId, { pushHistory: true })
+      } else if (!activeAppId.value && list.length > 1) {
+        if (typeof document !== 'undefined') {
+          document.title = galleryTitle.value
+        }
       }
-    } catch {
-      /* ignore network hiccups on startup */
+    } catch (err) {
+      appsLoadError.value = err?.message || 'Unable to reach the Dot Apps server.'
     } finally {
       loadingApps.value = false
     }
@@ -1357,9 +1475,22 @@
 
   function onPopState() {
     const id = parseAppIdFromUrl()
-    if (id && id !== activeAppId.value) {
-      globalStore.clearToasts()
-      activeAppId.value = id
+    if (id) {
+      if (id !== activeAppId.value) {
+        globalStore.clearToasts()
+        activeAppId.value = id
+      } else {
+        dotAppRef.value?.syncParamsFromUrl?.()
+      }
+    } else if (hasGallery.value) {
+      if (activeAppId.value) {
+        globalStore.clearToasts()
+        activeState.value = createEmptyActiveState()
+        activeAppId.value = null
+      }
+      if (typeof document !== 'undefined') {
+        document.title = galleryTitle.value
+      }
     } else if (activeAppId.value) {
       dotAppRef.value?.syncParamsFromUrl?.()
     }
@@ -1632,6 +1763,43 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .dot-shell-gallery-nav {
+    padding: 0.55rem 0.5rem 0;
+    flex-shrink: 0;
+  }
+
+  .dot-shell-gallery-btn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.44rem 0.6rem;
+    border-radius: 0.425rem;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
+    outline: none;
+  }
+
+  .dot-shell-gallery-btn:hover {
+    background: hsl(var(--accent, 60 4.8% 95.9%));
+  }
+
+  .dot-shell-gallery-btn:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 1.5px hsl(var(--foreground, 24 10% 10%) / 0.28);
+  }
+
+  .dot-shell-gallery-btn--active {
+    background: hsl(var(--accent, 60 4.8% 95.9%));
+    font-weight: 600;
   }
 
   .dot-shell-search-wrap {
@@ -1964,7 +2132,7 @@
     flex-shrink: 0;
   }
 
-  :global(.dark) .dot-shell-reloaded-pill {
+  .dot-shell-root.dark .dot-shell-reloaded-pill {
     color: #34d399;
   }
 
@@ -2003,7 +2171,7 @@
     font-weight: 600;
   }
 
-  :global(.dark) .dot-shell-telemetry-pill--error {
+  .dot-shell-root.dark .dot-shell-telemetry-pill--error {
     color: #f87171;
   }
 
@@ -2109,8 +2277,20 @@
     gap: 0.1rem;
   }
 
-  :global(.dark) .dot-shell-menu-dropdown {
+  .dot-shell-root.dark .dot-shell-menu-dropdown {
     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  }
+
+  .dot-shell-nav-retry {
+    display: inline-block;
+    margin-left: 0.4rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: 0.3rem;
+    border: 1px solid currentColor;
+    background: transparent;
+    color: inherit;
+    font-size: 0.7rem;
+    cursor: pointer;
   }
 
   .dot-shell-menu-item {

@@ -214,7 +214,7 @@ def test_dot_app_run_single_on_demand_and_action_queries():
     )
     assert r2.returncode == 0, r2.stderr
     p2 = json.loads(r2.stdout)
-    assert "Scenario logged:" in (p2["datasets"]["save_scenario"].get("message") or "")
+    assert "Scenario snapshot captured (session preview):" in (p2["datasets"]["save_scenario"].get("message") or "")
 
 
 def test_dot_app_skills_and_init_with_skill_and_doctor_malloy_secrets(tmp_path: Path):

@@ -29,6 +29,7 @@ class AppLockEntry(BaseModel):
     declared_query_type: str = ""
     effective_connection: str = ""
     connection: str = ""
+    connection_id: str = ""
     dialect: str = ""
     lead_table: str = ""
     request: str = ""
@@ -37,6 +38,32 @@ class AppLockEntry(BaseModel):
     compiled: Any = ""
     digest: str = ""
     source: str = ""
+
+
+def resolve_locked_connection(
+    query_connection: str | None,
+    lock_entry: AppLockEntry,
+    registry: Any | None = None,
+) -> str | None:
+    """Resolve the effective local connection a locked query actually executes against.
+
+    Matches `AppRuntimeEngine._execute_query`: explicit query connection wins, then lockfile
+    connection metadata (`connection` / `effective_connection` / `connection_id`). When a local
+    `ConnectionsRegistry` is provided, an unmapped cloud connection identifier falls back to None
+    (the registry's default connection), whereas any known local connection is preserved verbatim.
+    """
+    chosen = (
+        (query_connection or "").strip()
+        or (lock_entry.connection or "").strip()
+        or (lock_entry.effective_connection or "").strip()
+        or (lock_entry.connection_id or "").strip()
+        or None
+    )
+    if chosen and registry is not None:
+        conns = getattr(registry, "connections", {}) or {}
+        if chosen not in conns and chosen not in {"duckdb", ":memory:"} and not chosen.endswith(".duckdb"):
+            return None
+    return chosen
 
 
 class AppLock(BaseModel):
@@ -243,22 +270,58 @@ def write_app_lock(app_path: Path, lock: AppLock) -> Path:
     return lp
 
 
-def eject_locked_queries_to_source(source: str, lock: AppLock) -> tuple[str, list[str]]:
-    """Replace NL `<query>` blocks backed by `lock` with literal `type="raw-sql"` / `type="malloy"` blocks."""
+def eject_locked_queries_to_source(
+    source: str,
+    lock: AppLock,
+    *,
+    registry: Any | None = None,
+) -> tuple[str, list[str]]:
+    """Replace ONLY parsed request-form `<query>` blocks backed by `lock` with literal `raw-sql` / `malloy` blocks.
+
+    Literal `raw-sql`, `malloy`, `python`, and `data` queries are NEVER overwritten even if a stale
+    lock entry shares their name. Any `request="..."` attribute is stripped during ejection, any
+    effective locked connection is preserved as `connection="..."` on the ejected tag, and the
+    rewritten candidate is reparsed to verify structural validity and identical connection routing.
+    """
+    from dot_apps.parser import parse_dot_html
+    from dot_apps.parser.app_query_bodies import _SKIP_REGION
+
+    doc, _orig_errs = parse_dot_html(source)
+    orig_by_name = {q.name: q for q in doc.queries}
+    request_form_names = {
+        q.name for q in doc.queries if q.kind in {"sql_request", "dbt_sl_request"}
+    }
     by_name = lock.by_name()
     ejected: list[str] = []
 
+    skipped = [(m.start(), m.end()) for m in _SKIP_REGION.finditer(source)]
+
+    def _in_skip(pos: int) -> bool:
+        return any(s <= pos < e for s, e in skipped)
+
+    # Matches either `<query ...>...</query>` or self-closing `<query ... />` (handles quoted '>' inside attrs)
     pattern = re.compile(
-        r"(<query\b(?P<attrs>[^>]*)>)(?P<body>.*?)(</query\s*>)",
+        r"""<query\b(?P<attrs>(?:"[^"]*"|'[^']*'|[^>"'])*?)(?:/>|>(?P<body>.*?)</query\s*>)""",
         re.IGNORECASE | re.DOTALL,
     )
+    request_attr_re = re.compile(r"""\s+\brequest\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""", re.IGNORECASE)
+    type_attr_re = re.compile(r"""\btype\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`/]+)""", re.IGNORECASE)
+    name_attr_re = re.compile(r"""\bname\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`/]+))""", re.IGNORECASE)
+    conn_attr_re = re.compile(r"""\bconnection\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`/]+)""", re.IGNORECASE)
+
+    default_conn = (doc.default_connection or "").strip()
 
     def _replace(match: re.Match[str]) -> str:
-        open_tag, attrs, _body, close_tag = match.group(1), match.group("attrs"), match.group("body"), match.group(4)
-        name_m = re.search(r'\bname\s*=\s*["\']([^"\']+)["\']', attrs)
+        if _in_skip(match.start()):
+            return match.group(0)
+        attrs = match.group("attrs")
+        name_m = name_attr_re.search(attrs)
         if not name_m:
             return match.group(0)
-        qname = name_m.group(1).strip()
+        raw_name = next((g for g in name_m.groups() if g is not None), "")
+        qname = raw_name.strip()
+        if qname not in request_form_names:
+            return match.group(0)
         entry = by_name.get(qname)
         if entry is None or not entry.compiled:
             return match.group(0)
@@ -266,16 +329,62 @@ def eject_locked_queries_to_source(source: str, lock: AppLock) -> tuple[str, lis
         is_malloy = entry.connector_type == "malloy" or entry.declared_query_type == "malloy"
         new_type = "malloy" if is_malloy else "raw-sql"
 
-        new_attrs = attrs
-        if re.search(r'\btype\s*=\s*["\'][^"\']*["\']', new_attrs):
-            new_attrs = re.sub(r'\btype\s*=\s*["\'][^"\']*["\']', f'type="{new_type}"', new_attrs, count=1)
+        new_attrs = request_attr_re.sub("", attrs).rstrip()
+        if type_attr_re.search(new_attrs):
+            new_attrs = type_attr_re.sub(f'type="{new_type}"', new_attrs, count=1)
         else:
             new_attrs = f' type="{new_type}"{new_attrs}'
+
+        orig_q = orig_by_name.get(qname)
+        eff_conn = resolve_locked_connection(orig_q.connection if orig_q else None, entry, registry=registry)
+        if eff_conn and not conn_attr_re.search(new_attrs) and eff_conn != default_conn:
+            safe_conn = eff_conn.replace("&", "&amp;").replace('"', "&quot;")
+            new_attrs = f'{new_attrs} connection="{safe_conn}"'
 
         compiled_text = normalize_block(str(entry.compiled))
         indented = "\n".join(f"    {ln}" if ln else "" for ln in compiled_text.splitlines())
         ejected.append(qname)
-        return f"<query{new_attrs}>\n{indented}\n  {close_tag}"
+        return f"<query{new_attrs}>\n{indented}\n  </query>"
 
     updated = pattern.sub(_replace, source)
+    if ejected:
+        new_doc, new_errs = parse_dot_html(updated)
+        ejected_set = set(ejected)
+        ejected_errs = [
+            e
+            for e in new_errs
+            if any(f'query[name="{qn}"]' == (e.element or "") for qn in ejected_set)
+        ]
+        if ejected_errs:
+            details = "; ".join(e.message for e in ejected_errs)
+            raise ValueError(f"Lock ejection produced invalid query markup: {details}")
+        new_by_name = {q.name: q for q in new_doc.queries}
+        for qn in ejected:
+            q_after = new_by_name.get(qn)
+            if q_after is None or q_after.kind not in {"sql", "malloy"}:
+                raise ValueError(
+                    f"Lock ejection verification failed: query '{qn}' did not reparse as literal SQL/Malloy."
+                )
+            orig_q = orig_by_name.get(qn)
+            pre_conn = resolve_locked_connection(orig_q.connection if orig_q else None, by_name[qn], registry=registry)
+            post_conn = (q_after.connection or "").strip() or None
+            if registry is not None and q_after.kind == "sql":
+                try:
+                    pre_eff = registry.get(pre_conn).name
+                except Exception:
+                    pre_eff = pre_conn
+                try:
+                    post_eff = registry.get(post_conn).name
+                except Exception:
+                    post_eff = post_conn
+                if pre_eff != post_eff:
+                    raise ValueError(
+                        f"Lock ejection connection verification failed for '{qn}': "
+                        f"pre-ejection effective connection '{pre_eff}' != post-ejection '{post_eff}'."
+                    )
+            elif pre_conn != post_conn:
+                raise ValueError(
+                    f"Lock ejection connection verification failed for '{qn}': "
+                    f"pre-ejection connection '{pre_conn}' != post-ejection '{post_conn}'."
+                )
     return updated, ejected

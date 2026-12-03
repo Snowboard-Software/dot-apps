@@ -165,6 +165,7 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
   const loadingShell = ref(false)
   const streaming = ref(false)
   const runtimeError = ref(null)
+  const shellError = ref(null)
   const dataAsOf = ref(null)
   const queryTelemetry = ref({})
   const runWallTimeMs = ref(0)
@@ -453,7 +454,20 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
     if (!id) return
     cancelInFlight()
     lastHistoryPush = { at: 0, key: null }
-    if (!preserveParams || activeAppId.value !== id) {
+    const identityChanged = activeAppId.value !== id
+    if (identityChanged) {
+      shell.value = null
+      documentAst.value = null
+      datasets.value = {}
+      artifacts.value = {}
+      paramValues.value = {}
+      parseErrors.value = []
+      sourceLines.value = []
+      filePath.value = ''
+      dataAsOf.value = null
+      appStore.resetViewValues({})
+    }
+    if (!preserveParams || identityChanged) {
       freshness.reset()
       queryTelemetry.value = {}
       runWallTimeMs.value = 0
@@ -461,6 +475,7 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
     activeAppId.value = id
     loadingShell.value = true
     runtimeError.value = null
+    shellError.value = null
 
     const staticBundle = getStaticBundle()
     if (staticBundle) {
@@ -542,6 +557,7 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
       if (controller.signal.aborted) return
 
       shell.value = data
+      shellError.value = null
       const doc = data?.document || null
       documentAst.value = doc
       filePath.value = data?.rel_path || data?.path || data?.file_path || `${id}.app`
@@ -584,7 +600,9 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
       }
     } catch (err) {
       if (err?.name === 'AbortError' || controller.signal.aborted) return
-      runtimeError.value = err?.message || 'Failed to load app'
+      const msg = err?.message || 'Failed to load app'
+      shellError.value = msg
+      runtimeError.value = msg
       loadingShell.value = false
     } finally {
       if (shellAbort === controller) shellAbort = null
@@ -592,10 +610,25 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
   }
 
   function updateParamValues(next) {
+    if (isStaticBundleMode()) {
+      const defs = documentAst.value?.config?.params || {}
+      let anyViewChange = false
+      const updated = { ...paramValues.value }
+      for (const [k, v] of Object.entries(next || {})) {
+        if (defs[k]?.scope === 'view') {
+          updated[k] = v
+          appStore.setViewValue(k, v)
+          anyViewChange = true
+        }
+      }
+      if (anyViewChange) {
+        paramValues.value = updated
+      }
+      return
+    }
     const prev = paramValues.value
     const keySig = diffParamKeys(prev, next)
     paramValues.value = { ...next }
-    if (isStaticBundleMode()) return
     if (syncUrl && documentAst.value?.config?.params) {
       const encoded = writeParamValuesToQuery(paramValues.value, documentAst.value.config.params)
       const now = Date.now()
@@ -612,6 +645,9 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
 
   function refresh({ forceRefresh = true } = {}) {
     if (!activeAppId.value || isStaticBundleMode()) return
+    if (!shell.value || !documentAst.value || shellError.value || parseErrors.value.length > 0) {
+      return loadApp(activeAppId.value, { preserveParams: false, forceRefresh })
+    }
     return streamRuntime(activeAppId.value, { forceRefresh, gesture: 'refresh' })
   }
 
@@ -678,6 +714,7 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
     loadingShell,
     streaming,
     runtimeError,
+    shellError,
     dataAsOf,
     freshness,
     queryTelemetry,

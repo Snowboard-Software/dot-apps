@@ -23,11 +23,12 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlparse
 
 import httpx
 from loguru import logger
 
-from dot_apps.connectors.config import ConnectionConfig
+from dot_apps.connectors.config import ConnectionConfig, ConnectionsRegistry
 from dot_apps.connectors.sql_executor import DEFAULT_MAX_ROWS, infer_column_type
 from dot_apps.parser.app_models import ColumnDef
 from dot_apps.parser.json_utils import to_jsonable
@@ -250,11 +251,219 @@ def _malloy_type_to_col_type(mtype: str | None, sample: Any) -> str:
     return infer_column_type(sample)
 
 
+def resolve_malloy_config_path(
+    conn_cfg: ConnectionConfig | None,
+    workspace_root: Path,
+    model_dir: Path | None = None,
+) -> tuple[Path | None, bool]:
+    """Resolve `malloy-config.json` path consistently for both `malloy_executor` and `dot-app doctor`.
+
+    Returns `(resolved_path, is_explicit)`:
+      - When `conn_cfg.config_file` is explicitly configured, `is_explicit=True` and relative paths are
+        checked against `workspace_root` first (so `malloy/malloy-config.json` is never double-prepended
+        as `malloy/malloy/malloy-config.json`), then `model_dir` if provided. If neither exists, returns
+        the workspace-relative path so callers can report the exact missing path.
+      - When `config_file` is unset, `is_explicit=False` and checks `model_dir/malloy-config.json`
+        then `workspace_root/malloy-config.json`, returning `(None, False)` if absent.
+    """
+    ws_resolved = workspace_root.resolve()
+    mdir_resolved = model_dir.resolve() if model_dir is not None else None
+
+    if conn_cfg and conn_cfg.config_file:
+        raw = Path(conn_cfg.config_file)
+        if raw.is_absolute():
+            return raw, True
+        cand_ws = (ws_resolved / raw).resolve()
+        if cand_ws.is_file():
+            return cand_ws, True
+        if mdir_resolved is not None:
+            cand_mdir = (mdir_resolved / raw).resolve()
+            if cand_mdir.is_file():
+                return cand_mdir, True
+        return cand_ws, True
+
+    if mdir_resolved is not None:
+        cand = (mdir_resolved / "malloy-config.json").resolve()
+        if cand.is_file():
+            return cand, False
+    cand_ws = (ws_resolved / "malloy-config.json").resolve()
+    if cand_ws.is_file():
+        return cand_ws, False
+    return None, False
+
+
+def _sql_conn_to_malloy_entry(
+    sql_conn: ConnectionConfig,
+    *,
+    model_root: Path,
+    registry: ConnectionsRegistry | None = None,
+) -> dict[str, Any] | None:
+    """Convert a `connections.yaml` SQL connection into a Malloy `malloy-config.json` connection block."""
+    ctype = (sql_conn.type or "").strip().lower()
+    if ctype == "duckdb":
+        entry: dict[str, Any] = {
+            "is": "duckdb",
+            "workingDirectory": str(model_root.resolve()),
+        }
+        if sql_conn.path and sql_conn.path != ":memory:":
+            db_path = registry.resolve_path(sql_conn.path) if registry is not None else Path(sql_conn.path)
+            entry["databasePath"] = str(db_path.resolve())
+        return entry
+    if ctype in {"postgres", "postgresql"}:
+        host = sql_conn.host
+        port = sql_conn.port
+        database = sql_conn.database
+        user = sql_conn.user
+        password = sql_conn.password
+        url_val = sql_conn.dsn or sql_conn.url
+        if url_val and "://" in url_val:
+            parsed = urlparse(url_val)
+            host = host or parsed.hostname
+            port = port or parsed.port
+            if not database and parsed.path:
+                database = parsed.path.lstrip("/")
+            user = user or (unquote(parsed.username) if parsed.username else None)
+            password = password or (unquote(parsed.password) if parsed.password else None)
+        entry = {"is": "postgres"}
+        if host:
+            entry["host"] = host
+        if port:
+            entry["port"] = int(port)
+        if database:
+            entry["databaseName"] = database
+        if user:
+            entry["userName"] = user
+        if password:
+            entry["password"] = password
+        return entry
+    if ctype == "bigquery":
+        entry = {"is": "bigquery"}
+        if sql_conn.project:
+            entry["projectId"] = sql_conn.project
+        if sql_conn.location:
+            entry["location"] = sql_conn.location
+        if sql_conn.credentials_path:
+            cred_p = (
+                registry.resolve_path(sql_conn.credentials_path)
+                if registry is not None
+                else Path(sql_conn.credentials_path)
+            )
+            entry["serviceAccountKeyPath"] = str(cred_p.resolve())
+        return entry
+    if ctype == "snowflake":
+        entry = {"is": "snowflake"}
+        if sql_conn.account:
+            entry["account"] = sql_conn.account
+        if sql_conn.user:
+            entry["username"] = sql_conn.user
+        if sql_conn.password:
+            entry["password"] = sql_conn.password
+        if sql_conn.warehouse:
+            entry["warehouse"] = sql_conn.warehouse
+        if sql_conn.database:
+            entry["database"] = sql_conn.database
+        if sql_conn.schema_name:
+            entry["schema"] = sql_conn.schema_name
+        if sql_conn.role:
+            entry["role"] = sql_conn.role
+        return entry
+    return None
+
+
+def synthesize_malloy_config_from_project(
+    model_root: Path,
+    workspace_root: Path,
+    registry: ConnectionsRegistry | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Synthesize a Malloy config dict from Dot Cloud's `malloy/project.json` + `connections.yaml`.
+
+    Returns `(config_dict, mapped_connection_name)` or `(None, None)` when no `project.json`
+    or matching SQL connection is present.
+    """
+    candidates = [
+        model_root.resolve() / "project.json",
+        workspace_root.resolve() / "malloy" / "project.json",
+    ]
+    proj_path = next((p for p in candidates if p.is_file()), None)
+    if proj_path is None:
+        return None, None
+    try:
+        proj = json.loads(proj_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None, None
+    if not isinstance(proj, dict):
+        return None, None
+
+    reg = registry
+    if reg is None:
+        try:
+            reg = ConnectionsRegistry.load(workspace_root)
+        except Exception:
+            reg = None
+    if reg is None:
+        return None, None
+
+    warehouse_id = str(
+        proj.get("warehouse_connection_id")
+        or proj.get("connection_id")
+        or proj.get("default_connection")
+        or ""
+    ).strip()
+    proj_conn_name = str(proj.get("connection_name") or "").strip()
+
+    sql_conns = [c for c in reg.connections.values() if (c.type or "").lower() != "malloy"]
+    chosen: ConnectionConfig | None = None
+    explicit_candidates: list[str] = []
+    for raw_cand in (
+        proj.get("warehouse_connection_id"),
+        proj.get("connection_id"),
+        proj.get("default_connection"),
+        proj.get("connection_name"),
+    ):
+        cand = str(raw_cand or "").strip()
+        if cand and cand not in explicit_candidates:
+            explicit_candidates.append(cand)
+
+    for cand in explicit_candidates:
+        if cand in reg.connections and (reg.connections[cand].type or "").lower() != "malloy":
+            chosen = reg.connections[cand]
+            break
+
+    if chosen is None:
+        if len(sql_conns) > 1:
+            available = ", ".join(sorted(c.name for c in sql_conns))
+            wanted = ", ".join(explicit_candidates) if explicit_candidates else "(none)"
+            raise ValueError(
+                f"Multiple local SQL connections exist ({available}) and none matched Malloy project.json "
+                f"warehouse_connection_id/connection_name ({wanted}); map warehouse_connection_id/connection_name "
+                "explicitly in connections.yaml or add malloy-config.json."
+            )
+        chosen = sql_conns[0] if sql_conns else None
+    if chosen is None:
+        return None, None
+
+    malloy_entry = _sql_conn_to_malloy_entry(chosen, model_root=model_root, registry=reg)
+    if malloy_entry is None:
+        return None, None
+
+    connections_map: dict[str, Any] = {}
+    canonical_alias = "postgres" if chosen.type.lower() in {"postgres", "postgresql"} else chosen.type.lower()
+    connections_map[canonical_alias] = dict(malloy_entry)
+    if chosen.name and chosen.name not in connections_map:
+        connections_map[chosen.name] = dict(malloy_entry)
+    for alias in explicit_candidates:
+        if alias not in connections_map:
+            connections_map[alias] = dict(malloy_entry)
+
+    return {"connections": connections_map}, chosen.name
+
+
 def _collect_malloy_files(
     search_root: Path,
     model_path: str | None,
     conn: ConnectionConfig | None,
     workspace_root: Path | None = None,
+    registry: ConnectionsRegistry | None = None,
 ) -> tuple[dict[str, str], str, dict[str, str]]:
     """Collect `.malloy` and `malloy-config.json` files relative to model root."""
     search_resolved = search_root.resolve()
@@ -303,7 +512,7 @@ def _collect_malloy_files(
                 found_candidate = candidate
                 found_base = search_resolved.parent.resolve()
         if found_candidate is not None and found_base is not None:
-            if (found_candidate.parent / "malloy-config.json").exists():
+            if (found_candidate.parent / "malloy-config.json").exists() or (found_candidate.parent / "project.json").exists():
                 model_root = found_candidate.parent.resolve()
             elif found_candidate.is_relative_to(found_base):
                 model_root = found_base
@@ -347,12 +556,23 @@ def _collect_malloy_files(
             files[rel] = fp.read_text(encoding="utf-8")
 
     if "malloy-config.json" not in files:
-        if conn and conn.config_file:
-            cfg_p = Path(conn.config_file)
-            if not cfg_p.is_absolute():
-                cfg_p = (ws_resolved / cfg_p).resolve()
-            if cfg_p.exists():
-                files["malloy-config.json"] = cfg_p.read_text(encoding="utf-8")
+        cfg_p, is_explicit = resolve_malloy_config_path(conn, ws_resolved, model_dir=model_root)
+        if is_explicit:
+            if cfg_p is None or not cfg_p.is_file():
+                raise FileNotFoundError(
+                    f"Configured Malloy config_file '{conn.config_file if conn else ''}' not found (checked: {cfg_p})."
+                )
+            files["malloy-config.json"] = cfg_p.read_text(encoding="utf-8")
+        elif cfg_p is not None and cfg_p.is_file():
+            files["malloy-config.json"] = cfg_p.read_text(encoding="utf-8")
+    if "malloy-config.json" not in files:
+        synth_cfg, _mapped = synthesize_malloy_config_from_project(
+            model_root,
+            ws_resolved,
+            registry=registry,
+        )
+        if synth_cfg is not None:
+            files["malloy-config.json"] = json.dumps(synth_cfg, indent=2)
     if "malloy-config.json" not in files:
         default_cfg = {
             "connections": {
@@ -407,6 +627,7 @@ def malloy_model_fingerprint(
     workspace_root: Path | None = None,
     model_path: str | None = None,
     conn: ConnectionConfig | None = None,
+    registry: ConnectionsRegistry | None = None,
 ) -> str:
     """Content hash of `.malloy` & `malloy-config.json` files for production memo invalidation."""
     try:
@@ -415,6 +636,7 @@ def malloy_model_fingerprint(
             model_path,
             conn,
             workspace_root=workspace_root,
+            registry=registry,
         )
         return _model_cache_key(entry_path, files)
     except Exception:
@@ -428,6 +650,7 @@ def execute_malloy(
     workspace_root: Path | None = None,
     model_path: str | None = None,
     conn: ConnectionConfig | None = None,
+    registry: ConnectionsRegistry | None = None,
     row_limit: int = DEFAULT_MAX_ROWS,
     compile_only: bool = False,
     engine: MalloyEngineManager | None = None,
@@ -439,6 +662,7 @@ def execute_malloy(
         model_path,
         conn,
         workspace_root=workspace_root,
+        registry=registry,
     )
 
     headers: dict[str, str] = {}

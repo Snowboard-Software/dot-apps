@@ -17,6 +17,8 @@
 
 ## What teams build with Dot Apps
 
+![Dot Apps 6-App Showcase Gallery](docs/screenshots/gallery_home.png)
+
 <table>
   <tr>
     <td width="33%" valign="top">
@@ -32,7 +34,24 @@
     <td width="33%" valign="top">
       <img src="docs/screenshots/duckdb_explorer_light.png" alt="DuckDB SQL Explorer with Treemap and Heatmap" /><br />
       <strong>SQL EXPLORERS &amp; DRILL-DOWNS</strong><br />
-      Direct DuckDB, Postgres, Snowflake, BigQuery, or ClickHouse SQL with click-to-drill treemaps, margin heatmaps, tabs, and live <code>{{query.col}}</code> inline citations.
+      Direct DuckDB, Postgres, Snowflake, BigQuery, or ClickHouse SQL with click-to-drill treemaps, zero-JS <code>click-filter</code> heatmaps, tabs, and live <code>{{query.col | fmt}}</code> citations.
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <img src="docs/screenshots/executive_board_memo.png" alt="Executive Board Memo with Markdown and Formatted Citations" /><br />
+      <strong>NARRATIVE BOARD MEMOS</strong><br />
+      Evidence-style <code>&lt;md&gt;</code> executive memos with clickable formatted inline citations (<code>{{headline.total_revenue | currency_compact}}</code>), reusable <code>src=</code> SQL files, and weighted margin scorecards.
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/screenshots/launch_control_slideshow.png" alt="Launch Control Interactive Slideshow Deck" /><br />
+      <strong>INTERACTIVE SLIDESHOW DECKS</strong><br />
+      Multi-slide executive decks with keyboard arrow navigation, external Python scoring scripts, readiness gauges, conditional <code>&lt;if&gt;</code> blocker alerts, and action triggers.
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/screenshots/query_inspector.png" alt="Query Execution Waterfall Inspector" /><br />
+      <strong>TRANSPARENT QUERY INSPECTOR</strong><br />
+      Press <code>I</code> on any app to inspect the live DAG waterfall, compiled Malloy, generated Warehouse SQL, cache status, and captured Python <code>stdout</code>.
     </td>
   </tr>
 </table>
@@ -41,20 +60,26 @@
 
 ## Quickstart
 
-Try the bundled 4-app showcase immediately — no clone, warehouse, or API keys required:
+Try the bundled 6-app showcase gallery immediately — no clone, warehouse, or API keys required:
 
 ```bash
-# Launch the 4-app showcase in one command
+# Launch the 6-app gallery showcase in one command
 uvx dot-apps hello
 
 # Or install with pip
 pip install dot-apps
 dot-app hello
 
-# Scaffold your own project (sql | malloy | python) + install coding-agent skill
-dot-app init my-apps --template sql --with-skill
+# Copy any single showcase example into your project
+dot-app examples
+dot-app examples executive_board_memo --dir ./my-apps
+
+# Scaffold your own project (sql | malloy | python) + install coding-agent skill & CI
+dot-app init my-apps --template sql --with-skill --ci
 dot-app dev my-apps --open
 ```
+
+> **Note:** SQL, Python, Plotly, Narrative, Deck, and Lockfile apps work immediately from `pip install dot-apps`, while literal `<query type="malloy">` uses Node 20+ with `packages/malloy-engine` (pre-bundled in the Docker image and source checkout, or configured via `DOT_APPS_MALLOY_ENGINE_DIR` / `MALLOY_ENGINE_URL`).
 
 ### Understand `.app` syntax in 5 seconds
 
@@ -129,7 +154,7 @@ Press **`I`** (or click the telemetry pill in the header) to inspect the live DA
 | **Execution model & view transforms** | Every widget interaction re-runs the entire Python script top-to-bottom | Declarative query DAG runs only affected queries in parallel over SSE; `scope="view"` controls (log/linear scale, smoothing, rebase 100, % change) transform data instantly in the browser with **zero server roundtrips** |
 | **Shared semantic layer** | DIY SQL strings & metric glue duplicated across scripts | Native `<query type="malloy">` with parameter binding and bundled `malloy-engine` — define business logic once in `.malloy`, reuse across every app and Dot Cloud |
 | **Python security boundary** | App code executes inside the web server process with full host env & DB secrets | `<query type="python">` runs in a persistent warm worker pool (~5–90ms updates) with warehouse credentials stripped by default (`--python-env` allowlist), plus optional Linux `bwrap` isolation or `--no-python` |
-| **Row-level security & auth** | DIY or commercial enterprise tier | Built-in `--auth proxy` (Cloudflare Access, GCP IAP, OAuth2-Proxy) and `--auth oidc` map viewer identity to `${user_email}` / `${attr.*}` RLS defaults with per-viewer cache and upload isolation |
+| **Row-level security & auth** | DIY or commercial enterprise tier | Built-in `--auth proxy` (Cloudflare Access, GCP IAP, OAuth2-Proxy) and `--auth oidc` map viewer identity to server-enforced `${user_email}` / `${attr.*}` filters (locked by default unless marked `editable="true"`). Viewer-bound values are pinned server-side on every query and option source that references them (synthesized dropdowns fail closed if enforced scope cannot be applied), with per-viewer cache and upload isolation; query authors must reference those filters in their SQL/Malloy `WHERE` clauses (or pair with warehouse-level RLS). |
 | **Authoring & diffability** | Imperative Python scripts with boilerplate chart layout code | Clean single-file declarative HTML diffable in Git, with 13+ native SVG/Vue charts, hierarchical `group-by` & `pivot` tables, KPI sparklines, and unified light/dark themes |
 | **Lockfiles & AI handoff** | No deterministic lock format for AI-generated reports | Full `.app` + `.app.lock` deterministic offline replay (`dot-app lock`) + context-aware **Ask Dot** handoff |
 | **Open-source contributions** | External PRs currently paused upstream | **Apache 2.0 licensed** and open to community issues and pull requests |
@@ -152,12 +177,21 @@ Dot Apps is built from the same `.app` format and `@malloydata/malloy` semantic 
 
 ---
 
-## Built-in 4-App Showcase (`dot-app hello` / `examples/`)
+## Built-in 6-App Showcase Gallery (`dot-app hello` / `examples/`)
 
-1. **`01_malloy_revenue.app`** — Literal `<query type="malloy">` over `malloy/sales.malloy`, native Malloy filters, client-side `view-*` controls (`Raw / Rebase 100 / % change`, smoothing slider, Linear/Log scale), KPI sparklines vs. target, and tabbed **Performance Hierarchy** + **Quarterly Pivot** tables with live formulas (`total()`, `rank()`).
-2. **`02_sql_duckdb_analytics.app`** — Literal `<query type="raw-sql">` over DuckDB with interactive treemap click-to-drill (`dot.tooltip` + on-demand `dot.query`), gross-margin heatmap, tabs, and inline `{{query.col}}` citations.
-3. **`03_interactive_python_simulator.app`** — Interactive ARR simulator with live sliders feeding `<query type="python">`, deterministic `<chart type="plotly">` confidence fan chart (`save_figure`), CSV upload (`<filter type="file">`), and an action trigger (`<button action="save_scenario">` with `set_message` toast).
-4. **`04_locked_dot_cloud.app` + `.app.lock`** — Dot Cloud natural-language `.app` replayed deterministically offline via its verified sibling `.app.lock` with zero LLM calls.
+1. **`01_malloy_revenue.app`** (`BI & Semantic`) — Literal `<query type="malloy">` over `malloy/sales.malloy`, native Malloy filters, client-side `view-*` controls (`Raw / Rebase 100 / % change`, smoothing slider, Linear/Log scale), KPI sparklines vs. target, and tabbed **Performance Hierarchy** + **Quarterly Pivot** tables with live formulas (`total()`, `rank()`).
+2. **`02_sql_duckdb_analytics.app`** (`SQL & Exploration`) — Literal `<query type="raw-sql">` over DuckDB with interactive treemap click-to-drill (`dot.tooltip` + on-demand `dot.query`), zero-JS `click-filter` gross-margin heatmap & product table, tabs, and formatted `{{query.col | currency_whole}}` citations.
+3. **`03_interactive_python_simulator.app`** (`Python & Simulation`) — Interactive ARR simulator with live sliders feeding `<query type="python">`, deterministic `<chart type="plotly">` confidence fan chart (`save_figure`), CSV upload (`<filter type="file">`), and an action trigger (`<button action="save_scenario">` with `set_message` toast).
+4. **`04_locked_dot_cloud.app` + `.app.lock`** (`Dot Cloud Lockfile`) — Dot Cloud natural-language `.app` replayed deterministically offline via its verified sibling `.app.lock` with zero LLM calls.
+5. **`05_executive_board_memo.app`** (`Narrative & Memo`) — Evidence-style `<md>` narrative brief with live formatted citations (`currency_compact`, `percent_ratio`, `integer`), reusable external SQL (`src="queries/segment_quarter_matrix.sql"`), `<theme preset="executive"/>`, click-filtering heatmap, and weighted-margin scorecard.
+6. **`06_launch_control_slideshow.app`** (`Interactive Deck`) — Multi-slide executive launch deck with pill/arrow-key navigation, external Python scoring (`src="scripts/readiness_score.py"`), `<chart type="gauge">`, `<if>` conditional blocker alerts, and action trigger.
+
+Migrate legacy Dot Cloud `.app` files containing `<chart request="..."/>` into zero-LLM declarative apps automatically:
+
+```bash
+dot-app migrate ./apps/legacy.app --dry-run
+dot-app migrate ./apps/legacy.app --write --artifacts-dir ./artifacts
+```
 
 ---
 
@@ -202,7 +236,7 @@ pip install "dot-apps[postgres,bigquery,snowflake,clickhouse,oidc]"
 ## CLI Reference
 
 ```bash
-# Launch the built-in 4-app showcase immediately
+# Launch the built-in 6-app showcase gallery immediately
 dot-app hello
 
 # Scaffold a new starter workspace (sql | malloy | python), coding-agent skill, or GitHub Actions CI

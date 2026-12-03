@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
   <title>DuckDB SQL Explorer</title>
+  <meta name="category" content="SQL &amp; Exploration">
+  <meta name="description" content="Direct DuckDB SQL explorer with interactive treemap drill-downs, cross-filtering margin heatmap, and inline formatted citations.">
   <meta name="connection" content="warehouse">
   <meta name="refresh" content="5m">
   <theme color="#2563EB" base="stone" radius="0.5" space="3" card-style="bordered"/>

@@ -22,8 +22,14 @@ import DotChartCard from '@/components/dashboard/DotChartCard.vue'
 import DotTableCard from '@/components/dashboard/DotTableCard.vue'
 import NativeTable from '@/components/table/NativeTable.vue'
 import AppShell from '@/shell/AppShell.vue'
+import DotApp from '@/shell/DotApp.vue'
 import { useStandaloneRuntime } from '@/shell/useStandaloneRuntime'
 import { APP_CONTEXT_KEY } from '@/composables/appContext'
+import {
+  rewriteRelativeAssetUrl,
+  rewriteCssAssetUrls,
+  rewriteSrcsetAssetUrls,
+} from '@/utils/appAssetUrl'
 
 globalThis.ResizeObserver = class MockResizeObserver {
   constructor(cb) {
@@ -584,6 +590,249 @@ describe('Static Offline Bundle Mode & Deploy to Dot Cloud', () => {
     expect(deployItem.text()).toContain('Deploy to Dot Cloud')
     expect(deployItem.attributes('href')).toBe('https://app.getdot.ai')
     expect(deployItem.attributes('target')).toBe('_blank')
+
+    wrapper.unmount()
+  })
+})
+
+describe('Relative Asset URL Rewriting (assets/...)', () => {
+  let pinia
+  let stubLink
+
+  beforeEach(() => {
+    pinia = createPinia()
+    setActivePinia(pinia)
+    delete window.__DOT_APP_STATIC_BUNDLE__
+    stubLink = document.createElement('link')
+    stubLink.setAttribute('data-dot-app-utilities', '')
+    document.head.appendChild(stubLink)
+  })
+
+  afterEach(() => {
+    delete window.__DOT_APP_STATIC_BUNDLE__
+    stubLink?.remove()
+    vi.restoreAllMocks()
+    document.body.innerHTML = ''
+  })
+
+  it('rewrites relative assets/... URLs across helpers while preserving absolute and data: URIs', () => {
+    const ctx = { appId: 'sales/q1 overview', apiBase: 'https://apps.example.com/', staticMode: false }
+
+    expect(rewriteRelativeAssetUrl('assets/earth-dark.jpg', ctx)).toBe(
+      'https://apps.example.com/api/apps/sales/q1%20overview/assets/earth-dark.jpg'
+    )
+    expect(rewriteRelativeAssetUrl('./assets/sub/hero image.png?v=2', ctx)).toBe(
+      'https://apps.example.com/api/apps/sales/q1%20overview/assets/sub/hero%20image.png?v=2'
+    )
+    expect(rewriteRelativeAssetUrl('data:image/png;base64,iVBORw0KGgo=', ctx)).toBe(
+      'data:image/png;base64,iVBORw0KGgo='
+    )
+    expect(rewriteRelativeAssetUrl('https://cdn.example.com/assets/earth-dark.jpg', ctx)).toBe(
+      'https://cdn.example.com/assets/earth-dark.jpg'
+    )
+    expect(rewriteRelativeAssetUrl('http://localhost:8501/assets/earth-dark.jpg', ctx)).toBe(
+      'http://localhost:8501/assets/earth-dark.jpg'
+    )
+    expect(rewriteRelativeAssetUrl('/assets/earth-dark.jpg', ctx)).toBe('/assets/earth-dark.jpg')
+
+    expect(
+      rewriteCssAssetUrls(
+        'background-image: url("assets/earth-dark.jpg"), url(\'./assets/overlay.png\'), url(assets/grid.svg), url("https://cdn.example.com/a.png")',
+        { appId: 'demo', apiBase: '', staticMode: false }
+      )
+    ).toBe(
+      'background-image: url("/api/apps/demo/assets/earth-dark.jpg"), url(\'/api/apps/demo/assets/overlay.png\'), url(/api/apps/demo/assets/grid.svg), url("https://cdn.example.com/a.png")'
+    )
+
+    expect(
+      rewriteSrcsetAssetUrls('assets/hero-1x.jpg 1x, ./assets/hero-2x.jpg 2x, https://cdn.example.com/x.jpg 3x', {
+        appId: 'demo',
+        apiBase: '',
+        staticMode: false,
+      })
+    ).toBe('/api/apps/demo/assets/hero-1x.jpg 1x, /api/apps/demo/assets/hero-2x.jpg 2x, https://cdn.example.com/x.jpg 3x')
+  })
+
+  it('rewrites <img src>, <a href>, <video>/<source>/<audio>, and inline style url(...) in DashboardRenderer live mode', async () => {
+    const wrapper = mount(DashboardRenderer, {
+      global: {
+        plugins: [pinia],
+        directives: STUB_DIRECTIVES,
+        stubs: { ...ICON_STUB, Teleport: true },
+        provide: {
+          [APP_CONTEXT_KEY]: {
+            appId: 'finance/q1 report',
+            apiBase: '',
+            staticMode: false,
+          },
+        },
+      },
+      props: {
+        node: {
+          tag: 'div',
+          attrs: { style: 'background-image: url("assets/bg-dark.jpg");' },
+          children: [
+            { tag: 'img', attrs: { id: 'rel-img', src: 'assets/earth-dark.jpg', alt: 'Earth' } },
+            { tag: 'img', attrs: { id: 'dot-rel-img', src: './assets/logo.svg', alt: 'Logo' } },
+            { tag: 'img', attrs: { id: 'data-img', src: 'data:image/png;base64,AAAA', alt: 'Inline' } },
+            { tag: 'img', attrs: { id: 'https-img', src: 'https://cdn.example.com/pic.png', alt: 'CDN' } },
+            { tag: 'img', attrs: { id: 'abs-img', src: '/assets/static.png', alt: 'Root' } },
+            { tag: 'a', attrs: { id: 'asset-link', href: 'assets/q1-deck.pdf' }, text: 'Download' },
+            { tag: 'a', attrs: { id: 'ext-link', href: 'https://getdot.ai' }, text: 'Docs' },
+            {
+              tag: 'video',
+              attrs: { id: 'demo-video', poster: 'assets/thumb.jpg' },
+              children: [{ tag: 'source', attrs: { id: 'demo-source', src: 'assets/clip.mp4', type: 'video/mp4' } }],
+            },
+            { tag: 'audio', attrs: { id: 'demo-audio', src: './assets/briefing.mp3' } },
+            {
+              tag: 'div',
+              attrs: { id: 'bare-style', style: 'background: url(assets/tile.png) repeat;' },
+            },
+            {
+              tag: 'style',
+              attrs: {},
+              text: '.hero { background-image: url(\'assets/hero.webp\'); }',
+            },
+          ],
+        },
+      },
+    })
+
+    await nextTick()
+
+    expect(wrapper.attributes('style')).toContain('/api/apps/finance/q1%20report/assets/bg-dark.jpg')
+    expect(wrapper.find('#rel-img').attributes('src')).toBe('/api/apps/finance/q1%20report/assets/earth-dark.jpg')
+    expect(wrapper.find('#dot-rel-img').attributes('src')).toBe('/api/apps/finance/q1%20report/assets/logo.svg')
+    expect(wrapper.find('#data-img').attributes('src')).toBe('data:image/png;base64,AAAA')
+    expect(wrapper.find('#https-img').attributes('src')).toBe('https://cdn.example.com/pic.png')
+    expect(wrapper.find('#abs-img').attributes('src')).toBe('/assets/static.png')
+    expect(wrapper.find('#asset-link').attributes('href')).toBe('/api/apps/finance/q1%20report/assets/q1-deck.pdf')
+    expect(wrapper.find('#ext-link').attributes('href')).toBe('https://getdot.ai')
+    expect(wrapper.find('#demo-video').attributes('poster')).toBe('/api/apps/finance/q1%20report/assets/thumb.jpg')
+    expect(wrapper.find('#demo-source').attributes('src')).toBe('/api/apps/finance/q1%20report/assets/clip.mp4')
+    expect(wrapper.find('#demo-audio').attributes('src')).toBe('/api/apps/finance/q1%20report/assets/briefing.mp3')
+    expect(wrapper.find('#bare-style').attributes('style')).toContain('/api/apps/finance/q1%20report/assets/tile.png')
+
+    const injectedStyle = wrapper.element.querySelector('style')
+    expect(injectedStyle?.textContent).toContain('/api/apps/finance/q1%20report/assets/hero.webp')
+
+    wrapper.unmount()
+  })
+
+  it('skips relative asset URL rewriting in static bundle mode (appContext.staticMode or static global)', async () => {
+    // 1. Explicit staticMode on appContext
+    const wrapper = mount(DashboardRenderer, {
+      global: {
+        plugins: [pinia],
+        directives: STUB_DIRECTIVES,
+        stubs: { ...ICON_STUB, Teleport: true },
+        provide: {
+          [APP_CONTEXT_KEY]: {
+            appId: 'demo',
+            apiBase: '',
+            staticMode: true,
+          },
+        },
+      },
+      props: {
+        node: {
+          tag: 'div',
+          attrs: { style: 'background-image: url("assets/earth-dark.jpg");' },
+          children: [
+            { tag: 'img', attrs: { id: 'inlined-img', src: 'data:image/jpeg;base64,/9j/4AAQ' } },
+            { tag: 'img', attrs: { id: 'raw-asset', src: 'assets/earth-dark.jpg' } },
+          ],
+        },
+      },
+    })
+
+    await nextTick()
+    expect(wrapper.find('#inlined-img').attributes('src')).toBe('data:image/jpeg;base64,/9j/4AAQ')
+    expect(wrapper.find('#raw-asset').attributes('src')).toBe('assets/earth-dark.jpg')
+    expect(wrapper.attributes('style')).toContain('assets/earth-dark.jpg')
+    expect(wrapper.attributes('style')).not.toContain('/api/apps/')
+    wrapper.unmount()
+
+    // 2. window.__DOT_APP_STATIC_BUNDLE__ set (no explicit staticMode flag)
+    window.__DOT_APP_STATIC_BUNDLE__ = { app_id: 'demo', document: { body: { tag: 'body', children: [] } } }
+    const wrapper2 = mount(DashboardRenderer, {
+      global: {
+        plugins: [pinia],
+        directives: STUB_DIRECTIVES,
+        stubs: { ...ICON_STUB, Teleport: true },
+        provide: {
+          [APP_CONTEXT_KEY]: { appId: 'demo' },
+        },
+      },
+      props: {
+        node: { tag: 'img', attrs: { src: 'assets/earth-dark.jpg' } },
+      },
+    })
+    await nextTick()
+    expect(wrapper2.attributes('src')).toBe('assets/earth-dark.jpg')
+    wrapper2.unmount()
+  })
+
+  it('exposes appId, apiBase, and staticMode via DotApp appContext so rendered images resolve cleanly', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+      const u = String(url)
+      if (u.endsWith('/api/apps/geo%20demo/state')) {
+        return { ok: true, json: async () => ({ state: {} }) }
+      }
+      if (u.endsWith('/api/apps/geo%20demo/shell')) {
+        return {
+          ok: true,
+          json: async () => ({
+            id: 'geo demo',
+            title: 'Geo Demo',
+            document: {
+              title: 'Geo Demo',
+              config: { params: {}, theme: {} },
+              queries: [],
+              body: {
+                tag: 'body',
+                attrs: { style: 'background-image: url("assets/canvas.png");' },
+                children: [
+                  { tag: 'img', attrs: { class: 'earth-img', src: 'assets/earth-dark.jpg', alt: 'Earth' } },
+                ],
+              },
+            },
+          }),
+        }
+      }
+      if (u.endsWith('/api/apps/geo%20demo/runtime/stream')) {
+        return {
+          ok: true,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({ datasets: {}, artifacts: {} }),
+        }
+      }
+      return { ok: false, status: 404, json: async () => ({}) }
+    })
+
+    const wrapper = mount(DotApp, {
+      global: {
+        plugins: [pinia],
+        directives: STUB_DIRECTIVES,
+        stubs: { ...ICON_STUB, Teleport: true, ToastStack: true },
+      },
+      props: {
+        appId: 'geo demo',
+        baseUrl: 'https://dot.local/',
+        showToasts: false,
+      },
+    })
+
+    await flushPromises()
+    await nextTick()
+
+    expect(wrapper.find('.earth-img').attributes('src')).toBe(
+      'https://dot.local/api/apps/geo%20demo/assets/earth-dark.jpg'
+    )
+    expect(wrapper.find('.dot-app-body').attributes('style')).toContain(
+      'https://dot.local/api/apps/geo%20demo/assets/canvas.png'
+    )
 
     wrapper.unmount()
   })

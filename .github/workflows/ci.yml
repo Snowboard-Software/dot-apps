@@ -14,6 +14,8 @@ jobs:
         with:
           node-version: "20"
       - uses: astral-sh/setup-uv@v5
+      - name: Verify uv.lock matches pyproject.toml
+        run: uv lock --check
       - name: Install malloy-engine dependencies
         working-directory: packages/malloy-engine
         run: npm ci
@@ -30,6 +32,30 @@ jobs:
         run: .venv/bin/dot-app doctor ./examples
       - name: Validate example apps (SQL EXPLAIN + Malloy compile + Python AST)
         run: .venv/bin/dot-app validate ./examples
+      - name: Verify sdist-to-wheel build
+        run: |
+          uv build --out-dir dist-ci
+          .venv/bin/python - <<'PY'
+          import glob, tarfile, zipfile
+          sdists = glob.glob("dist-ci/*.tar.gz")
+          wheels = glob.glob("dist-ci/*.whl")
+          assert len(sdists) == 1 and len(wheels) == 1, (sdists, wheels)
+          with tarfile.open(sdists[0], "r:gz") as tf:
+              sdist_names = tf.getnames()
+          assert any(n.endswith("skills/dot-app/SKILL.md") for n in sdist_names), "sdist missing skills/dot-app/SKILL.md"
+          assert not any("/.agents/" in n for n in sdist_names), "sdist must exclude .agents/ symlink"
+          with zipfile.ZipFile(wheels[0]) as zf:
+              whl_names = set(zf.namelist())
+          for req in (
+              "dot_apps/_skills/dot-app/SKILL.md",
+              "dot_apps/_examples/02_sql_duckdb_analytics.app",
+              "dot_apps/static/standalone/static-viewer.js",
+              "dot_apps/static/standalone/static-viewer.css",
+          ):
+              assert req in whl_names, f"wheel missing {req}"
+          print("Verified sdist-to-wheel build cleanly.")
+          PY
+          rm -rf dist-ci
 
   frontend:
     runs-on: ubuntu-latest
@@ -42,4 +68,5 @@ jobs:
           bun install --frozen-lockfile || bun install
           bun run test:unit
           bun run build
+          bun run build:static
           bun run build:lib

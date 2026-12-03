@@ -407,13 +407,18 @@ def test_section_scoped_viewer_defaults_not_clobbered_by_file_filter(tmp_path: P
             <query name="q_sec" type="raw-sql" connection="duckdb">SELECT $region AS region</query>
             <data-table source="q_sec"/>
           </section>
+          <section id="sec_b" scope="filters">
+            <filter name="region" type="select" default="${attr.region}" editable="true"/>
+            <query name="q_sec_editable" type="raw-sql" connection="duckdb">SELECT $region AS region</query>
+            <data-table source="q_sec_editable"/>
+          </section>
         </body></html>""",
         encoding="utf-8",
     )
     engine = AppRuntimeEngine(tmp_path, dev_mode=False, default_ttl_s=300)
     client = TestClient(create_app(engine, auth_config=AuthConfig(mode="proxy", require_auth=True)))
 
-    # Sending file-level `region: APAC` must NOT clobber `sec_a.region`'s viewer default (`EMEA`)
+    # Sending file-level `region: APAC` must NOT clobber section viewer defaults (`EMEA`)
     resp = client.post(
         "/api/apps/sec_rls/runtime",
         json={"params": {"region": "APAC"}},
@@ -423,15 +428,25 @@ def test_section_scoped_viewer_defaults_not_clobbered_by_file_filter(tmp_path: P
     ds = resp.json()["datasets"]
     assert ds["q_file"]["rows"] == [{"region": "APAC"}]
     assert ds["q_sec"]["rows"] == [{"region": "EMEA"}]
+    assert ds["q_sec_editable"]["rows"] == [{"region": "EMEA"}]
 
-    # Explicit qualified param `sec_a.region` overrides only sec_a
+    # Viewer-bound filter without editable="true" is server-enforced: `sec_a.region` override is ignored!
     resp2 = client.post(
         "/api/apps/sec_rls/queries/q_sec",
         json={"params": {"region": "APAC", "sec_a.region": "LATAM"}},
         headers={"X-Forwarded-Email": "alice@acme.com", "X-Forwarded-Attr-Region": "EMEA"},
     )
     assert resp2.status_code == 200
-    assert resp2.json()["dataset"]["rows"] == [{"region": "LATAM"}]
+    assert resp2.json()["dataset"]["rows"] == [{"region": "EMEA"}]
+
+    # Explicit editable="true" allows qualified section override
+    resp3 = client.post(
+        "/api/apps/sec_rls/queries/q_sec_editable",
+        json={"params": {"region": "APAC", "sec_b.region": "LATAM"}},
+        headers={"X-Forwarded-Email": "alice@acme.com", "X-Forwarded-Attr-Region": "EMEA"},
+    )
+    assert resp3.status_code == 200
+    assert resp3.json()["dataset"]["rows"] == [{"region": "LATAM"}]
 
 
 def test_state_store_isolation_anonymous_vs_authenticated(tmp_path: Path):
@@ -528,14 +543,17 @@ save_df(df if not df.empty else [{"empty": True}])
     assert r_a.status_code == 200
     assert r_a.json()["datasets"]["read_up"]["rows"] == [{"col": "secret_alice"}]
 
-    # Viewer B submitting Viewer A's upload_id MUST NOT read Viewer A's file
+    # Viewer B submitting Viewer A's upload_id MUST fail explicitly (ERR-UPLOAD-NOT-FOUND) and never read Viewer A's file
     r_b = client.post(
         "/api/apps/up/runtime",
         json={"params": {"plan": uid}},
         headers={"X-Forwarded-Email": "bob@acme.com", "X-Forwarded-Attr-Region": "APAC"},
     )
     assert r_b.status_code == 200
-    assert r_b.json()["datasets"]["read_up"]["rows"] == [{"empty": True}]
+    ds_b = r_b.json()["datasets"]["read_up"]
+    assert ds_b["status"] == "failed"
+    assert ds_b["rows"] == []
+    assert "ERR-UPLOAD-NOT-FOUND" in (ds_b["error"] or "")
 
     # Oversized upload rejected with 413
     monkeypatch.setattr(uploads_mod, "MAX_UPLOAD_BYTES", 32)

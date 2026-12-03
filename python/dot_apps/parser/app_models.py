@@ -94,6 +94,11 @@ class DotParam(CanonicalParam):
     source: Optional[str] = None
     connection: Optional[str] = None
     accept: Optional[str] = None
+    # Server-enforced viewer RLS scope: when True, client-supplied param_values
+    # cannot override `default`. Viewer-token defaults (`${user_email}`, `${attr.*}`)
+    # are enforced by default unless the author opts in with `editable="true"`.
+    enforced: bool = False
+    editable: bool = False
 
 
 class DotConfig(BaseModel):
@@ -128,6 +133,10 @@ class DotQuery(BaseModel):
     model: Optional[str] = None
     source: Optional[str] = None
     trigger: Optional[str] = None
+    # Explicit opt-in for `<query type="python">` to execute on truncated upstream inputs
+    allow_truncated: bool = False
+    # Authored `type="..."` attribute before normalization (kept off wire; used by --dot-cloud lint)
+    raw_type: Optional[str] = Field(default=None, exclude=True)
     # Required for request-form queries — scopes the LLM-generated template.
     lead_table: Optional[str] = None
     # v2 auto-threading overrides. `uses` is a list of tokens like
@@ -174,6 +183,8 @@ class DotNode(BaseModel):
 
 class DotDocument(BaseModel):
     title: str = ""
+    description: str = ""
+    category: str = ""
     owner: str = ""
     default_connection: str = ""
     # File-level `<meta name="lead-table">` default. Per-query `lead-table=`

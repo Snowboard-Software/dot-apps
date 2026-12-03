@@ -1,14 +1,17 @@
 <template>
-  <Popover :open="open" @update:open="setOpen">
+  <Popover :open="disabled ? false : open" @update:open="disabled ? undefined : setOpen($event)">
     <PopoverTrigger as-child>
       <button
         class="dot-filter-pill"
-        :class="{ 'dot-filter-active': !!selection }"
+        :class="{ 'dot-filter-active': !!selection, 'dot-control-disabled': disabled }"
         v-bind="pillAttrs"
+        :disabled="disabled"
+        :aria-disabled="disabled"
+        :title="disabled ? disabledTitle || 'Frozen in static snapshot' : null"
         :data-test="`filter-${name}`"
         role="combobox"
         aria-haspopup="tree"
-        :aria-expanded="open"
+        :aria-expanded="disabled ? false : open"
         :aria-label="`${label} filter`"
       >
         <span v-if="label" class="dot-filter-label">{{ label }}</span>
@@ -128,6 +131,8 @@
     rows: { type: Array, default: () => [] },
     label: { type: String, default: '' },
     pillAttrs: { type: Object, default: () => ({}) },
+    disabled: { type: Boolean, default: false },
+    disabledTitle: { type: String, default: null },
   })
   const emit = defineEmits(['commit'])
 
@@ -165,6 +170,7 @@
   }
 
   function commit(next) {
+    if (props.disabled) return
     emit('commit', next)
   }
   function toggle(node) {

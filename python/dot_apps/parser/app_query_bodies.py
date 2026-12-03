@@ -22,6 +22,21 @@ from loguru import logger
 
 _QUERY_OPEN = re.compile(r"<query\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>", re.IGNORECASE)
 _QUERY_CLOSE = re.compile(r"</query\s*>", re.IGNORECASE)
+_QUERY_TYPE_ATTR = re.compile(
+    r"""\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`/]+))""",
+    re.IGNORECASE,
+)
+_QUERY_MODEL_ATTR = re.compile(
+    r"""\bmodel\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`/]+)""",
+    re.IGNORECASE,
+)
+_MALLOY_LITERAL_PREFIX_RE = re.compile(
+    r"^\s*(?:run\s*:|query\s*:|source\s*:|import\b)",
+    re.IGNORECASE,
+)
+_DOLLAR_QUOTE_RE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
+_SUSPICIOUS_MARKUP_RE = re.compile(r"<query\b|</head\s*>|<body\b", re.IGNORECASE)
+_HEAD_CLOSE_RE = re.compile(r"</head\s*>", re.IGNORECASE)
 _MD_OPEN = re.compile(r"<(md|markdown)\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>", re.IGNORECASE)
 _MD_CLOSE_BY_TAG = {
     "md": re.compile(r"</md\s*>", re.IGNORECASE),
@@ -80,44 +95,255 @@ def _find_outside(
     return None
 
 
-def query_body_spans(source: str) -> Iterator[tuple[int, int]]:
-    """The `(start, end)` offsets of every `<query>…</query>` body, in document order."""
+@dataclass(frozen=True)
+class _ScannedQueryBlock:
+    open_start: int
+    open_end: int
+    close_start: int | None
+    close_end: int | None
+    open_line: int
+    query_type: str
+    has_suspicious_markup: bool
+
+
+def _extract_query_type(open_tag_text: str) -> str:
+    m = _QUERY_TYPE_ATTR.search(open_tag_text)
+    if not m:
+        return ""
+    raw = next((g for g in m.groups() if g is not None), "")
+    return raw.strip().lower()
+
+
+def _scan_query_blocks(source: str) -> list[_ScannedQueryBlock]:
+    """Unified language-aware state-machine scanner for `<query ...>...</query>` blocks.
+
+    Skips SQL/Python/Malloy/JSON string literals (single-quoted, double-quoted, SQL
+    dollar-quoted `$$...$$` / `$tag$...$tag$`, Python/Malloy triple-quoted `'''...'''` /
+    `\"\"\"...\"\"\"`, Malloy backtick identifiers) and comments (`--`, `//`, `#`, `/*...*/`)
+    BEFORE locating the closing `</query>` tag or checking for stray HTML markup.
+    """
     skipped = [(m.start(), m.end()) for m in _SKIP_REGION.finditer(source)]
+    blocks: list[_ScannedQueryBlock] = []
+    n = len(source)
     pos = 0
+
     while (open_tag := _find_outside(_QUERY_OPEN, source, pos, skipped)) is not None:
         pos = open_tag.end()
         if open_tag.group().endswith("/>"):
             continue
-        close_tag = _find_outside(_QUERY_CLOSE, source, pos, skipped)
-        if close_tag is None:
+        open_line = source.count("\n", 0, open_tag.start()) + 1
+        open_text = open_tag.group(0)
+        qtype = _extract_query_type(open_text)
+        is_python = qtype == "python"
+        is_sql = qtype == "raw-sql"
+        is_json = qtype == "data"
+        is_malloy = qtype == "raw-malloy" or (
+            qtype == "malloy"
+            and (
+                bool(_QUERY_MODEL_ATTR.search(open_text))
+                or bool(_MALLOY_LITERAL_PREFIX_RE.match(source[pos : pos + 128]))
+            )
+        )
+        # Natural-language request queries (`type="sql"`, `dbt-sl`, `looker`, `cube`,
+        # bare `<query>`, or prose `type="malloy"` without `model=`/literal prefix)
+        # contain English prose with apostrophes/dashes and must NOT run code quote/comment scans.
+        is_prose = not (is_python or is_sql or is_json or is_malloy)
+
+        i = pos
+        close_start: int | None = None
+        close_end: int | None = None
+        has_suspicious = False
+        first_comment_close: tuple[int, int] | None = None
+
+        while i < n:
+            ch = source[i]
+
+            # 1. Closing </query> outside strings and comments
+            if ch == "<":
+                m_close = _QUERY_CLOSE.match(source, i)
+                if m_close is not None:
+                    close_start = i
+                    close_end = m_close.end()
+                    break
+                if _SUSPICIOUS_MARKUP_RE.match(source, i) is not None:
+                    has_suspicious = True
+
+            if is_prose:
+                i += 1
+                continue
+
+            # 2. Block comment /* ... */ (SQL, Malloy)
+            if (is_sql or is_malloy) and ch == "/" and i + 1 < n and source[i + 1] == "*":
+                end = source.find("*/", i + 2)
+                if end != -1:
+                    i = end + 2
+                    continue
+
+            # 3. Line comments: `--` (SQL/Malloy), `//` (Malloy), `#` (Python)
+            if (
+                ((is_sql or is_malloy) and ch == "-" and i + 1 < n and source[i + 1] == "-")
+                or (is_malloy and ch == "/" and i + 1 < n and source[i + 1] == "/")
+                or (is_python and ch == "#")
+            ):
+                nl = source.find("\n", i)
+                line_end = n if nl == -1 else nl
+                m_cc = _QUERY_CLOSE.search(source, i, line_end)
+                if m_cc is not None:
+                    rest_of_line = source[m_cc.end() : line_end]
+                    if _QUERY_OPEN.search(rest_of_line) is not None or _HEAD_CLOSE_RE.search(rest_of_line) is not None:
+                        close_start = m_cc.start()
+                        close_end = m_cc.end()
+                        break
+                    if first_comment_close is None and not has_suspicious:
+                        first_comment_close = (m_cc.start(), m_cc.end())
+                i = n if nl == -1 else nl + 1
+                continue
+
+            # 4. SQL dollar-quoted strings: $$...$$ or $tag$...$tag$
+            if (is_sql or is_malloy) and ch == "$":
+                m_dq = _DOLLAR_QUOTE_RE.match(source, i)
+                if m_dq is not None:
+                    delim = m_dq.group(0)
+                    end = source.find(delim, m_dq.end())
+                    if end != -1:
+                        i = end + len(delim)
+                        continue
+
+            # 5. Triple-quoted strings '''...''' or """...""" (Python / Malloy)
+            if (is_python or is_malloy) and ch in ("'", '"') and source[i : i + 3] == ch * 3:
+                delim = ch * 3
+                j = i + 3
+                found = -1
+                while j < n:
+                    if source[j] == "\\" and j + 1 < n:
+                        j += 2
+                        continue
+                    if source[j : j + 3] == delim:
+                        found = j + 3
+                        break
+                    j += 1
+                if found != -1:
+                    i = found
+                    continue
+
+            # 6. Malloy backtick-quoted identifiers `...`
+            if is_malloy and ch == "`":
+                nl = source.find("\n", i + 1)
+                line_end = n if nl == -1 else nl
+                j = i + 1
+                closed = -1
+                while j < line_end:
+                    if source[j] == "\\" and j + 1 < line_end:
+                        j += 2
+                        continue
+                    if source[j] == "`":
+                        closed = j + 1
+                        break
+                    j += 1
+                if closed != -1:
+                    i = closed
+                    continue
+
+            # 7. Single- and double-quoted strings / identifiers
+            if ch in ("'", '"'):
+                if is_json and ch == "'":
+                    i += 1
+                    continue
+                if is_sql:
+                    # Standard SQL allows multi-line single-quoted strings and doubled quotes ('' / "")
+                    is_escape_str = (
+                        ch == "'"
+                        and i > pos
+                        and source[i - 1] in ("E", "e")
+                        and (i - 1 == pos or not (source[i - 2].isalnum() or source[i - 2] == "_"))
+                    )
+                    j = i + 1
+                    closed = -1
+                    while j < n:
+                        c = source[j]
+                        if is_escape_str and c == "\\" and j + 1 < n:
+                            j += 2
+                            continue
+                        if c == ch:
+                            if j + 1 < n and source[j + 1] == ch:
+                                j += 2
+                                continue
+                            closed = j + 1
+                            break
+                        j += 1
+                    if closed != -1:
+                        i = closed
+                        continue
+                else:
+                    # Python, Malloy, JSON: match on the same line.
+                    nl = source.find("\n", i + 1)
+                    line_end = n if nl == -1 else nl
+                    j = i + 1
+                    closed = -1
+                    while j < line_end:
+                        c = source[j]
+                        if c == "\\" and j + 1 < line_end:
+                            j += 2
+                            continue
+                        if c == ch:
+                            if not is_python and not is_json and j + 1 < line_end and source[j + 1] == ch:
+                                j += 2
+                                continue
+                            closed = j + 1
+                            break
+                        j += 1
+                    if closed != -1:
+                        i = closed
+                        continue
+
+            i += 1
+
+        # If a same-line trailing comment (e.g. `SELECT 1 -- reporting note</query>`) hid the
+        # actual closing tag and no clean later `</query>` closed this block, close at that tag.
+        if (close_start is None or has_suspicious) and first_comment_close is not None:
+            close_start, close_end = first_comment_close
+            has_suspicious = False
+
+        blocks.append(
+            _ScannedQueryBlock(
+                open_start=open_tag.start(),
+                open_end=open_tag.end(),
+                close_start=close_start,
+                close_end=close_end,
+                open_line=open_line,
+                query_type=qtype,
+                has_suspicious_markup=has_suspicious,
+            )
+        )
+        if close_end is None:
+            break
+        pos = close_end
+
+    return blocks
+
+
+def query_body_spans(source: str) -> Iterator[tuple[int, int]]:
+    """The `(start, end)` offsets of every `<query>…</query>` body, in document order."""
+    for block in _scan_query_blocks(source):
+        if block.close_start is None:
             return
-        yield pos, close_tag.start()
-        pos = close_tag.start()
+        yield block.open_end, block.close_start
 
 
 def find_unclosed_query_lines(source: str) -> list[tuple[int, str]]:
     """Return `(line_number, message)` for `<query>` tags missing their closing `</query>`."""
-    skipped = [(m.start(), m.end()) for m in _SKIP_REGION.finditer(source)]
     issues: list[tuple[int, str]] = []
-    pos = 0
-    while (open_tag := _find_outside(_QUERY_OPEN, source, pos, skipped)) is not None:
-        pos = open_tag.end()
-        if open_tag.group().endswith("/>"):
-            continue
-        line_no = source.count("\n", 0, open_tag.start()) + 1
-        close_tag = _find_outside(_QUERY_CLOSE, source, pos, skipped)
-        if close_tag is None:
-            issues.append((line_no, "Unclosed <query> tag — missing closing </query>."))
+    for block in _scan_query_blocks(source):
+        if block.close_start is None:
+            issues.append((block.open_line, "Unclosed <query> tag — missing closing </query>."))
             break
-        body = source[pos:close_tag.start()]
-        if re.search(r"<query\b|</head\s*>|<body\b", body, re.IGNORECASE):
+        if block.has_suspicious_markup:
             issues.append(
                 (
-                    line_no,
+                    block.open_line,
                     "Unclosed <query> tag — encountered another <query>, </head>, or <body> before </query>.",
                 )
             )
-        pos = close_tag.end()
     return issues
 
 

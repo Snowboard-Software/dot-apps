@@ -87,10 +87,20 @@ describe("malloy-engine core", () => {
       stdio: ["ignore", "pipe", "pipe"],
     });
 
+    let stderr = "";
+    child.stderr?.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    child.stdout?.resume();
+
     try {
       const base = `http://127.0.0.1:${port}`;
       let ready = false;
-      for (let i = 0; i < 40; i++) {
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        if (child.exitCode !== null) {
+          break;
+        }
         try {
           const r = await fetch(`${base}/health`);
           if (r.ok) {
@@ -100,7 +110,10 @@ describe("malloy-engine core", () => {
         } catch {}
         await new Promise((r) => setTimeout(r, 100));
       }
-      assert.ok(ready, "malloy-engine server failed to become healthy");
+      assert.ok(
+        ready,
+        `malloy-engine server failed to become healthy within 15s (exitCode=${child.exitCode})${stderr ? `: ${stderr.trim()}` : ""}`
+      );
 
       const reqBody = JSON.stringify({
         files,

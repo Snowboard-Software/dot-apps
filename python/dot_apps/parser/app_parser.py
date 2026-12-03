@@ -774,7 +774,16 @@ def parse_dot_html(source: str, _migrated: bool = False) -> tuple[DotDocument, l
     soup = BeautifulSoup(masked_source, "html.parser")
 
     title = _extract_title(soup)
-    owner, default_lead_table, auto_cross_filter, default_connection, default_model, refresh = _extract_meta(soup)
+    (
+        owner,
+        default_lead_table,
+        auto_cross_filter,
+        default_connection,
+        default_model,
+        refresh,
+        description,
+        category,
+    ) = _extract_meta(soup)
 
     config = DotConfig()
     _extract_theme(soup, config, errors)
@@ -814,6 +823,8 @@ def parse_dot_html(source: str, _migrated: bool = False) -> tuple[DotDocument, l
 
     doc = DotDocument(
         title=title,
+        description=description,
+        category=category,
         owner=owner,
         default_connection=default_connection,
         default_lead_table=default_lead_table,
@@ -1146,11 +1157,13 @@ def _extract_title(soup: BeautifulSoup) -> str:
     return title_tag.get_text(strip=True) if title_tag else ""
 
 
-def _extract_meta(soup: BeautifulSoup) -> tuple[str, str, bool | None, str, str, str]:
+def _extract_meta(soup: BeautifulSoup) -> tuple[str, str, bool | None, str, str, str, str, str]:
     default_lead_table = ""
     default_connection = ""
     default_model = ""
     refresh = ""
+    description = ""
+    category = ""
     auto_cross_filter: bool | None = None
     owner = owner_from_meta_tags(owner_meta_tags(soup))
     for meta in soup.find_all("meta"):
@@ -1164,9 +1177,22 @@ def _extract_meta(soup: BeautifulSoup) -> tuple[str, str, bool | None, str, str,
             default_model = content
         elif name == "refresh":
             refresh = content
+        elif name == "description":
+            description = content
+        elif name == "category":
+            category = content
         elif name == "auto-cross-filter":
             auto_cross_filter = _bool_attr(content)
-    return owner, default_lead_table, auto_cross_filter, default_connection, default_model, refresh
+    return (
+        owner,
+        default_lead_table,
+        auto_cross_filter,
+        default_connection,
+        default_model,
+        refresh,
+        description,
+        category,
+    )
 
 
 def _extract_theme(soup: BeautifulSoup, config: DotConfig, errors: list[CompilationError]) -> None:
@@ -1477,6 +1503,12 @@ def _extract_filters(soup: BeautifulSoup, config: DotConfig, errors: list[Compil
                     for opt in options
                 ]
 
+        editable_attr = filt.get("editable")
+        is_editable = editable_attr is not None and (editable_attr == "" or _bool_attr(editable_attr))
+        locked_attr = filt.get("locked")
+        is_locked = locked_attr is not None and (locked_attr == "" or _bool_attr(locked_attr))
+        enforced = is_locked or (bool(default_token) and not is_editable)
+
         config.params[key] = DotParam(
             name=name,
             section=section,
@@ -1495,6 +1527,8 @@ def _extract_filters(soup: BeautifulSoup, config: DotConfig, errors: list[Compil
             source=filt.get("source"),
             connection=filt.get("connection"),
             accept=filt.get("accept"),
+            enforced=enforced,
+            editable=is_editable,
             widget=widget,
             scope=scope,
             disabled_when=filt.get("disabled-when"),
@@ -1642,6 +1676,17 @@ def _extract_queries(
                     start_line=getattr(q, "sourceline", None),
                 )
             )
+        allow_trunc_attr = q.get("allow-truncated")
+        allow_truncated = allow_trunc_attr is not None and str(allow_trunc_attr).strip().lower() in {"", "true"}
+        if allow_trunc_attr is not None and str(allow_trunc_attr).strip().lower() not in {"", "true", "false"}:
+            errors.append(
+                CompilationError(
+                    element=f'query[name="{name}"]',
+                    attr="allow-truncated",
+                    message="allow-truncated must be true or false",
+                    start_line=getattr(q, "sourceline", None),
+                )
+            )
 
         # Compatibility rule for `type="malloy"`: literal Malloy syntax (`run:`,
         # `query:`, `source:`, `import`) or explicit `model=` or external `src=`
@@ -1699,6 +1744,8 @@ def _extract_queries(
                 model=model,
                 source=source_attr,
                 trigger=trigger,
+                allow_truncated=allow_truncated,
+                raw_type=raw_type,
                 lead_table=lead_table,
                 uses=uses,
                 skips=skips,

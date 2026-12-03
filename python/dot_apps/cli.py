@@ -1,4 +1,4 @@
-"""CLI entrypoint for `dot-app` (`dev`, `serve`, `validate`, `export`, `impact`, `search`, `init`, `doctor`)."""
+"""CLI entrypoint for `dot-app` (`dev`, `serve`, `validate`, `export`, `migrate`, `examples`, `impact`, `search`, `init`, `doctor`)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -170,7 +171,7 @@ def cmd_hello(
     dot_url: Optional[str] = typer.Option(None, "--dot-url", help="Optional Dot Cloud URL for 'Ask Dot' handoff"),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Show full Uvicorn request logs"),
 ) -> None:
-    """Launch the built-in 4-app interactive showcase with zero setup (just like `streamlit hello`)."""
+    """Launch the built-in 6-app interactive showcase with zero setup (just like `streamlit hello`)."""
     examples_dir = _resolve_bundled_examples()
     if examples_dir is None:
         typer.echo("ERROR: Bundled showcase examples not found in this installation.", err=True)
@@ -528,6 +529,65 @@ def cmd_validate(
         raise typer.Exit(code=1)
 
 
+def _canonicalize_cli_filters(doc: Any, raw_filters: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Validate and canonicalize CLI `--filter key=val` names against declared params.
+
+    Maps unambiguous bare section filter names (e.g. `country=Paris`) to their canonical
+    qualified key (`country-explorer.country`) so query execution and static HTML export
+    serialize the exact same parameter map. Returns `(canonical_params, errors)`.
+    """
+    if not raw_filters:
+        return {}, []
+    from difflib import get_close_matches
+
+    params_defs = doc.config.params
+    exact_keys: set[str] = set(params_defs.keys())
+    bare_to_qualified: dict[str, list[str]] = {}
+    for key, pdef in params_defs.items():
+        if pdef.section and pdef.name:
+            bare_to_qualified.setdefault(pdef.name, []).append(key)
+
+    valid_keys = exact_keys | set(bare_to_qualified.keys())
+    sorted_valid = sorted(valid_keys)
+
+    canonical: dict[str, Any] = {}
+    errors: list[str] = []
+    # First map bare aliases, then apply explicit exact/qualified keys so explicit keys win if both are provided
+    for key, val in raw_filters.items():
+        if key in exact_keys:
+            continue
+        if key in bare_to_qualified:
+            matches = sorted(bare_to_qualified[key])
+            if len(matches) == 1:
+                canonical[matches[0]] = val
+            else:
+                errors.append(
+                    f"Ambiguous filter '{key}': declared in multiple sections ({', '.join(matches)}). "
+                    f"Specify the qualified name (e.g. --filter {matches[0]}=...)."
+                )
+        else:
+            close = get_close_matches(key, sorted_valid, n=1, cutoff=0.5)
+            did_you_mean = f" Did you mean '{close[0]}'?" if close else ""
+            declared_hint = (
+                f" Declared filters: {', '.join(sorted_valid)}."
+                if sorted_valid
+                else " This app declares no filters."
+            )
+            errors.append(f"Unknown filter '{key}'.{did_you_mean}{declared_hint}")
+
+    for key, val in raw_filters.items():
+        if key in exact_keys:
+            canonical[key] = val
+
+    return canonical, errors
+
+
+def _validate_cli_filters(doc: Any, param_values: dict[str, Any]) -> list[str]:
+    """Validate CLI `--filter key=val` names against declared params (bare and `section.name` forms)."""
+    _canonical, errors = _canonicalize_cli_filters(doc, param_values)
+    return errors
+
+
 @cli.command("export")
 def cmd_export(
     app_file: Path = typer.Argument(..., help="Path to a .app file"),
@@ -581,6 +641,33 @@ def cmd_export(
         try:
             app_id = app_file.stem
             loaded = engine.load_app(app_id)
+            if loaded.parse_errors and not allow_partial:
+                for pe in loaded.parse_errors:
+                    loc = f"line {pe.start_line}" if pe.start_line else "parse"
+                    typer.echo(f"ERROR [{loc}]: {pe.message}", err=True)
+                raise typer.Exit(code=1)
+
+            canonical_params, filter_errors = _canonicalize_cli_filters(loaded.document, param_values)
+            if filter_errors:
+                for fe in filter_errors:
+                    typer.echo(f"ERROR: {fe}", err=True)
+                raise typer.Exit(code=1)
+            param_values = canonical_params
+
+            from dot_apps.runtime.engine import _load_sibling_chart_artifacts_detailed
+
+            _valid_arts, invalid_arts = _load_sibling_chart_artifacts_detailed(
+                loaded.entry.path,
+                workspace_root=engine.workspace_root,
+            )
+            if invalid_arts and not allow_partial:
+                for art_fp, art_reason in invalid_arts:
+                    typer.echo(
+                        f"ERROR [ERR-INVALID-ARTIFACT]: Malformed chart artifact '{art_fp.name}': {art_reason}",
+                        err=True,
+                    )
+                raise typer.Exit(code=1)
+
             datasets: dict[str, Any] = {}
             artifacts: dict[str, Any] = {}
             for ev in engine.stream_app_runtime(app_id, param_values=param_values, refresh=True, loaded=loaded):
@@ -597,15 +684,18 @@ def cmd_export(
 
             output.parent.mkdir(parents=True, exist_ok=True)
             if chosen_fmt == "json":
+                json_payload: dict[str, Any] = {
+                    "id": app_id,
+                    "title": loaded.entry.title,
+                    "params": param_values,
+                    "datasets": datasets,
+                    "artifacts": artifacts,
+                }
+                if loaded.parse_errors:
+                    json_payload["parse_errors"] = [e.model_dump(mode="json") for e in loaded.parse_errors]
                 output.write_text(
                     json.dumps(
-                        {
-                            "id": app_id,
-                            "title": loaded.entry.title,
-                            "params": param_values,
-                            "datasets": datasets,
-                            "artifacts": artifacts,
-                        },
+                        json_payload,
                         indent=2,
                         allow_nan=False,
                     ),
@@ -620,6 +710,7 @@ def cmd_export(
                     datasets=datasets,
                     artifacts=artifacts,
                     param_values=param_values,
+                    workspace_root=engine.workspace_root,
                 )
                 output.write_text(html_doc, encoding="utf-8")
                 typer.echo(f"Exported standalone HTML report -> {output}")
@@ -972,6 +1063,52 @@ def cmd_run(
         try:
             app_id = app_file.stem
             loaded = engine.load_app(app_id)
+            if loaded.parse_errors:
+                if as_json:
+                    typer.echo(
+                        json.dumps(
+                            {
+                                "app": app_file.name,
+                                "title": loaded.entry.title,
+                                "params": param_values,
+                                "ok": False,
+                                "parse_errors": [e.model_dump(mode="json") for e in loaded.parse_errors],
+                                "datasets": {},
+                            },
+                            indent=2,
+                            allow_nan=False,
+                        )
+                    )
+                else:
+                    for pe in loaded.parse_errors:
+                        loc = f"line {pe.start_line}" if pe.start_line else "parse"
+                        typer.echo(f"ERROR [{loc}]: {pe.message}", err=True)
+                raise typer.Exit(code=1)
+
+            canonical_params, filter_errors = _canonicalize_cli_filters(loaded.document, param_values)
+            if filter_errors:
+                if as_json:
+                    typer.echo(
+                        json.dumps(
+                            {
+                                "app": app_file.name,
+                                "title": loaded.entry.title,
+                                "params": param_values,
+                                "ok": False,
+                                "error": "; ".join(filter_errors),
+                                "invalid_filters": filter_errors,
+                                "datasets": {},
+                            },
+                            indent=2,
+                            allow_nan=False,
+                        )
+                    )
+                else:
+                    for fe in filter_errors:
+                        typer.echo(f"ERROR: {fe}", err=True)
+                raise typer.Exit(code=1)
+            param_values = canonical_params
+
             datasets: dict[str, Any] = {}
             if query:
                 try:
@@ -1147,13 +1284,16 @@ def cmd_lock_bless(
 def cmd_lock_eject(
     app_file: Path = typer.Argument(..., help="Path to a locked .app file to convert to literal SQL/Malloy"),
     remove_lock: bool = typer.Option(False, "--remove-lock", help="Delete the sibling .app.lock file after ejecting"),
+    connections: Optional[Path] = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
 ) -> None:
     """Convert a Dot Cloud locked NL `.app` file into a standalone literal `raw-sql` / `malloy` app."""
     if not app_file.is_file() or app_file.suffix != ".app":
         typer.echo(f"ERROR: App file not found or not a .app file: {app_file}", err=True)
         raise typer.Exit(code=1)
 
+    from dot_apps.connectors import ConnectionsRegistry
     from dot_apps.lock import eject_locked_queries_to_source, load_app_lock_detailed, lock_path_for
+    from dot_apps.parser import parse_dot_html
 
     lock, err = load_app_lock_detailed(app_file)
     if err:
@@ -1163,14 +1303,59 @@ def cmd_lock_eject(
         typer.echo(f"ERROR: No lockfile found at {app_file}.lock", err=True)
         raise typer.Exit(code=1)
 
+    registry = None
+    try:
+        registry = ConnectionsRegistry.load(_workspace_root_for(app_file.resolve()), config_path=connections)
+    except Exception:
+        registry = None
+
     src = app_file.read_text(encoding="utf-8")
-    new_src, ejected = eject_locked_queries_to_source(src, lock)
+    try:
+        new_src, ejected = eject_locked_queries_to_source(src, lock, registry=registry)
+    except ValueError as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(code=1)
     if not ejected:
-        typer.echo("No lockfile-backed queries were found to eject.")
+        if remove_lock:
+            orig_doc, _ = parse_dot_html(src)
+            remaining = [q.name for q in orig_doc.queries if q.kind in {"sql_request", "dbt_sl_request"}]
+            if remaining:
+                typer.echo(
+                    f"ERROR: Refusing to delete {lock_path_for(app_file).name} because request query(s) "
+                    f"still require a lockfile: {', '.join(remaining)}.",
+                    err=True,
+                )
+                raise typer.Exit(code=1)
+        typer.echo("No lockfile-backed request queries were found to eject.")
         return
 
-    app_file.write_text(new_src, encoding="utf-8")
+    # Atomic replace of the .app file BEFORE removing the lockfile, preserving original file permissions
+    orig_mode = stat.S_IMODE(app_file.stat().st_mode)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{app_file.name}.", suffix=".tmp", dir=str(app_file.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(new_src)
+        os.chmod(tmp_path, orig_mode)
+        os.replace(tmp_path, app_file)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
     if remove_lock:
+        reparsed_doc, _ = parse_dot_html(new_src)
+        remaining_locked = [
+            q.name for q in reparsed_doc.queries if q.kind in {"sql_request", "dbt_sl_request"}
+        ]
+        if remaining_locked:
+            typer.echo(
+                f"Ejected {len(ejected)} locked query(s) ({', '.join(ejected)}) into literal SQL/Malloy in {app_file.name}."
+            )
+            typer.echo(
+                f"ERROR: Refusing to delete {lock_path_for(app_file).name} because remaining request query(s) "
+                f"still require a lockfile: {', '.join(remaining_locked)}.",
+                err=True,
+            )
+            raise typer.Exit(code=1)
         lock_path_for(app_file).unlink(missing_ok=True)
     typer.echo(f"Ejected {len(ejected)} locked query(s) ({', '.join(ejected)}) into literal SQL/Malloy in {app_file.name}.")
 
@@ -1648,21 +1833,24 @@ def cmd_search(
                 )
             body_text = q.body
             base_line = q.body_start_line or q.start_line or 1
+            source_path: str | None = None
             if q.src:
                 resolved_src, err = resolve_query_src_path(entry.path, ws_root, q.src)
                 if resolved_src is not None and not err:
                     body_text = resolved_src.read_text(encoding="utf-8")
                     base_line = 1
+                    source_path = q.src
             if body_text and needle in body_text.lower():
                 for idx, line in enumerate(body_text.splitlines()):
                     if needle in line.lower():
-                        matches.append(
-                            {
-                                "field": "query",
-                                "line": base_line + idx,
-                                "snippet": f"[{q.name}] {_make_snippet(line, term)}",
-                            }
-                        )
+                        match_item: dict[str, Any] = {
+                            "field": "query",
+                            "line": base_line + idx,
+                            "snippet": f"[{q.name}] {_make_snippet(line, term)}",
+                        }
+                        if source_path is not None:
+                            match_item["source_path"] = source_path
+                        matches.append(match_item)
                         break
 
         if matches:
@@ -1697,8 +1885,9 @@ def cmd_search(
     for r in results:
         typer.echo(f"\n{r['path']} — {r['title']}")
         for m in r["matches"]:
+            src_str = f" {m['source_path']}" if m.get("source_path") else ""
             line_str = f":{m['line']}" if m.get("line") else ""
-            typer.echo(f"  [{m['field']}]{line_str} {m['snippet']}")
+            typer.echo(f"  [{m['field']}]{src_str}{line_str} {m['snippet']}")
 
 
 @cli.command("init")
@@ -1801,6 +1990,431 @@ def cmd_init(
     typer.echo(f"  dot-app dev {directory} --open")
 
 
+@cli.command("migrate")
+def cmd_migrate(
+    path: Path = typer.Argument(..., help="Path to a .app file or directory of .app files"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview migration diff without writing files (default)"),
+    write: bool = typer.Option(False, "--write", help="Apply migration changes and copy matched artifacts to disk"),
+    eject_lock: bool = typer.Option(False, "--eject-lock", help="Also eject sibling .app.lock queries into literal SQL/Malloy"),
+    artifacts_dir: Optional[Path] = typer.Option(
+        None,
+        "--artifacts-dir",
+        help="Directory containing pre-rendered *.chart.json artifacts to copy into {app_stem}.assets/",
+    ),
+    connections: Optional[Path] = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
+    sample_live: bool = typer.Option(
+        False,
+        "--sample-live",
+        help="Allow executing eligible read-only queries to sample rows when schema-only inspection is insufficient (never executes action queries)",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output"),
+) -> None:
+    """Deterministically migrate legacy Dot Cloud `<chart request="..."/>` apps to native charts & offline artifacts."""
+    _require_existing_path(path)
+    if dry_run and write:
+        raise typer.BadParameter("Pass either --dry-run or --write, not both.")
+    do_write = bool(write and not dry_run)
+
+    from loguru import logger
+    from dot_apps.connectors import close_sql_pools
+    from dot_apps.migrate import migrate_app_file
+    from dot_apps.runtime.engine import discover_apps
+
+    logger.remove()
+    logger.add(sys.stderr, level="WARNING")
+
+    entries = discover_apps(path)
+    if not entries:
+        msg = f"No .app files found in {path.resolve()}"
+        if as_json:
+            typer.echo(json.dumps({"ok": False, "error": msg, "results": []}, indent=2))
+        else:
+            typer.echo(f"ERROR: {msg}", err=True)
+        raise typer.Exit(code=1)
+
+    results = []
+    try:
+        for entry in entries:
+            res = migrate_app_file(
+                entry.path,
+                write=do_write,
+                eject_lock=eject_lock,
+                artifacts_dir=artifacts_dir,
+                connections_path=connections,
+                validate=do_write,
+                sample_live=sample_live,
+            )
+            results.append(res)
+    finally:
+        try:
+            close_sql_pools()
+        except Exception:
+            pass
+
+    total_val_errors = sum(len(r.validation_errors) for r in results)
+
+    if as_json:
+        payload = {
+            "ok": total_val_errors == 0,
+            "mode": "write" if do_write else "dry-run",
+            "results": [
+                {
+                    "path": str(r.app_path),
+                    "changed": r.changed,
+                    "written": r.written,
+                    "ejected_queries": r.ejected_queries,
+                    "copied_artifacts": r.copied_artifacts,
+                    "migrated_charts": [
+                        {
+                            "card_id": c.card_id,
+                            "source": c.source,
+                            "before_type": c.before_type,
+                            "after_type": c.after_type,
+                            "added_attrs": c.added_attrs,
+                            "artifact_copied": c.artifact_copied,
+                            "skipped_reason": c.skipped_reason,
+                        }
+                        for c in r.migrated_charts
+                    ],
+                    "diff": r.diff,
+                    "validation_errors": [
+                        {"code": i.code, "line": i.line, "message": i.message} for i in r.validation_errors
+                    ],
+                    "validation_warnings": [
+                        {"code": i.code, "line": i.line, "message": i.message} for i in r.validation_warnings
+                    ],
+                }
+                for r in results
+            ],
+        }
+        typer.echo(json.dumps(payload, indent=2))
+    else:
+        for r in results:
+            converted = [c for c in r.migrated_charts if not c.skipped_reason]
+            skipped = [c for c in r.migrated_charts if c.skipped_reason]
+            status_tag = "WROTE" if r.written else ("DRY-RUN" if r.changed else "UNCHANGED")
+            typer.echo(f"[{status_tag}] {r.app_path.name}")
+            if r.ejected_queries:
+                typer.echo(f"  ejected queries: {', '.join(r.ejected_queries)}")
+            for c in converted:
+                if c.artifact_copied:
+                    typer.echo(f"  chart '{c.card_id}' ({c.source}): linked offline artifact -> {c.artifact_copied}")
+                else:
+                    attrs_str = " ".join(f'{k}="{v}"' for k, v in c.added_attrs.items())
+                    type_note = f"{c.before_type} -> {c.after_type}" if c.before_type != c.after_type else c.after_type
+                    typer.echo(f"  chart '{c.card_id}' ({c.source}): [{type_note}] {attrs_str}")
+            for c in skipped:
+                typer.echo(f"  skipped '{c.card_id}' ({c.source}): {c.skipped_reason}")
+            if r.diff and not do_write:
+                typer.echo("")
+                typer.echo(r.diff.rstrip("\n"))
+            if r.written:
+                if r.validation_errors:
+                    for err in r.validation_errors:
+                        typer.echo(f"  VALIDATION ERROR: {err.message}", err=True)
+                else:
+                    warn_note = f" ({len(r.validation_warnings)} warning(s))" if r.validation_warnings else ""
+                    typer.echo(f"  validated: 0 errors{warn_note}.")
+        if not do_write and any(r.changed for r in results):
+            typer.echo("\nRe-run with --write to apply these changes.")
+
+    if total_val_errors > 0:
+        raise typer.Exit(code=1)
+
+
+def _plan_example_copy(examples_dir: Path, entry_path: Path, target_dir: Path) -> list[tuple[str, Path, Path]]:
+    """Collect the complete ordered list of `(rel_posix, src_file, dst_file)` for an example app and its deps."""
+    from dot_apps.parser import parse_dot_html
+
+    ex_root = examples_dir.resolve()
+    planned: list[tuple[str, Path, Path]] = []
+    seen_rels: set[str] = set()
+
+    def _add_rel(rel_path: Path) -> None:
+        src = (ex_root / rel_path).resolve()
+        if not src.exists() or not src.is_relative_to(ex_root):
+            return
+        if src.is_dir():
+            for child in sorted(src.rglob("*")):
+                if child.is_file():
+                    child_rel = child.relative_to(ex_root)
+                    rel_str = child_rel.as_posix()
+                    if rel_str not in seen_rels:
+                        seen_rels.add(rel_str)
+                        planned.append((rel_str, child, target_dir / child_rel))
+        else:
+            rel_str = rel_path.as_posix()
+            if rel_str not in seen_rels:
+                seen_rels.add(rel_str)
+                planned.append((rel_str, src, target_dir / rel_path))
+
+    rel_app = entry_path.relative_to(examples_dir)
+    _add_rel(rel_app)
+
+    lock_rel = Path(f"{rel_app.as_posix()}.lock")
+    if (examples_dir / lock_rel).is_file():
+        _add_rel(lock_rel)
+    assets_rel = rel_app.parent / f"{entry_path.stem}.assets"
+    if (examples_dir / assets_rel).is_dir():
+        _add_rel(assets_rel)
+
+    source = entry_path.read_text(encoding="utf-8")
+    doc, _ = parse_dot_html(source)
+
+    needs_warehouse = doc.default_connection == "warehouse" or any(
+        (q.connection == "warehouse") or (q.kind in {"sql", "sql_request"}) for q in doc.queries
+    )
+    needs_malloy = bool(doc.default_model) or any(q.kind == "malloy" or q.model for q in doc.queries)
+
+    for q in doc.queries:
+        if q.src:
+            _add_rel(Path(q.src))
+        if q.model:
+            _add_rel(Path(q.model))
+    if doc.default_model:
+        _add_rel(Path(doc.default_model))
+
+    if needs_malloy:
+        if (examples_dir / "malloy" / "malloy-config.json").is_file():
+            _add_rel(Path("malloy/malloy-config.json"))
+        if (examples_dir / "data" / "orders.csv").is_file():
+            _add_rel(Path("data/orders.csv"))
+        if (examples_dir / "connections.yaml").is_file():
+            _add_rel(Path("connections.yaml"))
+
+    if needs_warehouse:
+        if (examples_dir / "connections.yaml").is_file():
+            _add_rel(Path("connections.yaml"))
+        if (examples_dir / "data" / "warehouse.duckdb").is_file():
+            _add_rel(Path("data/warehouse.duckdb"))
+
+    # If connections.yaml is copied, also include every local file referenced by its declared connections
+    # (e.g. data/warehouse.duckdb, malloy/malloy-config.json) so `dot-app doctor` passes cleanly on the copy.
+    if "connections.yaml" in seen_rels and (examples_dir / "connections.yaml").is_file():
+        import yaml
+
+        try:
+            conn_doc = yaml.safe_load((examples_dir / "connections.yaml").read_text(encoding="utf-8")) or {}
+            conns = conn_doc.get("connections") if isinstance(conn_doc, dict) else None
+            if isinstance(conns, dict):
+                for cfg in conns.values():
+                    if not isinstance(cfg, dict):
+                        continue
+                    for key in ("path", "config_file"):
+                        raw_ref = cfg.get(key)
+                        if isinstance(raw_ref, str) and raw_ref and raw_ref != ":memory:" and not Path(raw_ref).is_absolute():
+                            _add_rel(Path(raw_ref))
+        except Exception:
+            pass
+
+    return planned
+
+
+def _copy_example_with_deps(
+    examples_dir: Path,
+    entry_path: Path,
+    target_dir: Path,
+    *,
+    force: bool = False,
+) -> tuple[list[str], list[str], list[str]]:
+    """Copy a bundled example `.app` and its deps into `target_dir`.
+
+    Preflights the full copy set (including every required parent directory): skips byte-identical
+    files, detects differing collisions and non-directory parent collisions, and refuses to write
+    anything when collisions exist unless `force=True` (parent-path collisions always fail cleanly).
+    Returns `(copied, skipped_identical, conflicts)`.
+    """
+    planned = _plan_example_copy(examples_dir, entry_path, target_dir)
+    to_copy: list[tuple[str, Path, Path]] = []
+    skipped_identical: list[str] = []
+    conflicts: list[str] = []
+    parent_conflicts: list[str] = []
+
+    if target_dir.exists() and not target_dir.is_dir():
+        parent_conflicts.append(f"{target_dir} (exists as a file, cannot be used as target directory)")
+        return [], [], parent_conflicts
+
+    seen_parent_conflicts: set[str] = set()
+    for rel_str, src, dst in planned:
+        # Preflight every intermediate parent directory between target_dir and dst.parent
+        parent_blocked = False
+        cur = dst.parent
+        ancestors: list[Path] = []
+        while cur != target_dir and cur != cur.parent:
+            ancestors.append(cur)
+            cur = cur.parent
+        for anc in reversed(ancestors):
+            if anc.exists() and not anc.is_dir():
+                anc_rel = anc.relative_to(target_dir).as_posix()
+                msg = f"{anc_rel} (exists as a file, blocks directory creation for {rel_str})"
+                if anc_rel not in seen_parent_conflicts:
+                    seen_parent_conflicts.add(anc_rel)
+                    parent_conflicts.append(msg)
+                parent_blocked = True
+                break
+        if parent_blocked:
+            continue
+
+        if dst.exists():
+            if dst.is_dir():
+                parent_conflicts.append(f"{rel_str} (exists as a directory, cannot overwrite with file)")
+            elif dst.is_file() and src.read_bytes() == dst.read_bytes():
+                skipped_identical.append(rel_str)
+            else:
+                conflicts.append(rel_str)
+                if force:
+                    to_copy.append((rel_str, src, dst))
+        else:
+            to_copy.append((rel_str, src, dst))
+
+    if parent_conflicts:
+        return [], skipped_identical, parent_conflicts + conflicts
+
+    if conflicts and not force:
+        return [], skipped_identical, conflicts
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+    copied: list[str] = []
+    for rel_str, src, dst in to_copy:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        copied.append(rel_str)
+    return copied, skipped_identical, conflicts
+
+
+@cli.command("examples")
+def cmd_examples(
+    slug: Optional[str] = typer.Argument(None, help="Optional example slug or partial name to copy into --dir"),
+    target: Path = typer.Option(Path("."), "--dir", "-d", help="Target directory when copying a showcase example"),
+    force: bool = typer.Option(False, "--force", help="Overwrite existing differing files in the target directory"),
+    as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output"),
+) -> None:
+    """List all bundled showcase apps, or copy one (with its data/queries/scripts) into your workspace."""
+    from difflib import get_close_matches
+    from dot_apps.runtime.engine import discover_apps
+
+    examples_dir = _resolve_bundled_examples()
+    if examples_dir is None:
+        typer.echo("ERROR: Bundled showcase examples not found in this installation.", err=True)
+        raise typer.Exit(code=1)
+
+    entries = discover_apps(examples_dir)
+
+    if not slug:
+        if as_json:
+            typer.echo(
+                json.dumps(
+                    {
+                        "examples": [
+                            {
+                                "slug": e.app_id,
+                                "title": e.title,
+                                "category": e.category,
+                                "description": e.description,
+                                "query_kinds": list(e.query_kinds),
+                            }
+                            for e in entries
+                        ]
+                    },
+                    indent=2,
+                )
+            )
+            return
+        typer.echo(f"Dot Apps showcase examples ({len(entries)} available):\n")
+        for e in entries:
+            typer.echo(f"  {e.app_id:<34} [{e.category}]")
+            if e.description:
+                typer.echo(f"    {e.description}")
+        typer.echo("\nCopy an example into your folder:")
+        typer.echo("  dot-app examples 05_executive_board_memo --dir ./my-apps")
+        return
+
+    query = slug.strip().lower()
+    if query.endswith(".app"):
+        query = query[:-4]
+
+    matched = next((e for e in entries if e.app_id.lower() == query), None)
+    if matched is None:
+        substr_matches = [
+            e
+            for e in entries
+            if query in e.app_id.lower() or query in e.title.lower() or query in e.category.lower()
+        ]
+        if len(substr_matches) == 1:
+            matched = substr_matches[0]
+        elif len(substr_matches) > 1:
+            # Prefer app_id substring match over description/category
+            id_matches = [e for e in substr_matches if query in e.app_id.lower()]
+            matched = id_matches[0] if len(id_matches) == 1 else substr_matches[0]
+    if matched is None:
+        close = get_close_matches(query, [e.app_id.lower() for e in entries], n=1, cutoff=0.45)
+        if close:
+            matched = next((e for e in entries if e.app_id.lower() == close[0]), None)
+
+    if matched is None:
+        available = ", ".join(e.app_id for e in entries)
+        typer.echo(f"ERROR: No bundled example matched '{slug}'. Available: {available}", err=True)
+        raise typer.Exit(code=1)
+
+    dest = target.resolve()
+    copied, skipped_identical, conflicts = _copy_example_with_deps(
+        examples_dir,
+        matched.path,
+        dest,
+        force=force,
+    )
+    if conflicts and (not force or not copied):
+        if as_json:
+            typer.echo(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "slug": matched.app_id,
+                        "title": matched.title,
+                        "target_dir": str(dest),
+                        "conflicts": conflicts,
+                        "skipped_identical": skipped_identical,
+                        "copied_files": [],
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            typer.echo(
+                f"ERROR: Refusing to copy example due to {len(conflicts)} path conflict(s) in {dest}:",
+                err=True,
+            )
+            for rel in conflicts:
+                typer.echo(f"  ! {rel}", err=True)
+            if not force:
+                typer.echo("Re-run with --force to overwrite existing differing files.", err=True)
+        raise typer.Exit(code=1)
+
+    if as_json:
+        typer.echo(
+            json.dumps(
+                {
+                    "ok": True,
+                    "slug": matched.app_id,
+                    "title": matched.title,
+                    "category": matched.category,
+                    "target_dir": str(dest),
+                    "copied_files": copied,
+                    "skipped_identical": skipped_identical,
+                },
+                indent=2,
+            )
+        )
+        return
+
+    typer.echo(f"Copied '{matched.title}' ({matched.app_id}) -> {dest}")
+    for rel in copied:
+        typer.echo(f"  + {rel}")
+    for rel in skipped_identical:
+        typer.echo(f"  = {rel} (already up-to-date)")
+    typer.echo(f"\nRun: dot-app dev {target / f'{matched.app_id}.app'} --open")
+
+
 @cli.command("doctor")
 def cmd_doctor(
     path: Path = typer.Argument(Path("."), help="Workspace directory to inspect"),
@@ -1817,8 +2431,23 @@ def cmd_doctor(
             ok_overall = False
         checks.append({"name": name, "status": status, "detail": detail})
 
-    # 1. Python
+    # 1. Python & DuckDB version alignment
     _record("python", "ok", f"{sys.version.split()[0]} ({sys.executable})")
+    try:
+        import duckdb
+
+        py_ddb_ver = getattr(duckdb, "__version__", "unknown")
+        py_ddb_major = int(str(py_ddb_ver).split(".", 1)[0]) if str(py_ddb_ver)[0:1].isdigit() else 1
+        if py_ddb_major >= 2:
+            _record(
+                "duckdb",
+                "warn",
+                f"v{py_ddb_ver} (Malloy bundles DuckDB 1.5.x; pin duckdb>=1.1,<2.0 for cross-runtime .duckdb compatibility)",
+            )
+        else:
+            _record("duckdb", "ok", f"v{py_ddb_ver} (compatible with Malloy DuckDB 1.x storage)")
+    except Exception as exc:
+        _record("duckdb", "fail", f"duckdb unavailable: {exc}")
 
     # 2. Node.js
     node_bin = shutil.which("node")
@@ -1871,35 +2500,77 @@ def cmd_doctor(
             registry = ConnectionsRegistry.load(base_dir, config_path=connections)
             _record("connections.yaml", "ok", f"{len(registry.connections)} connection(s) loaded")
             try:
-                from dot_apps.connectors.malloy_executor import _MALLOY_ENV_SECRET_RE
+                from dot_apps.connectors.malloy_executor import (
+                    _MALLOY_ENV_SECRET_RE,
+                    resolve_malloy_config_path,
+                    synthesize_malloy_config_from_project,
+                )
 
+                has_malloy_conn = False
                 for cname, cfg in registry.connections.items():
                     if cfg.type == "malloy":
+                        has_malloy_conn = True
                         mdir = registry.resolve_path(cfg.model_dir) if cfg.model_dir else base_dir
-                        cfg_file = mdir / (cfg.config_file or "malloy-config.json")
+                        cfg_file, is_explicit = resolve_malloy_config_path(cfg, registry.config_dir, model_dir=mdir)
                         dot_cloud_proj = mdir / "project.json"
-                        if cfg_file.is_file():
+                        if cfg_file is not None and cfg_file.is_file():
                             try:
                                 raw_cfg = cfg_file.read_text(encoding="utf-8")
                                 json.loads(raw_cfg)
                                 env_vars = sorted(set(_MALLOY_ENV_SECRET_RE.findall(raw_cfg)))
                                 missing_vars = [v for v in env_vars if v not in (cfg.secrets or {}) and not os.environ.get(v)]
+                                try:
+                                    display_path = cfg_file.relative_to(registry.config_dir).as_posix()
+                                except ValueError:
+                                    display_path = str(cfg_file)
                                 if missing_vars:
                                     _record(
                                         f"conn:{cname}",
                                         "warn",
-                                        f"malloy ({cfg_file.name} valid, missing env var(s): {', '.join(missing_vars)})",
+                                        f"malloy ({display_path} valid, missing env var(s): {', '.join(missing_vars)})",
                                     )
                                 else:
-                                    _record(f"conn:{cname}", "ok", f"malloy ({cfg_file.relative_to(registry.config_dir)})")
+                                    _record(f"conn:{cname}", "ok", f"malloy ({display_path})")
                             except Exception as exc:
-                                _record(f"conn:{cname}", "fail", f"invalid {cfg_file.name}: {exc}")
-                        elif dot_cloud_proj.is_file():
+                                _record(f"conn:{cname}", "fail", f"invalid {cfg_file}: {exc}")
+                        elif is_explicit:
+                            checked = str(cfg_file) if cfg_file is not None else str(cfg.config_file)
+                            try:
+                                if cfg_file is not None:
+                                    checked = cfg_file.relative_to(registry.config_dir).as_posix()
+                            except ValueError:
+                                pass
                             _record(
                                 f"conn:{cname}",
-                                "warn",
-                                "Dot Cloud managed Malloy project.json detected — add malloy-config.json for standalone execution",
+                                "fail",
+                                f"malloy config_file not found (checked: {checked})",
                             )
+                        elif dot_cloud_proj.is_file():
+                            try:
+                                proj_display = dot_cloud_proj.relative_to(registry.config_dir).as_posix()
+                            except ValueError:
+                                proj_display = str(dot_cloud_proj)
+                            try:
+                                synth_cfg, mapped_conn = synthesize_malloy_config_from_project(
+                                    mdir,
+                                    registry.config_dir,
+                                    registry=registry,
+                                )
+                            except ValueError as exc:
+                                _record(f"conn:{cname}", "fail", f"malloy ({proj_display}): {exc}")
+                                continue
+                            if synth_cfg is not None and mapped_conn:
+                                _record(
+                                    f"conn:{cname}",
+                                    "ok",
+                                    f"malloy (synthesized from {proj_display} -> connection '{mapped_conn}')",
+                                )
+                            else:
+                                _record(
+                                    f"conn:{cname}",
+                                    "warn",
+                                    f"Dot Cloud {proj_display} detected, but no matching SQL connection in connections.yaml",
+                                )
                         else:
                             _record(f"conn:{cname}", "ok", f"malloy ({cfg.model_dir or 'workspace'}, implicit DuckDB)")
                         continue
@@ -1908,6 +2579,40 @@ def cmd_doctor(
                         _record(f"conn:{cname}", "ok", f"{cfg.type} connected")
                     except Exception as exc:
                         _record(f"conn:{cname}", "fail", registry.redact_secrets(str(exc), conn=cfg))
+
+                # Also inspect implicit `malloy/project.json` auto-bridge when no explicit `type: malloy` connection is declared
+                if not has_malloy_conn:
+                    implicit_mdir = base_dir / "malloy"
+                    implicit_proj = implicit_mdir / "project.json"
+                    if (
+                        implicit_proj.is_file()
+                        and not (implicit_mdir / "malloy-config.json").is_file()
+                        and not (base_dir / "malloy-config.json").is_file()
+                    ):
+                        try:
+                            proj_display = implicit_proj.relative_to(registry.config_dir).as_posix()
+                        except ValueError:
+                            proj_display = str(implicit_proj)
+                        try:
+                            synth_cfg, mapped_conn = synthesize_malloy_config_from_project(
+                                implicit_mdir,
+                                registry.config_dir,
+                                registry=registry,
+                            )
+                            if synth_cfg is not None and mapped_conn:
+                                _record(
+                                    "malloy:project.json",
+                                    "ok",
+                                    f"synthesized from {proj_display} -> connection '{mapped_conn}'",
+                                )
+                            else:
+                                _record(
+                                    "malloy:project.json",
+                                    "warn",
+                                    f"Dot Cloud {proj_display} detected, but no matching SQL connection in connections.yaml",
+                                )
+                        except ValueError as exc:
+                            _record("malloy:project.json", "fail", f"{proj_display}: {exc}")
             finally:
                 close_sql_pools()
         except Exception as exc:

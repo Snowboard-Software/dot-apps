@@ -1,17 +1,15 @@
 <template>
   <span>
     <template v-for="(seg, i) in segments" :key="i">
-      <span
+      <button
         v-if="seg.cite"
+        type="button"
         class="dot-cite"
         :class="{ 'dot-cite--outdated': outdated(seg.cite.q) }"
-        role="button"
-        tabindex="0"
         @click.stop="citeTarget = seg.cite"
-        @keydown.enter.prevent="citeTarget = seg.cite"
       >
         {{ seg.text }}
-      </span>
+      </button>
       <template v-else>{{ seg.text }}</template>
     </template>
   </span>
@@ -86,6 +84,22 @@
 </script>
 
 <style scoped>
+  button.dot-cite {
+    display: inline;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    line-height: inherit;
+    letter-spacing: inherit;
+    text-align: inherit;
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+  }
+
   .dot-cite--outdated {
     opacity: 0.6;
     transition: opacity 0.3s ease;

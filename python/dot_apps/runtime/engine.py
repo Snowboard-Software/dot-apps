@@ -39,6 +39,7 @@ from dot_apps.lock import (
     inspect_lock_entry,
     load_app_lock,
     load_app_lock_detailed,
+    resolve_locked_connection,
     verify_lock_entry,
 )
 from dot_apps.params.adapters.malloy import insert_params as insert_malloy_params
@@ -61,6 +62,7 @@ from dot_apps.parser.app_table_spec import _column_defs, _levels, table_column_p
 from dot_apps.parser.app_viewer_scope import (
     ViewerScopeError,
     document_with_viewer_defaults,
+    is_enforced_param,
     params_without_viewer_defaults,
     source_viewer_tokens,
 )
@@ -155,6 +157,246 @@ class AppEntry:
     has_lock: bool = False
     mtime: float = 0.0
     parse_errors: list[CompilationError] = field(default_factory=list)
+    description: str = ""
+    category: str = ""
+    theme_color: str | None = None
+    query_kinds: list[str] = field(default_factory=list)
+    has_plotly: bool = False
+    has_markdown: bool = False
+    query_count: int = 0
+    chart_count: int = 0
+
+
+def _display_query_kind(kind: str) -> str:
+    return "raw-sql" if kind == "sql" else kind
+
+
+def _infer_app_category(query_kinds: list[str], has_lock: bool) -> str:
+    kinds = set(query_kinds)
+    if "malloy" in kinds:
+        return "BI & Semantic"
+    if "python" in kinds:
+        return "Python & Simulation"
+    if has_lock or "sql_request" in kinds or "dbt_sl_request" in kinds:
+        return "Dot Cloud Lockfile"
+    return "SQL & Exploration"
+
+
+def _extract_gallery_meta(doc: DotDocument, has_lock: bool) -> dict[str, Any]:
+    user_queries = [q for q in doc.queries if not q.name.startswith(_OPTS_PREFIX)]
+    query_kinds = sorted({_display_query_kind(q.kind) for q in user_queries if q.kind})
+    nodes = _collect_nodes(doc.body)
+    charts = [n for n in nodes if n.tag == "chart"]
+    has_plotly = any((n.attrs.get("type") or "").strip().lower() == "plotly" for n in charts)
+    has_markdown = any(n.tag in {"md", "markdown"} for n in nodes)
+    category = (doc.category or "").strip() or _infer_app_category(query_kinds, has_lock)
+    return {
+        "description": (doc.description or "").strip(),
+        "category": category,
+        "theme_color": doc.config.theme.color,
+        "query_kinds": query_kinds,
+        "has_plotly": has_plotly,
+        "has_markdown": has_markdown,
+        "query_count": len(user_queries),
+        "chart_count": len(charts),
+    }
+
+
+def resolve_confined_asset_root(asset_dir: Path, workspace_root: Path) -> Path | None:
+    """Resolve `asset_dir` and return it ONLY if its resolved target stays inside `workspace_root.resolve()`.
+
+    Rejects symlinked `.assets` / `assets` directories whose resolved target escapes the trusted workspace.
+    """
+    try:
+        ws_root = workspace_root.resolve()
+        resolved = asset_dir.resolve()
+    except OSError:
+        return None
+    if not resolved.is_relative_to(ws_root):
+        return None
+    return resolved
+
+
+def _sibling_chart_artifact_paths(app_path: Path, *, workspace_root: Path | None = None) -> dict[str, Path]:
+    """Discover sibling `{app_stem}.assets/*.chart.json` files keyed by card id (stem before `.chart.json`)."""
+    ws_root = workspace_root if workspace_root is not None else app_path.resolve().parent
+    raw_assets_dir = app_path.parent / f"{app_path.stem}.assets"
+    assets_root = resolve_confined_asset_root(raw_assets_dir, ws_root)
+    if assets_root is None or not assets_root.is_dir():
+        return {}
+    found: dict[str, Path] = {}
+    for fp in sorted(assets_root.glob("*.chart.json")):
+        try:
+            resolved_fp = fp.resolve()
+        except OSError:
+            continue
+        if not resolved_fp.is_relative_to(assets_root) or not resolved_fp.is_file():
+            continue
+        card_id = fp.name[: -len(".chart.json")]
+        if card_id:
+            found[card_id] = resolved_fp
+    return found
+
+
+# Exact set of Plotly trace types registered in `packages/components/src/utils/staticPlotlyBundle.js`
+# (`scatter` from `plotly.js/lib/core` + all 25 static bundle modules).
+SUPPORTED_PLOTLY_TRACE_TYPES: frozenset[str] = frozenset(
+    {
+        "scatter",
+        "bar",
+        "pie",
+        "indicator",
+        "heatmap",
+        "waterfall",
+        "table",
+        "funnel",
+        "funnelarea",
+        "histogram",
+        "histogram2d",
+        "box",
+        "violin",
+        "treemap",
+        "sunburst",
+        "icicle",
+        "scatter3d",
+        "surface",
+        "choropleth",
+        "scattergeo",
+        "sankey",
+        "candlestick",
+        "ohlc",
+        "contour",
+        "scatterpolar",
+        "barpolar",
+    }
+)
+
+
+def validate_plotly_figure(obj: Any) -> tuple[bool, str | None]:
+    """Strictly validate a Plotly figure payload (`data` non-empty list of dict traces + `layout` dict).
+
+    Rejects empty `data`, null/non-dict trace entries (e.g. `{"data": [null], "layout": {}}`),
+    non-string or empty trace `type` values, and trace types outside `SUPPORTED_PLOTLY_TRACE_TYPES`.
+    """
+    if isinstance(obj, str):
+        try:
+            obj = json.loads(obj)
+        except Exception as exc:
+            return False, f"Figure JSON string could not be parsed: {exc}"
+    if not isinstance(obj, dict):
+        return False, "Plotly figure must be a JSON object."
+    if not isinstance(obj.get("layout"), dict):
+        return False, "Plotly figure must include a `layout` object."
+    data = obj.get("data")
+    if not isinstance(data, list) or len(data) == 0:
+        return False, "Plotly figure `data` must be a non-empty list of trace objects."
+    for idx, trace in enumerate(data):
+        if not isinstance(trace, dict):
+            return False, f"Plotly figure trace at index {idx} must be a non-null object."
+        if "type" in trace:
+            trace_type = trace["type"]
+            if not isinstance(trace_type, str) or not trace_type.strip():
+                return False, f"Plotly figure trace at index {idx} has an invalid `type` (must be a non-empty string)."
+            if trace_type not in SUPPORTED_PLOTLY_TRACE_TYPES:
+                hint = (
+                    f" (Plotly trace types are lowercase — use {trace_type.lower()!r})"
+                    if trace_type.lower() in SUPPORTED_PLOTLY_TRACE_TYPES
+                    else ""
+                )
+                return (
+                    False,
+                    f"Unsupported Plotly trace type {trace_type!r} at trace index {idx}{hint} "
+                    f"(supported: {', '.join(sorted(SUPPORTED_PLOTLY_TRACE_TYPES))}).",
+                )
+    return True, None
+
+
+def _is_valid_plotly_figure(obj: Any) -> bool:
+    """Return True if `obj` (or JSON string encoding it) is a valid Plotly figure."""
+    ok, _ = validate_plotly_figure(obj)
+    return ok
+
+
+def validate_chart_artifact_file(fp: Path, *, card_id: str | None = None) -> tuple[ArtifactResult | None, str | None]:
+    """Validate and parse a `.chart.json` artifact into an `ArtifactResult`.
+
+    Accepts either:
+      1. A raw Plotly figure object (`{"data": [{...}], "layout": {...}}`), or
+      2. A wrapped `ArtifactResult` dict (`{"status": "compiled", "output": <figure>}` or `{"figure": <figure>}`).
+
+    Returns `(artifact, None)` on success or `(None, reason)` if malformed.
+    """
+    resolved_card_id = (card_id or "").strip() or (
+        fp.name[: -len(".chart.json")] if fp.name.endswith(".chart.json") else fp.stem
+    )
+    try:
+        raw = json.loads(fp.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return None, f"Invalid JSON: {exc}"
+    if not isinstance(raw, dict):
+        return None, "Expected a JSON object at top level."
+
+    # Shape 1: wrapped ArtifactResult (`output` or `figure` key)
+    if "output" in raw or "figure" in raw:
+        fig_payload = raw.get("output") if "output" in raw else raw.get("figure")
+        ok_fig, fig_err = validate_plotly_figure(fig_payload)
+        if not ok_fig:
+            return None, f"Wrapped chart artifact is invalid: {fig_err}"
+        return (
+            ArtifactResult(
+                card_id=resolved_card_id,
+                status=str(raw.get("status") or "compiled"),
+                kind=str(raw.get("kind") or "plotly"),
+                output=fig_payload,
+                svg=raw.get("svg"),
+                viz_type=str(raw.get("viz_type") or ""),
+            ),
+            None,
+        )
+
+    # Shape 2: raw Plotly figure
+    ok_fig, fig_err = validate_plotly_figure(raw)
+    if ok_fig:
+        return (
+            ArtifactResult(
+                card_id=resolved_card_id,
+                status="compiled",
+                kind="plotly",
+                output=raw,
+            ),
+            None,
+        )
+    return None, fig_err or "Chart artifact JSON must contain a valid Plotly figure (`data` list of trace objects and `layout` object)."
+
+
+def _load_sibling_chart_artifacts_detailed(
+    app_path: Path,
+    *,
+    workspace_root: Path | None = None,
+) -> tuple[list[ArtifactResult], list[tuple[Path, str]]]:
+    """Load sibling `{app_stem}.assets/*.chart.json` files, returning `(valid_artifacts, invalid_errors)`."""
+    results: list[ArtifactResult] = []
+    errors: list[tuple[Path, str]] = []
+    ws_root = workspace_root if workspace_root is not None else app_path.resolve().parent
+    raw_assets_dir = app_path.parent / f"{app_path.stem}.assets"
+    if (raw_assets_dir.exists() or raw_assets_dir.is_symlink()) and resolve_confined_asset_root(raw_assets_dir, ws_root) is None:
+        errors.append((raw_assets_dir, "Sibling assets directory resolves outside the trusted app workspace."))
+        return results, errors
+    for card_id, fp in _sibling_chart_artifact_paths(app_path, workspace_root=ws_root).items():
+        art, err = validate_chart_artifact_file(fp, card_id=card_id)
+        if art is not None:
+            results.append(art)
+        else:
+            errors.append((fp, err or "Malformed chart artifact."))
+    return results, errors
+
+
+def _load_sibling_chart_artifacts(app_path: Path, *, workspace_root: Path | None = None) -> list[ArtifactResult]:
+    """Load valid sibling `{app_stem}.assets/*.chart.json` files into compiled Plotly `ArtifactResult`s."""
+    results, errors = _load_sibling_chart_artifacts_detailed(app_path, workspace_root=workspace_root)
+    for fp, err in errors:
+        logger.warning(f"Failed to load sibling chart artifact '{fp}': {err}")
+    return results
 
 
 @dataclass
@@ -205,17 +447,29 @@ def discover_apps(apps_root: Path) -> list[AppEntry]:
         folder = str(Path(rel).parent.as_posix())
         if folder == ".":
             folder = ""
+        has_lock = Path(f"{fp}.lock").exists()
         try:
             source = fp.read_text(encoding="utf-8")
             doc, errs = parse_dot_html(source)
             title = doc.title or fp.stem.replace("_", " ").replace("-", " ").title()
             owner = doc.owner
             refresh = doc.refresh
+            gmeta = _extract_gallery_meta(doc, has_lock)
         except Exception as exc:
             title = fp.stem
             owner = ""
             refresh = ""
             errs = [CompilationError(element="app", message=str(exc))]
+            gmeta = {
+                "description": "",
+                "category": "Dot Cloud Lockfile" if has_lock else "SQL & Exploration",
+                "theme_color": None,
+                "query_kinds": [],
+                "has_plotly": False,
+                "has_markdown": False,
+                "query_count": 0,
+                "chart_count": 0,
+            }
         entries.append(
             AppEntry(
                 app_id=app_id,
@@ -225,16 +479,36 @@ def discover_apps(apps_root: Path) -> list[AppEntry]:
                 title=title,
                 owner=owner,
                 refresh=refresh,
-                has_lock=Path(f"{fp}.lock").exists(),
+                has_lock=has_lock,
                 mtime=fp.stat().st_mtime,
                 parse_errors=errs,
+                **gmeta,
             )
         )
     return entries
 
 
+def _pandas_series_col_type(series: pd.Series) -> str:
+    """Infer canonical column type from pandas dtype first, then non-null sample value."""
+    dtype = series.dtype
+    if pd.api.types.is_bool_dtype(dtype):
+        return "boolean"
+    if pd.api.types.is_numeric_dtype(dtype):
+        return "number"
+    if pd.api.types.is_datetime64_any_dtype(dtype):
+        return "date"
+    non_null = series.dropna()
+    if len(non_null) > 0:
+        return infer_column_type(non_null.iloc[0])
+    return "text"
+
+
 def _synthesize_filter_options(doc: DotDocument) -> DotDocument:
-    """Catalog-free option synthesis for filters with `column=` + (`table=`|`lead-table=`|`model=`/`source=`)."""
+    """Catalog-free option synthesis for filters with `column=` + (`table=`|`lead-table=`|`model=`/`source=`).
+
+    Applies server-enforced viewer-scoped filters to synthesized option queries so viewers cannot
+    enumerate dropdown values outside their assigned tenant scope.
+    """
     existing_names = {q.name for q in doc.queries}
     extra_queries: list[DotQuery] = []
 
@@ -261,19 +535,40 @@ def _synthesize_filter_options(doc: DotDocument) -> DotDocument:
         table = param.table or param.lead_table or doc.default_lead_table
         conn = param.connection or doc.default_connection or None
 
+        vis_params = visible_params(doc.config.params, param.section)
+
         # Malloy options query when model + source (or lead_table starts with malloy.)
         if model and (source or table):
             src_name = source or (table.split(".")[-1] if table else "")
             if src_name and is_valid_identifier(src_name):
+                malloy_where_parts: list[str] = []
+                if param.type != "tree":
+                    if not is_valid_identifier(col):
+                        continue
+                    malloy_where_parts.append(f"`{col}` is not null")
+                for ep_name, ep in vis_params.items():
+                    if ep.scope == "view" or not is_enforced_param(ep):
+                        continue
+                    ep_table = ep.table or ep.lead_table or doc.default_lead_table
+                    ep_model = ep.model or doc.default_model
+                    ep_source = ep.source or (ep_table.split(".")[-1] if ep_table else "")
+                    if ep_model and ep_model != model:
+                        continue
+                    if ep_source and ep_source != src_name:
+                        continue
+                    ep_col = ep.column or (
+                        ep_name if (ep.table or ep.lead_table or ep.source or ep_name == col) else None
+                    )
+                    if ep_col and is_valid_identifier(ep_col):
+                        malloy_where_parts.append(f"(${ep_name} is null or `{ep_col}` ? ${ep_name})")
+                where_clause = f"where: {' and '.join(malloy_where_parts)}; " if malloy_where_parts else ""
                 if param.type == "tree" and param.levels:
                     if not all(is_valid_identifier(lv) for lv in param.levels):
                         continue
                     cols = ", ".join(f"`{lv}`" for lv in param.levels)
-                    body = f"run: `{src_name}` -> {{ group_by: {cols}; limit: {_OPTIONS_LIMIT} }}"
+                    body = f"run: `{src_name}` -> {{ {where_clause}group_by: {cols}; limit: {_OPTIONS_LIMIT} }}"
                 else:
-                    if not is_valid_identifier(col):
-                        continue
-                    body = f"run: `{src_name}` -> {{ where: `{col}` is not null; group_by: `{col}`; order_by: `{col}` asc; limit: {_OPTIONS_LIMIT} }}"
+                    body = f"run: `{src_name}` -> {{ {where_clause}group_by: `{col}`; order_by: `{col}` asc; limit: {_OPTIONS_LIMIT} }}"
                 extra_queries.append(
                     DotQuery(
                         name=qname,
@@ -282,6 +577,7 @@ def _synthesize_filter_options(doc: DotDocument) -> DotDocument:
                         connection=conn,
                         model=model,
                         source=src_name,
+                        section=param.section,
                     )
                 )
                 param.options_query = qname
@@ -290,24 +586,41 @@ def _synthesize_filter_options(doc: DotDocument) -> DotDocument:
 
         # Direct SQL options query against `table=` / `lead-table=`
         if table and is_valid_identifier(table):
+            sql_where_parts: list[str] = []
+            if param.type != "tree":
+                if not is_valid_identifier(col):
+                    continue
+                sql_where_parts.append(f"{col} IS NOT NULL")
+            for ep_name, ep in vis_params.items():
+                if ep.scope == "view" or not is_enforced_param(ep):
+                    continue
+                ep_table = ep.table or ep.lead_table or doc.default_lead_table
+                if ep_table and ep_table != table:
+                    continue
+                ep_col = ep.column or (
+                    ep_name if (ep.table or ep.lead_table or ep_name == col) else None
+                )
+                if ep_col and is_valid_identifier(ep_col):
+                    if ep.type in {"multi_select", "searchable_multi_select"}:
+                        sql_where_parts.append(f"(${ep_name} IS NULL OR {ep_col} IN ${ep_name})")
+                    else:
+                        sql_where_parts.append(f"(${ep_name} IS NULL OR {ep_col} = ${ep_name})")
+            where_sql = f" WHERE {' AND '.join(sql_where_parts)}" if sql_where_parts else ""
             if param.type == "tree" and param.levels:
                 if not all(is_valid_identifier(lv) for lv in param.levels):
                     continue
                 cols_sql = ", ".join(param.levels)
-                body = f"SELECT DISTINCT {cols_sql} FROM {table} LIMIT {_OPTIONS_LIMIT}"
+                body = f"SELECT DISTINCT {cols_sql} FROM {table}{where_sql} LIMIT {_OPTIONS_LIMIT}"
             else:
-                if not is_valid_identifier(col):
-                    continue
-                body = (
-                    f"SELECT DISTINCT {col} FROM {table} "
-                    f"WHERE {col} IS NOT NULL ORDER BY 1 LIMIT {_OPTIONS_LIMIT}"
-                )
+                body = f"SELECT DISTINCT {col} FROM {table}{where_sql} ORDER BY 1 LIMIT {_OPTIONS_LIMIT}"
             extra_queries.append(
                 DotQuery(
                     name=qname,
                     kind="sql",
                     body=body,
                     connection=conn,
+                    lead_table=table,
+                    section=param.section,
                 )
             )
             param.options_query = qname
@@ -418,6 +731,8 @@ def _viewer_cache_key(viewer: dict[str, Any] | None) -> str:
     if not viewer:
         return ""
     return make_cache_key({
+        "iss": str(viewer.get("iss") or "").strip().rstrip("/"),
+        "sub": str(viewer.get("sub") or "").strip(),
         "email": str(viewer.get("email") or "").strip().lower(),
         "groups": sorted(str(g) for g in (viewer.get("groups") or [])),
         "attributes": viewer.get("attributes") or {},
@@ -459,7 +774,7 @@ class AppRuntimeEngine:
         cdir = _resolve_cache_dir(self.base_dir, cache_dir)
         self.cache_dir = cdir
         self.memo = QueryMemoCache(db_path=None if dev_mode else (cdir / "memo.sqlite"))
-        self.uploads = UploadStore(base_dir=cdir / "uploads")
+        self.uploads = UploadStore(base_dir=cdir / "uploads", db_path=cdir / "uploads.db")
 
     def _resolve_workspace_root(self) -> Path:
         """Resolve true workspace root for nested single-file invocations (`dot-app validate finance/rev.app`)."""
@@ -485,9 +800,19 @@ class AppRuntimeEngine:
         with self._registry_lock:
             self.registry = fresh
 
-    def clear_parse_cache(self) -> None:
+    def clear_parse_cache(self, app_id: str | None = None) -> None:
         with self._parse_cache_lock:
-            self._parse_cache.clear()
+            if app_id is None:
+                self._parse_cache.clear()
+                return
+            to_drop = [p for p, cached in self._parse_cache.items() if cached.entry.app_id == app_id]
+            for p in to_drop:
+                self._parse_cache.pop(p, None)
+
+    def clear_app_cache(self, app_id: str) -> None:
+        """Invalidate parse cache and memo entries for a single app without evicting unrelated apps."""
+        self.clear_parse_cache(app_id=app_id)
+        self.memo.clear(app_id=app_id)
 
     def _hydrate_external_queries(
         self,
@@ -564,6 +889,7 @@ class AppRuntimeEngine:
         if folder == ".":
             folder = ""
         dep_stats: tuple[tuple[Path, int, int], ...] = ()
+        has_lock = Path(f"{resolved}.lock").exists()
         try:
             source = resolved.read_text(encoding="utf-8")
             doc, errs = parse_dot_html(source)
@@ -572,6 +898,7 @@ class AppRuntimeEngine:
             title = doc.title or resolved.stem.replace("_", " ").replace("-", " ").title()
             owner = doc.owner
             refresh = doc.refresh
+            gmeta = _extract_gallery_meta(doc, has_lock)
         except Exception as exc:
             source = ""
             doc = DotDocument()
@@ -579,6 +906,16 @@ class AppRuntimeEngine:
             owner = ""
             refresh = ""
             errs = [CompilationError(element="app", message=str(exc))]
+            gmeta = {
+                "description": "",
+                "category": "Dot Cloud Lockfile" if has_lock else "SQL & Exploration",
+                "theme_color": None,
+                "query_kinds": [],
+                "has_plotly": False,
+                "has_markdown": False,
+                "query_count": 0,
+                "chart_count": 0,
+            }
         entry = AppEntry(
             app_id=app_id,
             path=resolved,
@@ -587,9 +924,10 @@ class AppRuntimeEngine:
             title=title,
             owner=owner,
             refresh=refresh,
-            has_lock=Path(f"{resolved}.lock").exists(),
+            has_lock=has_lock,
             mtime=st.st_mtime,
             parse_errors=errs,
+            **gmeta,
         )
         parsed = _ParsedCacheEntry(
             mtime_ns=mtime_ns,
@@ -630,8 +968,9 @@ class AppRuntimeEngine:
         fp = self._resolve_app_path(app_id)
         parsed = self._parse_file_cached(fp)
         doc = parsed.document
-        has_rls = bool(source_viewer_tokens(doc.config.params))
-        if has_rls:
+        has_viewer_tokens = bool(source_viewer_tokens(doc.config.params))
+        has_rls = has_viewer_tokens or any(is_enforced_param(p) for p in doc.config.params.values())
+        if has_viewer_tokens:
             doc = document_with_viewer_defaults(doc, "local", viewer)
         lock, lock_error = load_app_lock_detailed(parsed.entry.path)
         return LoadedApp(
@@ -657,7 +996,7 @@ class AppRuntimeEngine:
         for name, pdef in params_map.items():
             if pdef.scope == "view":
                 continue
-            if not pdef.filterable:
+            if not pdef.filterable or pdef.enforced:
                 effective[name] = pdef.default
                 continue
             qualified = f"{pdef.section}.{name}" if pdef.section else name
@@ -671,10 +1010,139 @@ class AppRuntimeEngine:
                 effective[name] = pdef.default
         return effective
 
-    def _ttl_for_app(self, doc: DotDocument, refresh_flag: bool) -> int:
-        if refresh_flag:
-            return 0
+    def _ttl_for_app(self, doc: DotDocument, refresh_flag: bool = False) -> int:
+        # Configured TTL for memo storage; `refresh_flag` bypasses reads without disabling cache writes.
         return parse_refresh_ttl(doc.refresh, default_s=self.default_ttl_s)
+
+    def _apply_implicit_enforced_filters_to_opts_sql(
+        self,
+        sql_body: str,
+        query: DotQuery,
+        scoped_param_defs: dict[str, DotParam],
+        conn: Any,
+        registry: ConnectionsRegistry,
+        working_dir: Path,
+    ) -> str:
+        """For synthesized `_opts_*` SQL queries, also enforce viewer-bound filters whose bare name
+        matches a column on the target table even when the author omitted `column=`/`table=`."""
+        if not query.name.startswith(_OPTS_PREFIX) or not query.lead_table or not is_valid_identifier(query.lead_table):
+            return sql_body
+        candidates: list[tuple[str, DotParam]] = []
+        for pname, pdef in scoped_param_defs.items():
+            if pdef.scope == "view" or not is_enforced_param(pdef):
+                continue
+            if re.search(rf"\${re.escape(pname)}\b", sql_body):
+                continue
+            if pdef.table or pdef.lead_table or pdef.column:
+                continue
+            if is_valid_identifier(pname):
+                candidates.append((pname, pdef))
+        if not candidates or conn.type.lower() != "duckdb":
+            return sql_body
+        try:
+            desc_cols, _, _, _ = execute_sql(
+                conn,
+                f"SELECT * FROM {query.lead_table} LIMIT 0",
+                registry,
+                explain_only=True,
+                working_dir=working_dir,
+                workspace_root=self.workspace_root,
+            )
+            table_cols = {c.name.lower(): c.name for c in desc_cols}
+        except Exception:
+            return sql_body
+        extra_preds: list[str] = []
+        for pname, pdef in candidates:
+            actual_col = table_cols.get(pname.lower())
+            if actual_col and is_valid_identifier(actual_col):
+                if pdef.type in {"multi_select", "searchable_multi_select"}:
+                    extra_preds.append(f"(${pname} IS NULL OR {actual_col} IN ${pname})")
+                else:
+                    extra_preds.append(f"(${pname} IS NULL OR {actual_col} = ${pname})")
+        if not extra_preds:
+            return sql_body
+        conj = " AND ".join(extra_preds)
+        if re.search(r"\bWHERE\b", sql_body, re.IGNORECASE):
+            return re.sub(
+                r"\b(ORDER\s+BY|LIMIT)\b",
+                f"AND {conj} \\1",
+                sql_body,
+                count=1,
+                flags=re.IGNORECASE,
+            )
+        return re.sub(
+            r"\b(ORDER\s+BY|LIMIT)\b",
+            f"WHERE {conj} \\1",
+            sql_body,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+
+    def _verify_enforced_param_values(
+        self,
+        query: DotQuery,
+        scoped_param_defs: dict[str, DotParam],
+        scoped_values: dict[str, Any],
+        *,
+        explain_only: bool,
+    ) -> None:
+        """Fail closed before live execution if any mandatory enforced filter is unset/empty."""
+        if explain_only:
+            return
+        code = "ERR-RLS-OPTION-SCOPE" if query.name.startswith(_OPTS_PREFIX) else "ERR-RLS-SCOPE"
+        for pname, pdef in scoped_param_defs.items():
+            if pdef.scope == "view" or not is_enforced_param(pdef):
+                continue
+            val = scoped_values.get(pname)
+            if isinstance(val, (list, tuple, set)):
+                cleaned = [v for v in val if v is not None and v != ""]
+                is_empty = len(cleaned) == 0
+            else:
+                is_empty = val is None or val == ""
+            if is_empty:
+                raise ViewerScopeError(
+                    f"{code}: Enforced filter '{pname}' has an unresolved or empty value; "
+                    f"refusing to run unscoped query '{query.name}'."
+                )
+
+    def _verify_opts_enforced_scope(
+        self,
+        query: DotQuery,
+        query_body: str,
+        scoped_param_defs: dict[str, DotParam],
+        scoped_values: dict[str, Any],
+        *,
+        explain_only: bool,
+    ) -> None:
+        """Fail closed for synthesized `_opts_*` queries unless ALL enforced filters in scope apply.
+
+        Whenever enforced filters (`enforced=True` / `filterable=False`) are active in scope, a
+        synthesized option query MUST reference EVERY enforced filter in scope AND every enforced
+        filter must have a resolved non-empty value at live execution time.
+        """
+        self._verify_enforced_param_values(query, scoped_param_defs, scoped_values, explain_only=explain_only)
+        if explain_only or not query.name.startswith(_OPTS_PREFIX):
+            return
+        enforced_params = [
+            (pname, pdef)
+            for pname, pdef in scoped_param_defs.items()
+            if pdef.scope != "view" and is_enforced_param(pdef)
+        ]
+        if not enforced_params:
+            return
+        missing = [
+            pname
+            for pname, _pdef in enforced_params
+            if not re.search(rf"\${re.escape(pname)}\b", query_body)
+        ]
+        if missing:
+            names = ", ".join(missing)
+            target = query.lead_table or query.source or "target source"
+            raise ViewerScopeError(
+                f"ERR-RLS-OPTION-SCOPE: Refusing to run partially scoped or unscoped option query '{query.name}' "
+                f"on '{target}' because required enforced filter(s) ({names}) could not be applied to this source. "
+                "Declare matching table/column metadata on every enforced filter or define an explicit scoped options-query."
+            )
 
     def _execute_query(
         self,
@@ -685,7 +1153,9 @@ class AppRuntimeEngine:
         *,
         viewer: dict[str, Any] | None = None,
         ttl_s: int = 0,
+        bypass_cache_read: bool = False,
         explain_only: bool = False,
+        read_only: bool = False,
     ) -> DatasetResult:
         start = time.monotonic()
         if query.src_error:
@@ -749,13 +1219,13 @@ class AppRuntimeEngine:
             is_malloy_lock = lock_entry.connector_type == "malloy" or lock_entry.declared_query_type == "malloy"
             compiled_text = str(lock_entry.compiled)
             registry = self._get_registry()
-            chosen_conn = query.connection or lock_entry.connection or None
-            if chosen_conn and chosen_conn not in registry.connections and chosen_conn not in {"duckdb", ":memory:"} and not chosen_conn.endswith(".duckdb"):
+            raw_conn = resolve_locked_connection(query.connection, lock_entry, registry=None)
+            chosen_conn = resolve_locked_connection(query.connection, lock_entry, registry=registry)
+            if raw_conn and chosen_conn is None:
                 logger.warning(
-                    f"Locked query '{query.name}' references cloud connection '{chosen_conn}' not found in local "
+                    f"Locked query '{query.name}' references cloud connection '{raw_conn}' not found in local "
                     "connections.yaml; falling back to default local connection."
                 )
-                chosen_conn = None
             rewritten_query = query.model_copy(
                 update={
                     "kind": "malloy" if is_malloy_lock else "sql",
@@ -770,7 +1240,9 @@ class AppRuntimeEngine:
                 datasets,
                 viewer=viewer,
                 ttl_s=ttl_s,
+                bypass_cache_read=bypass_cache_read,
                 explain_only=explain_only,
+                read_only=read_only,
             )
 
         # 3. Literal SQL (`raw-sql`)
@@ -780,11 +1252,27 @@ class AppRuntimeEngine:
             try:
                 conn = registry.get(query.connection)
                 dialect = dialect_for_connection(conn)
-                rendered_sql, _ = rewrite_params(
+                sql_template = self._apply_implicit_enforced_filters_to_opts_sql(
                     query.body,
+                    query,
+                    scoped_param_defs,
+                    conn,
+                    registry,
+                    loaded.entry.path.parent,
+                )
+                self._verify_opts_enforced_scope(
+                    query,
+                    sql_template,
+                    scoped_param_defs,
+                    scoped_values,
+                    explain_only=explain_only,
+                )
+                rendered_sql, _ = rewrite_params(
+                    sql_template,
                     scoped_values,
                     scoped_param_defs,
                     connector_type=dialect,
+                    allow_unset_enforced=explain_only,
                 )
                 cache_key = make_cache_key({
                     "app": loaded.entry.app_id,
@@ -794,8 +1282,9 @@ class AppRuntimeEngine:
                     "sql": rendered_sql,
                     "viewer": viewer_key,
                 })
-                if not explain_only and ttl_s > 0:
-                    cached = self.memo.get(cache_key, ttl_s)
+                use_ttl = 0 if query.trigger == "action" else ttl_s
+                if not explain_only and use_ttl > 0 and not bypass_cache_read:
+                    cached = self.memo.get(cache_key, use_ttl)
                     if cached is not None:
                         return cached
 
@@ -804,6 +1293,7 @@ class AppRuntimeEngine:
                     rendered_sql,
                     registry,
                     explain_only=explain_only,
+                    read_only=read_only,
                     working_dir=loaded.entry.path.parent,
                     workspace_root=self.workspace_root,
                 )
@@ -821,8 +1311,8 @@ class AppRuntimeEngine:
                     served_from="executed",
                     execution_time_ms=int((time.monotonic() - start) * 1000),
                 )
-                if not explain_only and ttl_s > 0:
-                    self.memo.put(cache_key, res)
+                if not explain_only and use_ttl > 0:
+                    self.memo.put(cache_key, res, app_id=loaded.entry.app_id)
                 return res
             except Exception as exc:
                 return DatasetResult(
@@ -840,16 +1330,30 @@ class AppRuntimeEngine:
             conn = None
             try:
                 conn = registry.get(query.connection) if query.connection else None
-                rendered_malloy, _ = insert_malloy_params(query.body, scoped_param_defs, scoped_values)
+                self._verify_opts_enforced_scope(
+                    query,
+                    query.body,
+                    scoped_param_defs,
+                    scoped_values,
+                    explain_only=explain_only,
+                )
+                rendered_malloy, _ = insert_malloy_params(
+                    query.body,
+                    scoped_param_defs,
+                    scoped_values,
+                    allow_unset_enforced=explain_only,
+                )
                 model_path_eff = query.model or doc.default_model or None
+                use_ttl = 0 if query.trigger == "action" else ttl_s
                 model_fp = (
                     malloy_model_fingerprint(
                         search_root=loaded.entry.path.parent,
                         workspace_root=self.workspace_root,
                         model_path=model_path_eff,
                         conn=conn,
+                        registry=registry,
                     )
-                    if (not explain_only and ttl_s > 0)
+                    if (not explain_only and use_ttl > 0)
                     else (model_path_eff or "")
                 )
                 cache_key = make_cache_key({
@@ -861,8 +1365,8 @@ class AppRuntimeEngine:
                     "query": rendered_malloy,
                     "viewer": viewer_key,
                 })
-                if not explain_only and ttl_s > 0:
-                    cached = self.memo.get(cache_key, ttl_s)
+                if not explain_only and use_ttl > 0 and not bypass_cache_read:
+                    cached = self.memo.get(cache_key, use_ttl)
                     if cached is not None:
                         return cached
 
@@ -872,6 +1376,7 @@ class AppRuntimeEngine:
                     workspace_root=self.workspace_root,
                     model_path=query.model or doc.default_model or None,
                     conn=conn,
+                    registry=registry,
                     compile_only=explain_only,
                     engine=self.malloy_engine,
                 )
@@ -890,8 +1395,8 @@ class AppRuntimeEngine:
                     served_from="executed",
                     execution_time_ms=int((time.monotonic() - start) * 1000),
                 )
-                if not explain_only and ttl_s > 0:
-                    self.memo.put(cache_key, res)
+                if not explain_only and use_ttl > 0:
+                    self.memo.put(cache_key, res, app_id=loaded.entry.app_id)
                 return res
             except Exception as exc:
                 return DatasetResult(
@@ -921,8 +1426,27 @@ class AppRuntimeEngine:
                         execution_time_ms=int((time.monotonic() - start) * 1000),
                     )
 
+            # Fail closed if any mandatory enforced RLS filter is unresolved/empty
+            try:
+                self._verify_enforced_param_values(
+                    query,
+                    scoped_param_defs,
+                    scoped_values,
+                    explain_only=explain_only,
+                )
+            except ViewerScopeError as exc:
+                return DatasetResult(
+                    query_name=query.name,
+                    status="failed",
+                    error=str(exc),
+                    compiled_query=query.body,
+                    query_language="python",
+                    execution_time_ms=int((time.monotonic() - start) * 1000),
+                )
+
             # Resolve typed params (including `uses=` filter subset if specified, else all data params)
             resolved_params = resolve_param_values(scoped_param_defs, scoped_values)
+            allowed: set[str] | None = None
             if query.uses:
                 allowed = {u.split(":", 1)[0] for u in query.uses}
                 py_params = {k: v for k, v in resolved_params.items() if k in allowed}
@@ -933,19 +1457,43 @@ class AppRuntimeEngine:
             owner_key = viewer_owner_key(viewer)
             upload_map: dict[str, dict[str, Any]] = {}
             for pname, pdef in scoped_param_defs.items():
-                if pdef.type == "file":
-                    rec = self.uploads.get(scoped_values.get(pname), owner_key=owner_key)
-                    if rec is not None:
-                        upload_map[pname] = {
-                            "upload_id": rec.upload_id,
-                            "filename": rec.filename,
-                            "path": str(rec.path),
-                            "size": rec.size,
-                        }
+                if pdef.type != "file":
+                    continue
+                if allowed is not None and pname not in allowed:
+                    continue
+                raw_upload = scoped_values.get(pname)
+                supplied_uid = (
+                    str(raw_upload.get("upload_id") or "").strip()
+                    if isinstance(raw_upload, dict)
+                    else (str(raw_upload).strip() if raw_upload is not None else "")
+                )
+                if not supplied_uid:
+                    continue
+                rec = self.uploads.get(supplied_uid, owner_key=owner_key)
+                if rec is None:
+                    return DatasetResult(
+                        query_name=query.name,
+                        status="failed",
+                        error=(
+                            f"ERR-UPLOAD-NOT-FOUND: Uploaded file '{supplied_uid}' for filter '{pname}' "
+                            "could not be found, has expired, or is not accessible to the current viewer. "
+                            "Please re-upload the file and retry."
+                        ),
+                        compiled_query=query.body,
+                        query_language="python",
+                        execution_time_ms=int((time.monotonic() - start) * 1000),
+                    )
+                upload_map[pname] = {
+                    "upload_id": rec.upload_id,
+                    "filename": rec.filename,
+                    "path": str(rec.path),
+                    "size": rec.size,
+                }
 
-            # Verify upstream inputs succeeded
+            # Verify upstream inputs succeeded (and guard against silently consuming truncated upstream inputs)
             input_dfs: dict[str, pd.DataFrame] = {}
             input_hashes: dict[str, str] = {}
+            truncated_inputs: list[str] = []
             for inp in query.inputs:
                 ds = datasets.get(inp)
                 if ds is None or ds.status != "completed":
@@ -955,9 +1503,26 @@ class AppRuntimeEngine:
                         error=f"Upstream input query '{inp}' failed or did not produce data.",
                         execution_time_ms=int((time.monotonic() - start) * 1000),
                     )
+                if ds.truncated:
+                    truncated_inputs.append(inp)
                 cols = [c.name for c in ds.columns]
                 input_dfs[inp] = pd.DataFrame(ds.rows) if ds.rows else pd.DataFrame(columns=cols)
-                input_hashes[inp] = make_cache_key({"rows": ds.rows, "n": ds.row_count})
+                input_hashes[inp] = make_cache_key({"rows": ds.rows, "n": ds.row_count, "trunc": bool(ds.truncated)})
+
+            if truncated_inputs and not query.allow_truncated:
+                names = ", ".join(truncated_inputs)
+                return DatasetResult(
+                    query_name=query.name,
+                    status="failed",
+                    error=(
+                        f"ERR-TRUNCATED-INPUT: Upstream input query ({names}) was truncated at the "
+                        f"{DEFAULT_MAX_ROWS:,}-row cap, so Python query '{query.name}' would silently "
+                        "compute on partial data. Aggregate or filter in SQL/Malloy before passing to Python, "
+                        f'or add `allow-truncated="true"` on <query name="{query.name}"> to explicitly accept partial data.'
+                    ),
+                    incomplete_inputs=truncated_inputs,
+                    execution_time_ms=int((time.monotonic() - start) * 1000),
+                )
 
             cache_key = make_cache_key({
                 "app": loaded.entry.app_id,
@@ -971,7 +1536,7 @@ class AppRuntimeEngine:
             })
             # Never cache action-triggered queries
             use_ttl = 0 if query.trigger == "action" else ttl_s
-            if use_ttl > 0:
+            if use_ttl > 0 and not bypass_cache_read:
                 cached = self.memo.get(cache_key, use_ttl)
                 if cached is not None:
                     return cached
@@ -1008,10 +1573,22 @@ class AppRuntimeEngine:
 
             columns: list[ColumnDef] = []
             rows: list[dict[str, Any]] = []
-            truncated = False
+            truncated = bool(truncated_inputs)
             if run_res.df is not None:
                 df = run_res.df
-                truncated = len(df) > DEFAULT_MAX_ROWS
+                if df.columns.duplicated().any():
+                    dups = list(dict.fromkeys(str(c) for c in df.columns[df.columns.duplicated()]))
+                    return DatasetResult(
+                        query_name=query.name,
+                        status="failed",
+                        error=f"Duplicate column name(s) {', '.join(repr(d) for d in dups)} in Python DataFrame output.",
+                        compiled_query=query.body,
+                        query_language="python",
+                        stdout=py_stdout,
+                        served_from="executed",
+                        execution_time_ms=elapsed_ms,
+                    )
+                truncated = truncated or (len(df) > DEFAULT_MAX_ROWS)
                 sliced_df = df.iloc[:DEFAULT_MAX_ROWS]
                 rows = [
                     {str(k): to_jsonable(v) for k, v in rec.items()}
@@ -1020,10 +1597,25 @@ class AppRuntimeEngine:
                 columns = [
                     ColumnDef(
                         name=str(c),
-                        type=infer_column_type(sliced_df[c].dropna().iloc[0] if len(sliced_df[c].dropna()) > 0 else None),
+                        type=_pandas_series_col_type(sliced_df[c]),
                     )
                     for c in sliced_df.columns
                 ]
+
+            figure_payload = to_jsonable(run_res.figure) if run_res.figure is not None else None
+            if figure_payload is not None:
+                ok_fig, fig_err = validate_plotly_figure(figure_payload)
+                if not ok_fig:
+                    return DatasetResult(
+                        query_name=query.name,
+                        status="failed",
+                        error=f"ERR-INVALID-FIGURE: Python query '{query.name}' produced an invalid Plotly figure: {fig_err}",
+                        compiled_query=query.body,
+                        query_language="python",
+                        stdout=py_stdout,
+                        served_from="executed",
+                        execution_time_ms=elapsed_ms,
+                    )
 
             res = DatasetResult(
                 query_name=query.name,
@@ -1033,9 +1625,10 @@ class AppRuntimeEngine:
                 row_count=len(rows),
                 row_limit=DEFAULT_MAX_ROWS,
                 truncated=truncated,
+                incomplete_inputs=truncated_inputs,
                 compiled_query=query.body,
                 query_language="python",
-                figure=to_jsonable(run_res.figure) if run_res.figure is not None else None,
+                figure=figure_payload,
                 message=run_res.message,
                 stdout=py_stdout,
                 computed_at=datetime.now(timezone.utc).isoformat(),
@@ -1043,7 +1636,7 @@ class AppRuntimeEngine:
                 execution_time_ms=elapsed_ms,
             )
             if use_ttl > 0:
-                self.memo.put(cache_key, res)
+                self.memo.put(cache_key, res, app_id=loaded.entry.app_id)
             return res
 
         return DatasetResult(
@@ -1078,32 +1671,73 @@ class AppRuntimeEngine:
         viewer: dict[str, Any] | None = None,
         refresh: bool = False,
         only_queries: set[str] | None = None,
+        allow_actions: set[str] | None = None,
         loaded: LoadedApp | None = None,
         cancel_event: threading.Event | None = None,
+        read_only: bool = False,
     ) -> Iterator[dict[str, Any]]:
         """Execute query DAG dynamically as dependencies finish, yielding SSE-ready event dicts."""
         loaded_app = loaded if loaded is not None else self.load_app(app_id, viewer=viewer)
         doc = loaded_app.document
         ttl_s = self._ttl_for_app(doc, refresh)
+        allowed_actions = set(allow_actions or ())
 
-        # Select non-on-demand queries (unless specifically requested)
+        # Select non-on-demand, non-action queries (unless explicitly requested & allowed)
         selected: dict[str, DotQuery] = {}
+        blocked_action_errors: dict[str, str] = {}
         for q in doc.queries:
             if only_queries is not None:
                 if q.name in only_queries:
-                    selected[q.name] = q
-            elif not q.on_demand:
+                    if q.trigger == "action" and q.name not in allowed_actions:
+                        blocked_action_errors[q.name] = (
+                            f"ERR-ACTION-DEPENDENCY: Action query '{q.name}' requires explicit action invocation."
+                        )
+                    else:
+                        selected[q.name] = q
+            elif not q.on_demand and q.trigger != "action":
                 selected[q.name] = q
 
-        # Include upstream inputs of any selected query
+        # Include upstream inputs of any selected query, NEVER pulling in `trigger="action"` unless explicitly allowed
         queue_in = deque(list(selected.values()))
         all_by_name = {q.name: q for q in doc.queries}
         while queue_in:
             cur = queue_in.popleft()
             for inp in cur.inputs:
-                if inp not in selected and inp in all_by_name:
-                    selected[inp] = all_by_name[inp]
-                    queue_in.append(all_by_name[inp])
+                inp_q = all_by_name.get(inp)
+                if inp_q is None:
+                    continue
+                if inp_q.trigger == "action" and inp not in allowed_actions:
+                    continue
+                if inp not in selected:
+                    selected[inp] = inp_q
+                    queue_in.append(inp_q)
+
+        # Compute FULL transitive blocked-by-action closure across the complete query graph
+        # BEFORE removing any nodes so multi-hop chains (action -> q2 -> q3 -> q4) all fail cleanly.
+        blocked_by_action: dict[str, str] = {
+            q.name: q.name
+            for q in doc.queries
+            if q.trigger == "action" and q.name not in allowed_actions
+        }
+        changed = True
+        while changed:
+            changed = False
+            for q in doc.queries:
+                if q.name in blocked_by_action:
+                    continue
+                for inp in q.inputs:
+                    if inp in blocked_by_action:
+                        blocked_by_action[q.name] = blocked_by_action[inp]
+                        changed = True
+                        break
+
+        for qname in list(selected.keys()):
+            action_dep = blocked_by_action.get(qname)
+            if action_dep is not None:
+                selected.pop(qname, None)
+                blocked_action_errors[qname] = (
+                    f"ERR-ACTION-DEPENDENCY: Query '{qname}' cannot auto-execute action query '{action_dep}' via `inputs=`."
+                )
 
         # Dependency graph
         in_degree: dict[str, int] = {name: 0 for name in selected}
@@ -1119,6 +1753,11 @@ class AppRuntimeEngine:
         artifacts: dict[str, ArtifactResult] = {}
         run_start = time.monotonic()
         start_offsets: dict[str, int] = {}
+
+        for bname, berr in blocked_action_errors.items():
+            ds = DatasetResult(query_name=bname, status="failed", error=berr)
+            datasets[bname] = ds
+            yield {"type": "dataset", "query_name": bname, "dataset": ds.model_dump(mode="json")}
 
         if selected:
             max_workers = min(8, max(1, len(selected)))
@@ -1136,6 +1775,8 @@ class AppRuntimeEngine:
                         dict(datasets),
                         viewer=viewer,
                         ttl_s=ttl_s,
+                        bypass_cache_read=refresh,
+                        read_only=read_only,
                     )
                     pending[fut] = qname
                     return offset_ms
@@ -1195,6 +1836,13 @@ class AppRuntimeEngine:
                 datasets[name] = ds
                 yield {"type": "dataset", "query_name": name, "dataset": ds.model_dump(mode="json")}
 
+        # Emit pre-rendered sibling `{app_stem}.assets/*.chart.json` artifacts (offline Dot Cloud charts/maps)
+        if only_queries is None:
+            for art in _load_sibling_chart_artifacts(loaded_app.entry.path, workspace_root=self.workspace_root):
+                if art.card_id not in artifacts:
+                    artifacts[art.card_id] = art
+                    yield {"type": "artifact", "card_id": art.card_id, "artifact": art.model_dump(mode="json")}
+
         yield {
             "type": "done",
             "data_computed_at": datetime.now(timezone.utc).isoformat(),
@@ -1218,7 +1866,9 @@ class AppRuntimeEngine:
         if query_name not in by_name:
             raise KeyError(f"Unknown query '{query_name}' in app '{app_id}'")
 
-        # Closure of inputs
+        # Closure of non-action inputs (never pull transitive trigger="action" queries)
+        is_explicit_action = by_name[query_name].trigger == "action"
+        allowed_actions = {query_name} if is_explicit_action else set()
         needed: set[str] = set()
         stack = [query_name]
         while stack:
@@ -1228,6 +1878,8 @@ class AppRuntimeEngine:
             needed.add(cur)
             for inp in by_name[cur].inputs:
                 if inp in by_name:
+                    if by_name[inp].trigger == "action" and inp not in allowed_actions:
+                        continue
                     stack.append(inp)
 
         results: dict[str, DatasetResult] = {}
@@ -1236,8 +1888,9 @@ class AppRuntimeEngine:
             app_id,
             param_values=param_values,
             viewer=viewer,
-            refresh=refresh or by_name[query_name].trigger == "action",
+            refresh=refresh or is_explicit_action,
             only_queries=needed,
+            allow_actions=allowed_actions or None,
             loaded=loaded,
         ):
             if ev["type"] == "dataset":
@@ -1300,6 +1953,39 @@ class AppRuntimeEngine:
             for q in doc.queries:
                 if q.src_error:
                     continue
+                if q.trigger != "action":
+                    # Non-action queries must never pull a trigger="action" query via direct or transitive inputs=
+                    seen_deps: set[str] = set()
+                    dep_stack = list(q.inputs)
+                    while dep_stack:
+                        dep_name = dep_stack.pop()
+                        if dep_name in seen_deps:
+                            continue
+                        seen_deps.add(dep_name)
+                        dep_q = by_name.get(dep_name)
+                        if dep_q is None:
+                            continue
+                        if dep_q.trigger == "action":
+                            issues.append(
+                                ValidationIssue(
+                                    app_id=entry.app_id,
+                                    path=entry.rel_path,
+                                    severity="error",
+                                    code="ERR-ACTION-DEPENDENCY",
+                                    line=q.start_line,
+                                    query=q.name,
+                                    message=(
+                                        f"Non-action query '{q.name}' depends on action query '{dep_name}' via `inputs=`. "
+                                        "Action queries (`trigger=\"action\"`) cannot run automatically."
+                                    ),
+                                    fix=(
+                                        f'Remove "{dep_name}" from inputs= on <query name="{q.name}">, '
+                                        f'or mark <query name="{q.name}" trigger="action">.'
+                                    ),
+                                )
+                            )
+                        else:
+                            dep_stack.extend(dep_q.inputs)
                 if q.kind in {"sql_request", "dbt_sl_request"}:
                     diag = inspect_lock_entry(entry.path.name, loaded.lock, loaded.lock_error, q, doc.config.params)
                     if diag.severity == "warning":
@@ -1451,11 +2137,85 @@ class AppRuntimeEngine:
             # Unused filter check (warnings only)
             self._validate_unused_filters(entry, loaded, all_nodes, issues)
 
+            # Validate sibling `{app_stem}.assets/*.chart.json` artifacts
+            valid_sibling_arts, invalid_sibling_arts = _load_sibling_chart_artifacts_detailed(
+                entry.path,
+                workspace_root=self.workspace_root,
+            )
+            for fp, reason in invalid_sibling_arts:
+                issues.append(
+                    ValidationIssue(
+                        app_id=entry.app_id,
+                        path=entry.rel_path,
+                        severity="error",
+                        code="ERR-INVALID-ARTIFACT",
+                        message=f"Malformed chart artifact '{fp.name}' in '{fp.parent.name}/': {reason}",
+                        fix=f"Fix or regenerate '{fp.parent.name}/{fp.name}' as valid Plotly JSON (`data` list + `layout` object).",
+                    )
+                )
+
+            # Unmigrated legacy `<chart request="..."/>` warning
+            self._validate_unmigrated_chart_requests(
+                entry,
+                all_nodes,
+                issues,
+                valid_sibling_ids={art.card_id for art in valid_sibling_arts},
+            )
+
             # Optional Dot Cloud portability lint (`dot-app validate --dot-cloud`)
             if dot_cloud:
                 self._validate_dot_cloud_compat(entry, loaded, all_nodes, issues)
 
         return issues
+
+    def _validate_unmigrated_chart_requests(
+        self,
+        entry: AppEntry,
+        nodes: list[DotNode],
+        issues: list[ValidationIssue],
+        *,
+        valid_sibling_ids: set[str] | None = None,
+    ) -> None:
+        """Warn on legacy `<chart request="..."/>` lacking native encoding attrs and valid sibling `.chart.json`."""
+        if valid_sibling_ids is None:
+            valid_arts, _ = _load_sibling_chart_artifacts_detailed(entry.path, workspace_root=self.workspace_root)
+            sibling_ids = {art.card_id for art in valid_arts}
+        else:
+            sibling_ids = valid_sibling_ids
+        encoding_attrs = ("x", "y", "path", "col", "value")
+        for node in nodes:
+            if node.tag != "chart":
+                continue
+            req = (node.attrs.get("request") or "").strip()
+            if not req:
+                continue
+            chart_type = (node.attrs.get("type") or "").strip().lower()
+            if chart_type == "plotly":
+                continue
+            if any((node.attrs.get(a) or "").strip() for a in encoding_attrs):
+                continue
+            resolved_card_id = (node.attrs.get("id") or "").strip() or (node.attrs.get("source") or "").strip()
+            src = (node.attrs.get("source") or "").strip()
+            if resolved_card_id and resolved_card_id in sibling_ids:
+                continue
+            issues.append(
+                ValidationIssue(
+                    app_id=entry.app_id,
+                    path=entry.rel_path,
+                    severity="warning",
+                    code="WARN-CHART-REQUEST-UNMIGRATED",
+                    line=node.start_line,
+                    query=src or None,
+                    message=(
+                        f"<chart source=\"{src}\"> uses legacy `request=` prose without native encoding "
+                        "attributes (`x`, `y`, `path`, `col`, `value`) or a sibling `.assets/<id>.chart.json` artifact."
+                    ),
+                    fix=(
+                        "Run 'dot-app migrate <file> --write' to convert legacy request charts into "
+                        "declarative native charts or copy *.chart.json artifacts."
+                    ),
+                )
+            )
 
     @staticmethod
     def _closest_match(target: str, candidates: list[str] | set[str], cutoff: float = 0.5) -> str | None:
@@ -1767,7 +2527,21 @@ class AppRuntimeEngine:
                         query=q.name,
                     )
                 )
-            if q.kind == "malloy":
+            if q.raw_type == "raw-malloy":
+                issues.append(
+                    ValidationIssue(
+                        app_id=entry.app_id,
+                        path=entry.rel_path,
+                        severity="warning",
+                        message=(
+                            f"[dot-cloud] `<query name=\"{q.name}\" type=\"raw-malloy\">` is standalone-only; "
+                            "Dot Cloud expects `type=\"malloy\"` with `lead-table=` + `.app.lock`."
+                        ),
+                        line=q.start_line,
+                        query=q.name,
+                    )
+                )
+            elif q.kind == "malloy":
                 issues.append(
                     ValidationIssue(
                         app_id=entry.app_id,
@@ -1822,20 +2596,91 @@ class AppRuntimeEngine:
                                 query=q.name,
                             )
                         )
-                if re.search(r"\bsave_df\s*\(\s*[^,)]+\s*\)", q.body):
-                    issues.append(
-                        ValidationIssue(
-                            app_id=entry.app_id,
-                            path=entry.rel_path,
-                            severity="warning",
-                            message=(
-                                f"[dot-cloud] Python query '{q.name}' calls 1-arg `save_df(df)`; pass 2-arg "
-                                f"`save_df(df, \"{q.name}\")` for Dot Cloud parity."
-                            ),
-                            line=q.start_line,
-                            query=q.name,
+                try:
+                    py_tree = ast.parse(q.body)
+                except SyntaxError:
+                    py_tree = None
+                if py_tree is not None:
+                    imported_dot_only: list[str] = []
+                    list_dict_save_df = False
+                    single_arg_save_df = False
+                    for py_node in ast.walk(py_tree):
+                        if isinstance(py_node, ast.ImportFrom) and py_node.module == "dot":
+                            for alias in py_node.names:
+                                if alias.name in {"params", "viewer"} and alias.name not in imported_dot_only:
+                                    imported_dot_only.append(alias.name)
+                        elif isinstance(py_node, ast.Call):
+                            fn = py_node.func
+                            is_save_df = (isinstance(fn, ast.Name) and fn.id == "save_df") or (
+                                isinstance(fn, ast.Attribute) and fn.attr == "save_df"
+                            )
+                            if is_save_df:
+                                has_star = any(isinstance(a, ast.Starred) for a in py_node.args) or any(
+                                    kw.arg is None for kw in py_node.keywords
+                                )
+                                total_args = len(py_node.args) + len(py_node.keywords)
+                                if total_args == 1 and not has_star:
+                                    single_arg_save_df = True
+                                if py_node.args:
+                                    first_arg = py_node.args[0]
+                                    if isinstance(first_arg, (ast.List, ast.ListComp, ast.Dict)):
+                                        list_dict_save_df = True
+                    if single_arg_save_df:
+                        issues.append(
+                            ValidationIssue(
+                                app_id=entry.app_id,
+                                path=entry.rel_path,
+                                severity="warning",
+                                message=(
+                                    f"[dot-cloud] Python query '{q.name}' calls 1-arg `save_df(df)`; pass 2-arg "
+                                    f"`save_df(df, \"{q.name}\")` for Dot Cloud parity."
+                                ),
+                                line=q.start_line,
+                                query=q.name,
+                            )
                         )
-                    )
+                    for sym in imported_dot_only:
+                        issues.append(
+                            ValidationIssue(
+                                app_id=entry.app_id,
+                                path=entry.rel_path,
+                                severity="warning",
+                                message=(
+                                    f"[dot-cloud] Python query '{q.name}' uses `from dot import {sym}`, "
+                                    "which is standalone-only in Dot Apps."
+                                ),
+                                line=q.start_line,
+                                query=q.name,
+                            )
+                        )
+                    if list_dict_save_df:
+                        issues.append(
+                            ValidationIssue(
+                                app_id=entry.app_id,
+                                path=entry.rel_path,
+                                severity="warning",
+                                message=(
+                                    f"[dot-cloud] Python query '{q.name}' passes a list/dict literal directly to `save_df(...)`; "
+                                    "wrap it in `pd.DataFrame(...)` for Dot Cloud compatibility."
+                                ),
+                                line=q.start_line,
+                                query=q.name,
+                            )
+                        )
+        sibling_charts = _sibling_chart_artifact_paths(entry.path, workspace_root=self.workspace_root)
+        if sibling_charts:
+            chart_files = ", ".join(sorted(p.name for p in sibling_charts.values()))
+            issues.append(
+                ValidationIssue(
+                    app_id=entry.app_id,
+                    path=entry.rel_path,
+                    severity="warning",
+                    message=(
+                        f"[dot-cloud] Sibling `{entry.path.stem}.assets/` contains offline chart artifact(s) "
+                        f"({chart_files}), which are standalone-only."
+                    ),
+                )
+            )
         for node in nodes:
             if node.tag == "chart" and (node.attrs.get("type") or "").strip().lower() == "plotly":
                 issues.append(

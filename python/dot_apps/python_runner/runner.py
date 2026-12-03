@@ -14,10 +14,13 @@ Tiers:
 from __future__ import annotations
 
 import atexit
+import errno
+import io
 import json
 import os
 import select
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -25,7 +28,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, BinaryIO, Literal
 
 import pandas as pd
 
@@ -365,8 +368,184 @@ def shutdown_python_pool() -> None:
     _DEFAULT_POOL.shutdown()
 
 
+def _open_confined_regular_file(
+    work_dir: Path,
+    filename: str,
+    *,
+    boundary_root: Path | None = None,
+) -> BinaryIO | None:
+    """Safely open a single-segment regular file inside `work_dir` without following symlinks.
+
+    Returns an open binary file object backed by a verified `O_NOFOLLOW` descriptor,
+    or `None` if the file does not exist. Raises `PermissionError` / `ValueError` on
+    traversal attempts, symlink components, or non-regular files (FIFOs, directories, etc.).
+    """
+    if (
+        not isinstance(filename, str)
+        or not filename
+        or filename in {".", ".."}
+        or "/" in filename
+        or "\\" in filename
+        or "\x00" in filename
+        or Path(filename).name != filename
+    ):
+        raise ValueError(f"Unsafe worker output filename: {filename!r}")
+
+    if work_dir.is_symlink():
+        raise PermissionError(f"Refusing to read worker output from symlinked directory: '{work_dir.name}'")
+
+    resolved_dir = work_dir.resolve()
+    if boundary_root is not None:
+        resolved_boundary = boundary_root.resolve()
+        if not resolved_dir.is_relative_to(resolved_boundary):
+            raise PermissionError(f"Worker output directory escapes boundary: '{work_dir}'")
+        # Reject any symlink component between boundary_root and work_dir
+        rel = work_dir.relative_to(boundary_root) if work_dir.is_relative_to(boundary_root) else None
+        if rel is not None:
+            cur = boundary_root
+            for part in rel.parts:
+                cur = cur / part
+                if cur.is_symlink():
+                    raise PermissionError(f"Refusing symlink component '{part}' in worker output path")
+
+    candidate = work_dir / filename
+    try:
+        lst = os.lstat(candidate)
+    except FileNotFoundError:
+        return None
+    if stat.S_ISLNK(lst.st_mode):
+        raise PermissionError(f"Refusing to read symlinked worker output '{filename}'")
+
+    resolved_candidate = candidate.resolve()
+    if not resolved_candidate.is_relative_to(resolved_dir):
+        raise PermissionError(f"Worker output '{filename}' resolves outside '{resolved_dir}'")
+    if boundary_root is not None and not resolved_candidate.is_relative_to(boundary_root.resolve()):
+        raise PermissionError(f"Worker output '{filename}' resolves outside worker boundary")
+
+    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+
+    fd: int
+    try:
+        if os.name == "posix" and os.open in os.supports_dir_fd:
+            dir_fd = os.open(str(work_dir), dir_flags)
+            try:
+                dir_st = os.fstat(dir_fd)
+                if not stat.S_ISDIR(dir_st.st_mode):
+                    raise PermissionError(f"Worker output directory is not a directory: '{work_dir}'")
+                fd = os.open(filename, file_flags, dir_fd=dir_fd)
+            finally:
+                os.close(dir_fd)
+        else:
+            fd = os.open(str(candidate), file_flags)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+            raise PermissionError(f"Refusing to follow symlink for worker output '{filename}'") from exc
+        if exc.errno in {errno.ENXIO, errno.EISDIR}:
+            raise PermissionError(f"Refusing non-regular worker output '{filename}'") from exc
+        raise
+
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise PermissionError(f"Refusing non-regular worker output '{filename}'")
+    except Exception:
+        os.close(fd)
+        raise
+
+    return os.fdopen(fd, "rb")
+
+
 def _viewer_isolation_key(viewer: dict[str, Any] | None) -> str:
     return viewer_owner_key(viewer)
+
+
+def _build_bwrap_cmd(bwrap: str, work_dir: Path, script_path: Path) -> list[str]:
+    """Build a minimal-mount Linux Bubblewrap command without exposing `/`, `$HOME`, or the app workspace."""
+    cmd: list[str] = [
+        bwrap,
+        "--unshare-all",
+        "--die-with-parent",
+        "--proc", "/proc",
+        "--dev", "/dev",
+        "--tmpfs", "/tmp",
+    ]
+
+    # Minimal read-only OS runtime mounts (no `/`, no `$HOME`, no workspace root)
+    if Path("/usr").exists():
+        cmd.extend(["--ro-bind", "/usr", "/usr"])
+    else:
+        cmd.extend(["--ro-bind-try", "/usr", "/usr"])
+
+    for opt_path in (
+        "/lib",
+        "/lib64",
+        "/bin",
+        "/etc/alternatives",
+        "/etc/ld.so.cache",
+        "/etc/ld.so.conf",
+        "/etc/ld.so.conf.d",
+        "/etc/ssl",
+    ):
+        cmd.extend(["--ro-bind-try", opt_path, opt_path])
+
+    mounted_roots: list[Path] = [Path("/usr").resolve()] if Path("/usr").exists() else []
+
+    def _ro_mount_if_needed(raw_path: str | Path | None) -> None:
+        if not raw_path:
+            return
+        try:
+            resolved = Path(raw_path).resolve()
+        except OSError:
+            return
+        if not resolved.exists():
+            return
+        # Never bind root `/` or `$HOME` directly
+        if resolved == Path("/"):
+            return
+        home_env = os.environ.get("HOME")
+        if home_env:
+            try:
+                if resolved == Path(home_env).resolve():
+                    return
+            except OSError:
+                pass
+        if any(resolved == m or resolved.is_relative_to(m) for m in mounted_roots):
+            return
+        mounted_roots.append(resolved)
+        s = str(resolved)
+        cmd.extend(["--ro-bind", s, s])
+
+    # Mount Python interpreter prefixes (e.g. virtualenv, conda, /opt/python) and runner package dir
+    for prefix in (
+        sys.prefix,
+        sys.base_prefix,
+        getattr(sys, "exec_prefix", None),
+        os.environ.get("VIRTUAL_ENV"),
+        os.environ.get("CONDA_PREFIX"),
+    ):
+        _ro_mount_if_needed(prefix)
+
+    # Ensure the executable binary's parent dir is accessible if outside prefixes
+    try:
+        exe_parent = Path(sys.executable).resolve().parent
+        _ro_mount_if_needed(exe_parent)
+    except OSError:
+        pass
+
+    # Mount dot_apps/python_runner (which holds _sdk/) read-only
+    _ro_mount_if_needed(Path(__file__).resolve().parent)
+
+    work_str = str(work_dir)
+    cmd.extend([
+        "--bind", work_str, work_str,
+        "--chdir", work_str,
+        sys.executable,
+        str(script_path),
+    ])
+    return cmd
 
 
 def _run_cold_subprocess(
@@ -395,18 +574,7 @@ def _run_cold_subprocess(
                 "",
                 "Bubblewrap (`bwrap`) is not installed; use --python-sandbox=subprocess or install bubblewrap.",
             )
-        cmd = [
-            bwrap,
-            "--ro-bind", "/", "/",
-            "--dev", "/dev",
-            "--proc", "/proc",
-            "--tmpfs", "/tmp",
-            "--bind", str(work_dir), str(work_dir),
-            "--unshare-net",
-            "--die-with-parent",
-            sys.executable,
-            str(script_path),
-        ]
+        cmd = _build_bwrap_cmd(bwrap, work_dir, script_path)
         preexec = None
     else:
         cmd = [sys.executable, str(script_path)]
@@ -428,6 +596,15 @@ def _run_cold_subprocess(
     if proc.returncode != 0:
         err_msg = (proc.stderr or proc.stdout or f"Exited with code {proc.returncode}").strip()
         err_msg = err_msg.replace(str(script_path), display_filename)
+        if mode == "bwrap" and any(
+            tok in err_msg.lower()
+            for tok in ("mount proc", "new namespace", "operation not permitted", "permission denied")
+        ):
+            err_msg += (
+                " (Hint: nested bwrap `/proc` mounts in Docker require "
+                "`--security-opt apparmor=unconfined --security-opt seccomp=unconfined --cap-add SYS_ADMIN`; "
+                "otherwise use `--python-sandbox=subprocess` where the container provides OS isolation. See SECURITY.md.)"
+            )
         return False, proc.stdout, proc.stderr, err_msg[:3000]
     return True, proc.stdout, proc.stderr, None
 
@@ -539,21 +716,50 @@ def run_python_query(
                 error=err_msg or "Python execution failed",
             )
 
-        saved_parquets = sorted(p.stem for p in outputs_dir.glob("*.parquet"))
+        if outputs_dir.is_symlink() or not outputs_dir.resolve().is_relative_to(work_dir.resolve()):
+            return PythonRunResult(
+                ok=False,
+                stdout=stdout,
+                stderr=stderr,
+                error=f"Python query '{query_name}' rejected unsafe symlinked outputs directory.",
+            )
+
+        saved_parquets = sorted(
+            p.stem
+            for p in outputs_dir.glob("*.parquet")
+            if not p.is_symlink() and p.is_file()
+        )
         df: pd.DataFrame | None = None
-        expected_parquet = outputs_dir / f"{query_name}.parquet"
-        if expected_parquet.exists():
-            df = pd.read_parquet(expected_parquet)
-
         figure: dict[str, Any] | None = None
-        expected_fig = outputs_dir / f"{query_name}.figure.json"
-        if expected_fig.exists():
-            figure = json.loads(expected_fig.read_text(encoding="utf-8"))
-
         message: str | None = None
-        msg_path = outputs_dir / "_message.txt"
-        if msg_path.exists():
-            message = msg_path.read_text(encoding="utf-8").strip()
+        try:
+            pq_fh = _open_confined_regular_file(outputs_dir, f"{query_name}.parquet", boundary_root=work_dir)
+            if pq_fh is not None:
+                with pq_fh:
+                    df = pd.read_parquet(io.BytesIO(pq_fh.read()))
+            else:
+                feather_fh = _open_confined_regular_file(outputs_dir, f"{query_name}.feather", boundary_root=work_dir)
+                if feather_fh is not None:
+                    with feather_fh:
+                        df = pd.read_feather(io.BytesIO(feather_fh.read()))
+
+            fig_fh = _open_confined_regular_file(outputs_dir, f"{query_name}.figure.json", boundary_root=work_dir)
+            if fig_fh is not None:
+                with fig_fh:
+                    figure = json.loads(fig_fh.read().decode("utf-8"))
+
+            msg_fh = _open_confined_regular_file(outputs_dir, "_message.txt", boundary_root=work_dir)
+            if msg_fh is not None:
+                with msg_fh:
+                    message = msg_fh.read().decode("utf-8").strip()
+        except (PermissionError, ValueError) as exc:
+            return PythonRunResult(
+                ok=False,
+                stdout=stdout,
+                stderr=stderr,
+                saved_outputs=saved_parquets,
+                error=f"Python query '{query_name}' rejected unsafe worker output: {exc}",
+            )
 
         if df is None and figure is None and message is None:
             if saved_parquets:

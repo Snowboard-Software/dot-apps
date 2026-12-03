@@ -147,7 +147,20 @@ def _no_filter_value_starts(code: str) -> set[int]:
     return {match.start("value") for match in _NO_FILTER_GUARD_RE.finditer(code)}
 
 
-def _normalize(value: Any) -> Any:
+def _is_enforced_param(pdef: CanonicalParam | None) -> bool:
+    if pdef is None:
+        return False
+    return bool(getattr(pdef, "enforced", False)) or getattr(pdef, "filterable", True) is False
+
+
+def _normalize(value: Any, *, enforced: bool = False) -> Any:
+    if enforced:
+        if isinstance(value, (list, tuple, set)):
+            cleaned = [item for item in value if item is not None and item != ""]
+            return cleaned or None
+        if isinstance(value, dict):
+            return value if value.get("start") or value.get("end") else None
+        return None if value is None or value == "" else value
     if isinstance(value, list):
         cleaned = [item for item in value if item is not None and item != "" and item != "All"]
         return cleaned or None
@@ -164,11 +177,20 @@ def _resolve(
     name: str,
     param_defs: dict[str, CanonicalParam],
     values: dict[str, Any],
+    *,
+    allow_unset_enforced: bool = False,
 ) -> _Resolved:
     pdef = param_defs.get(name)
     if pdef is not None:
         raw = values[name] if name in values else pdef.default
-        return _Resolved(name, pdef, _normalize(raw))
+        enforced = _is_enforced_param(pdef)
+        norm = _normalize(raw, enforced=enforced)
+        if enforced and _is_unset(norm) and not allow_unset_enforced:
+            raise ParamResolutionError(
+                f"ERR-RLS-SCOPE: Enforced filter '${name}' resolved to an empty/unset value; "
+                "refusing to run unscoped Malloy query."
+            )
+        return _Resolved(name, pdef, norm)
 
     # Preserve the established `$period` / `$period_end` range contract for
     # templates which spell the two comparisons explicitly.
@@ -177,7 +199,7 @@ def _resolve(
         base_def = param_defs.get(base)
         if base_def is not None and base_def.type in _RANGE_TYPES:
             raw = values[base] if base in values else base_def.default
-            normalized = _normalize(raw)
+            normalized = _normalize(raw, enforced=_is_enforced_param(base_def))
             if isinstance(normalized, dict):
                 end = normalized.get("end")
             elif isinstance(normalized, str) and ".." in normalized:
@@ -362,6 +384,8 @@ def insert_params(
     params: dict[str, CanonicalParam],
     values: dict[str, Any],
     connection: dict[str, Any] | None = None,
+    *,
+    allow_unset_enforced: bool = False,
 ) -> tuple[str, list[Any]]:
     """Bind App params into Malloy query text and return text plus log binds."""
     del connection
@@ -384,7 +408,7 @@ def insert_params(
         if marker.start < cursor:
             continue
         output.append(template[cursor : marker.start])
-        resolved = _resolve(marker.name, params, values)
+        resolved = _resolve(marker.name, params, values, allow_unset_enforced=allow_unset_enforced)
         guard = guards.get(marker.start)
         if guard is not None:
             end, negated = guard

@@ -9,7 +9,7 @@
       @click.self="$emit('dismiss')"
       @keydown.esc="$emit('dismiss')"
     >
-      <div class="dot-dev-overlay-panel">
+      <div ref="panelRef" class="dot-dev-overlay-panel" tabindex="-1">
         <div class="dot-dev-overlay-header">
           <div class="dot-dev-overlay-title-row">
             <span class="dot-dev-overlay-badge">
@@ -78,6 +78,7 @@
 
 <script setup>
   import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+  import { useModalFocus } from '@/composables/useModalFocus'
 
   const props = defineProps({
     errors: { type: Array, default: () => [] },
@@ -88,10 +89,13 @@
 
   const emit = defineEmits(['dismiss'])
 
+  const panelRef = ref(null)
   const copied = ref(false)
   let copiedTimer = null
 
   const visible = computed(() => !props.dismissed && Array.isArray(props.errors) && props.errors.length > 0)
+
+  useModalFocus(visible, panelRef)
 
   function snippetFor(err) {
     if (!props.sourceLines?.length || !err?.start_line) return []

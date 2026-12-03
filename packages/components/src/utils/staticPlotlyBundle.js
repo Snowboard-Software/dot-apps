@@ -1,7 +1,8 @@
 /**
- * Lean Plotly bundle for the single-file offline static HTML viewer.
- * Registers core + common chart trace types without pulling the 6MB full
- * plotly.js index / WebGL 3D / Mapbox chunks into inlineDynamicImports.
+ * Plotly bundle for the single-file offline static HTML viewer.
+ * Registers core + common 2D, 3D, geo, financial, statistical, and hierarchy
+ * trace types, and fails loudly if an unregistered trace type is encountered
+ * instead of silently downgrading it to 2D scatter.
  */
 import Plotly from 'plotly.js/lib/core'
 import bar from 'plotly.js/lib/bar'
@@ -18,6 +19,18 @@ import box from 'plotly.js/lib/box'
 import violin from 'plotly.js/lib/violin'
 import treemap from 'plotly.js/lib/treemap'
 import sunburst from 'plotly.js/lib/sunburst'
+import icicle from 'plotly.js/lib/icicle'
+import scatter3d from 'plotly.js/lib/scatter3d'
+import surface from 'plotly.js/lib/surface'
+import choropleth from 'plotly.js/lib/choropleth'
+import scattergeo from 'plotly.js/lib/scattergeo'
+import sankey from 'plotly.js/lib/sankey'
+import candlestick from 'plotly.js/lib/candlestick'
+import ohlc from 'plotly.js/lib/ohlc'
+import contour from 'plotly.js/lib/contour'
+import scatterpolar from 'plotly.js/lib/scatterpolar'
+import barpolar from 'plotly.js/lib/barpolar'
+import { BUNDLED_TOPOJSON, ensureOfflineGeoLayout, registerBundledGeoAssets } from './plotlyGeoAssets'
 
 const STATIC_MODULES = [
   bar,
@@ -34,12 +47,52 @@ const STATIC_MODULES = [
   violin,
   treemap,
   sunburst,
+  icicle,
+  scatter3d,
+  surface,
+  choropleth,
+  scattergeo,
+  sankey,
+  candlestick,
+  ohlc,
+  contour,
+  scatterpolar,
+  barpolar,
 ]
 Plotly.register(STATIC_MODULES)
+registerBundledGeoAssets()
 
-export function ensureTraces() {
+export { BUNDLED_TOPOJSON, registerBundledGeoAssets }
+
+// `scatter` ships inside `plotly.js/lib/core` and is always registered.
+export const REGISTERED_TRACE_TYPES = new Set([
+  'scatter',
+  ...STATIC_MODULES.map(m => m?.name).filter(Boolean),
+])
+
+export function ensureTraces(traces = [], layout = null) {
+  registerBundledGeoAssets()
+  ensureOfflineGeoLayout(layout)
+  const list = Array.isArray(traces) ? traces : []
+  const unsupported = []
+  for (const trace of list) {
+    const rawType = typeof trace === 'string' ? trace : trace?.type
+    const traceType = String(rawType || 'scatter').toLowerCase()
+    if (!REGISTERED_TRACE_TYPES.has(traceType) && !unsupported.includes(traceType)) {
+      unsupported.push(traceType)
+    }
+  }
+  if (unsupported.length > 0) {
+    return Promise.reject(
+      new Error(
+        `Unsupported Plotly trace type${unsupported.length === 1 ? '' : 's'} in static snapshot: ${unsupported.join(', ')}`
+      )
+    )
+  }
   return Promise.resolve()
 }
+
+export const ensureTraceModules = ensureTraces
 
 const SCATTERGL_REWRITE_MAX_POINTS = 1000
 

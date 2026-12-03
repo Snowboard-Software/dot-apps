@@ -22,10 +22,11 @@
   "scripts": {
     "build:app-css": "tailwindcss -c tailwind.app.config.js -i src/styles/app-utilities.src.css -o public/app-utilities.css --minify",
     "dev": "npm run build:app-css && vite",
-    "build": "npm run build:app-css && vite build",
+    "build:spa": "npm run build:app-css && vite build",
     "build:static": "npm run build:app-css && vite build --config vite.static.config.js",
+    "build": "npm run build:app-css && vite build && vite build --config vite.static.config.js",
     "build:lib": "npm run build:app-css && vite build --config vite.lib.config.js",
-    "build:all": "npm run build && npm run build:static && npm run build:lib",
+    "build:all": "npm run build && npm run build:lib",
     "preview": "vite preview",
     "test:unit": "vitest run",
     "test:unit:watch": "vitest"

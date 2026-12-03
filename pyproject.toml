@@ -39,7 +39,7 @@ classifiers = [
 requires-python = ">=3.11"
 dependencies = [
     "beautifulsoup4>=4.12.0",
-    "duckdb>=1.1.0",
+    "duckdb>=1.1.0,<2.0",
     "fastapi>=0.115.0",
     "httpx>=0.27.0",
     "json5>=0.9.25",
@@ -73,6 +73,25 @@ Issues = "https://github.com/Snowboard-Software/dot-apps/issues"
 dot-app = "dot_apps.cli:main"
 dot-apps = "dot_apps.cli:main"
 
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "python/dot_apps",
+    "examples",
+    "skills/dot-app",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "pyproject.toml",
+    "llms.txt",
+]
+exclude = [
+    "/.agents",
+    "/.agents/**",
+]
+artifacts = ["python/dot_apps/static/**"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["python/dot_apps"]
 artifacts = ["python/dot_apps/static/**"]
@@ -83,9 +102,13 @@ artifacts = ["python/dot_apps/static/**"]
 "examples/03_interactive_python_simulator.app" = "dot_apps/_examples/03_interactive_python_simulator.app"
 "examples/04_locked_dot_cloud.app" = "dot_apps/_examples/04_locked_dot_cloud.app"
 "examples/04_locked_dot_cloud.app.lock" = "dot_apps/_examples/04_locked_dot_cloud.app.lock"
+"examples/05_executive_board_memo.app" = "dot_apps/_examples/05_executive_board_memo.app"
+"examples/06_launch_control_slideshow.app" = "dot_apps/_examples/06_launch_control_slideshow.app"
 "examples/connections.yaml" = "dot_apps/_examples/connections.yaml"
 "examples/data" = "dot_apps/_examples/data"
 "examples/malloy" = "dot_apps/_examples/malloy"
+"examples/queries" = "dot_apps/_examples/queries"
+"examples/scripts" = "dot_apps/_examples/scripts"
 "skills/dot-app" = "dot_apps/_skills/dot-app"
 
 [tool.pytest.ini_options]

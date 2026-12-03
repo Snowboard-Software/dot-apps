@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import itertools
+import numbers
 import re
 import threading
 from datetime import date, datetime
@@ -19,6 +20,10 @@ from dot_apps.parser.json_utils import to_jsonable
 
 DEFAULT_MAX_ROWS = 20_000
 _EXPLAIN_LINE_RE = re.compile(r"(LINE\s+\d+:\s*)(?:EXPLAIN|DESCRIBE)\s+", re.IGNORECASE)
+
+
+class QueryExecutionError(RuntimeError):
+    """Raised when a SQL query produces an invalid or unsafe result contract (e.g. duplicate columns)."""
 
 
 class _DuckDBPool:
@@ -75,31 +80,232 @@ def close_sql_pools() -> None:
 def infer_column_type(value: Any) -> str:
     if value is None:
         return "text"
-    if isinstance(value, bool):
+    # Check bool (including numpy.bool_) before numbers.Real because bool subclasses int
+    if isinstance(value, bool) or type(value).__name__ == "bool_":
         return "boolean"
-    if isinstance(value, (int, float, Decimal)):
+    if isinstance(value, (int, float, Decimal, numbers.Real)):
         return "number"
     if isinstance(value, (datetime, date)):
         return "date"
     return "text"
 
 
-def _duckdb_type_to_col_type(raw_type: str) -> str:
-    t = (raw_type or "").upper()
-    if any(k in t for k in ("INT", "DECIMAL", "NUMERIC", "DOUBLE", "FLOAT", "REAL", "HUGEINT")):
-        return "number"
-    if "BOOL" in t:
+_NUMERIC_SQL_TYPES = frozenset({
+    "INT",
+    "INT2",
+    "INT4",
+    "INT8",
+    "INT16",
+    "INT32",
+    "INT64",
+    "INT128",
+    "INT256",
+    "INTEGER",
+    "TINYINT",
+    "SMALLINT",
+    "MEDIUMINT",
+    "BIGINT",
+    "HUGEINT",
+    "UTINYINT",
+    "USMALLINT",
+    "UINTEGER",
+    "UBIGINT",
+    "UHUGEINT",
+    "UINT8",
+    "UINT16",
+    "UINT32",
+    "UINT64",
+    "UINT128",
+    "UINT256",
+    "SIGNED",
+    "UNSIGNED",
+    "FLOAT",
+    "FLOAT4",
+    "FLOAT8",
+    "FLOAT32",
+    "FLOAT64",
+    "DOUBLE",
+    "REAL",
+    "DECIMAL",
+    "DECIMAL32",
+    "DECIMAL64",
+    "DECIMAL128",
+    "DECIMAL256",
+    "NUMERIC",
+    "BIGNUMERIC",
+    "DEC",
+    "FIXED",
+    "NUMBER",
+    "MONEY",
+    "SMALLSERIAL",
+    "SERIAL",
+    "BIGSERIAL",
+})
+
+_BOOLEAN_SQL_TYPES = frozenset({"BOOL", "BOOLEAN"})
+
+_DATE_SQL_TYPES = frozenset({
+    "DATE",
+    "DATE32",
+    "TIME",
+    "TIMETZ",
+    "TIME_NS",
+    "TIMESTAMP",
+    "TIMESTAMPTZ",
+    "TIMESTAMP_S",
+    "TIMESTAMP_MS",
+    "TIMESTAMP_NS",
+    "TIMESTAMP_LTZ",
+    "TIMESTAMP_NTZ",
+    "TIMESTAMP_TZ",
+    "DATETIME",
+    "DATETIME64",
+    "SMALLDATETIME",
+})
+
+_TEXT_SQL_TYPES = frozenset({
+    "CHAR",
+    "CHARACTER",
+    "NCHAR",
+    "VARCHAR",
+    "NVARCHAR",
+    "TEXT",
+    "STRING",
+    "CLOB",
+    "UUID",
+    "ENUM",
+    "INTERVAL",
+    "STRUCT",
+    "MAP",
+    "LIST",
+    "ARRAY",
+    "JSON",
+    "JSONB",
+    "VARIANT",
+    "OBJECT",
+    "UNION",
+    "BLOB",
+    "BYTEA",
+    "BINARY",
+    "VARBINARY",
+    "BIT",
+})
+
+_PG_OID_TO_COL_TYPE: dict[int, str] = {
+    16: "boolean",
+    20: "number",    # int8
+    21: "number",    # int2
+    23: "number",    # int4
+    700: "number",   # float4
+    701: "number",   # float8
+    1700: "number",  # numeric
+    1082: "date",    # date
+    1083: "date",    # time
+    1114: "date",    # timestamp
+    1184: "date",    # timestamptz
+    1266: "date",    # timetz
+    25: "text",      # text
+    1042: "text",    # bpchar
+    1043: "text",    # varchar
+    1186: "text",    # interval
+    2950: "text",    # uuid
+    114: "text",     # json
+    3802: "text",    # jsonb
+}
+
+_SNOWFLAKE_TYPE_CODE_TO_COL_TYPE: dict[int, str] = {
+    0: "number",     # FIXED
+    1: "number",     # REAL
+    5: "number",     # VARIANT/FLOAT numeric
+    3: "date",       # DATE
+    4: "date",       # TIMESTAMP
+    6: "date",       # TIMESTAMP_LTZ
+    7: "date",       # TIMESTAMP_TZ
+    8: "date",       # TIMESTAMP_NTZ
+    12: "date",      # TIME
+    13: "boolean",   # BOOLEAN
+    2: "text",       # TEXT
+    9: "text",       # OBJECT
+    10: "text",      # ARRAY
+    11: "text",      # BINARY
+}
+
+
+def _unwrap_sql_type_wrappers(raw_upper: str) -> str:
+    """Unwrap ClickHouse-style scalar wrappers like Nullable(Int64) or LowCardinality(String)."""
+    t = raw_upper.strip()
+    while True:
+        m = re.match(r"^(?:NULLABLE|LOWCARDINALITY)\((.+)\)$", t)
+        if not m:
+            return t
+        t = m.group(1).strip()
+
+
+def _sql_type_name_to_col_type(raw_type: Any) -> str | None:
+    """Map a top-level SQL type name to canonical column type, or None if unknown.
+
+    Only inspects the top-level SQL type token (before `(`, `[`, `<`, or whitespace), so
+    composite/collection types like `INT[]`, `STRUCT(n INT)`, and `INTERVAL` map to `text`
+    rather than `number`.
+    """
+    if raw_type is None:
+        return None
+    t = _unwrap_sql_type_wrappers(str(raw_type).upper())
+    if not t:
+        return None
+    # Array/list suffixes such as INT[], INTEGER[3], VARCHAR[][] are collections, never scalars
+    if "[" in t:
+        return "text"
+    top = re.split(r"[\s(\[<]", t, maxsplit=1)[0]
+    if top in _BOOLEAN_SQL_TYPES:
         return "boolean"
-    if any(k in t for k in ("DATE", "TIME", "TIMESTAMP")):
+    if top in _NUMERIC_SQL_TYPES:
+        return "number"
+    if top in _DATE_SQL_TYPES:
         return "date"
-    return "text"
+    if top in _TEXT_SQL_TYPES:
+        return "text"
+    return None
+
+
+def _pg_type_code_to_col_type(type_code: Any) -> str | None:
+    if isinstance(type_code, int) and not isinstance(type_code, bool):
+        return _PG_OID_TO_COL_TYPE.get(type_code)
+    return _sql_type_name_to_col_type(type_code)
+
+
+def _snowflake_type_code_to_col_type(type_code: Any) -> str | None:
+    if isinstance(type_code, int) and not isinstance(type_code, bool):
+        return _SNOWFLAKE_TYPE_CODE_TO_COL_TYPE.get(type_code)
+    return _sql_type_name_to_col_type(type_code)
+
+
+def _duckdb_type_to_col_type(raw_type: str) -> str:
+    return _sql_type_name_to_col_type(raw_type) or "text"
+
+
+def _check_duplicate_columns(col_names: list[str]) -> None:
+    seen: set[str] = set()
+    dups: list[str] = []
+    for name in col_names:
+        if name in seen and name not in dups:
+            dups.append(name)
+        seen.add(name)
+    if dups:
+        dup_list = ", ".join(repr(d) for d in dups)
+        raise QueryExecutionError(
+            f"Duplicate column name(s) {dup_list} in query result — alias columns uniquely with AS."
+        )
 
 
 def rows_from_cursor_result(
     col_names: list[str],
     raw_rows: list[tuple[Any, ...]],
     row_limit: int = DEFAULT_MAX_ROWS,
+    *,
+    col_types: list[str | None] | None = None,
 ) -> tuple[list[ColumnDef], list[dict[str, Any]], int, bool]:
+    _check_duplicate_columns(col_names)
     truncated = len(raw_rows) > row_limit
     sliced = raw_rows[:row_limit]
     dict_rows: list[dict[str, Any]] = []
@@ -112,7 +318,11 @@ def rows_from_cursor_result(
             if name not in sample_values and val is not None:
                 sample_values[name] = row[idx]
         dict_rows.append(rec)
-    columns = [ColumnDef(name=name, type=infer_column_type(sample_values.get(name))) for name in col_names]
+    columns: list[ColumnDef] = []
+    for idx, name in enumerate(col_names):
+        declared_type = col_types[idx] if (col_types is not None and idx < len(col_types)) else None
+        resolved_type = declared_type or infer_column_type(sample_values.get(name))
+        columns.append(ColumnDef(name=name, type=resolved_type))
     return columns, dict_rows, len(dict_rows), truncated
 
 
@@ -143,6 +353,7 @@ def execute_sql(
     *,
     row_limit: int = DEFAULT_MAX_ROWS,
     explain_only: bool = False,
+    read_only: bool = False,
     working_dir: Path | None = None,
     workspace_root: Path | None = None,
 ) -> tuple[list[ColumnDef], list[dict[str, Any]], int, bool]:
@@ -154,16 +365,32 @@ def execute_sql(
             registry,
             row_limit=row_limit,
             explain_only=explain_only,
+            read_only=read_only,
             working_dir=working_dir,
             workspace_root=workspace_root,
         )
     if kind in {"postgres", "postgresql", "redshift"}:
-        return _execute_postgres(conn, sql, row_limit=row_limit, explain_only=explain_only)
+        return _execute_postgres(conn, sql, row_limit=row_limit, explain_only=explain_only, read_only=read_only)
     if kind == "bigquery":
+        if read_only and not explain_only:
+            raise RuntimeError(
+                f"Driver '{conn.type}' cannot enforce read-only transactions for live sampling; "
+                "use schema-only inspection or a read-only database role."
+            )
         return _execute_bigquery(conn, sql, row_limit=row_limit, explain_only=explain_only)
     if kind == "snowflake":
+        if read_only and not explain_only:
+            raise RuntimeError(
+                f"Driver '{conn.type}' cannot enforce read-only transactions for live sampling; "
+                "use schema-only inspection or a read-only database role."
+            )
         return _execute_snowflake(conn, sql, row_limit=row_limit, explain_only=explain_only)
     if kind == "clickhouse":
+        if read_only and not explain_only:
+            raise RuntimeError(
+                f"Driver '{conn.type}' cannot enforce read-only transactions for live sampling; "
+                "use schema-only inspection or a read-only database role."
+            )
         return _execute_clickhouse(conn, sql, row_limit=row_limit, explain_only=explain_only)
     raise ValueError(f"Unsupported SQL connection type: '{conn.type}'")
 
@@ -175,6 +402,7 @@ def _execute_duckdb(
     *,
     row_limit: int,
     explain_only: bool,
+    read_only: bool = False,
     working_dir: Path | None,
     workspace_root: Path | None = None,
 ) -> tuple[list[ColumnDef], list[dict[str, Any]], int, bool]:
@@ -182,8 +410,8 @@ def _execute_duckdb(
     if db_path != ":memory:":
         resolved = registry.resolve_path(db_path)
         db_path = str(resolved)
-    read_only = bool(conn.read_only and db_path != ":memory:")
-    cur = _DUCKDB_POOL.cursor(db_path, read_only)
+    effective_read_only = bool((conn.read_only or read_only) and db_path != ":memory:")
+    cur = _DUCKDB_POOL.cursor(db_path, effective_read_only)
     try:
         search_dirs: list[str] = []
         for candidate_dir in (working_dir, workspace_root, registry.config_dir, registry.workspace_root):
@@ -197,8 +425,12 @@ def _execute_duckdb(
             try:
                 # DESCRIBE validates syntax + schema and returns exact output column names without running full scan
                 desc_rows = cur.execute(f"DESCRIBE {sql}").fetchall()
+                col_names = [str(r[0]) for r in desc_rows]
+                _check_duplicate_columns(col_names)
                 cols = [ColumnDef(name=str(r[0]), type=_duckdb_type_to_col_type(str(r[1]))) for r in desc_rows]
                 return cols, [], 0, False
+            except QueryExecutionError:
+                raise
             except Exception as exc:
                 # Fallback to EXPLAIN for statements DESCRIBE doesn't wrap (e.g. PRAGMA / DDL)
                 try:
@@ -210,8 +442,9 @@ def _execute_duckdb(
         if res.description is None:
             return [], [], 0, False
         col_names = [d[0] for d in res.description]
+        col_types = [_sql_type_name_to_col_type(d[1]) for d in res.description]
         raw_rows = res.fetchmany(row_limit + 1)
-        return rows_from_cursor_result(col_names, raw_rows, row_limit=row_limit)
+        return rows_from_cursor_result(col_names, raw_rows, row_limit=row_limit, col_types=col_types)
     finally:
         cur.close()
 
@@ -222,6 +455,7 @@ def _execute_postgres(
     *,
     row_limit: int,
     explain_only: bool,
+    read_only: bool = False,
 ) -> tuple[list[ColumnDef], list[dict[str, Any]], int, bool]:
     try:
         import psycopg
@@ -242,16 +476,44 @@ def _execute_postgres(
         with pg.cursor() as cur:
             if explain_only:
                 try:
+                    cur.execute("SET standard_conforming_strings = on")
                     cur.execute(f"EXPLAIN {sql}")
                 except Exception as exc:
                     raise _clean_explain_error(exc) from exc
                 return [], [], 0, False
-            cur.execute(sql)
-            if cur.description is None:
-                return [], [], 0, False
-            col_names = [d.name for d in cur.description]
-            raw_rows = cur.fetchmany(row_limit + 1)
-            return rows_from_cursor_result(col_names, raw_rows, row_limit=row_limit)
+            if read_only:
+                if hasattr(pg, "set_session"):
+                    pg.set_session(readonly=True)
+                else:
+                    if hasattr(pg, "autocommit"):
+                        try:
+                            pg.autocommit = True
+                        except Exception:
+                            pass
+                    cur.execute("BEGIN TRANSACTION READ ONLY")
+            try:
+                cur.execute("SET standard_conforming_strings = on")
+                cur.execute(sql)
+                if cur.description is None:
+                    return [], [], 0, False
+                col_names = [d.name if hasattr(d, "name") else d[0] for d in cur.description]
+                col_types = [
+                    _pg_type_code_to_col_type(
+                        d.type_code if hasattr(d, "type_code") else (d[1] if len(d) > 1 else None)
+                    )
+                    for d in cur.description
+                ]
+                raw_rows = cur.fetchmany(row_limit + 1)
+                return rows_from_cursor_result(col_names, raw_rows, row_limit=row_limit, col_types=col_types)
+            finally:
+                if read_only:
+                    try:
+                        if hasattr(pg, "rollback"):
+                            pg.rollback()
+                        else:
+                            cur.execute("ROLLBACK")
+                    except Exception:
+                        pass
 
 
 def _execute_bigquery(
@@ -277,12 +539,17 @@ def _execute_bigquery(
     job_config = bigquery.QueryJobConfig(dry_run=explain_only, use_query_cache=True)
     job = client.query(sql, job_config=job_config)
     if explain_only:
-        cols = [ColumnDef(name=field.name, type="text") for field in (job.schema or [])]
+        cols = [
+            ColumnDef(name=field.name, type=_sql_type_name_to_col_type(field.field_type) or "text")
+            for field in (job.schema or [])
+        ]
+        _check_duplicate_columns([c.name for c in cols])
         return cols, [], 0, False
     result = job.result(max_results=row_limit + 1)
     col_names = [field.name for field in result.schema]
+    col_types = [_sql_type_name_to_col_type(field.field_type) for field in result.schema]
     raw_rows = [tuple(row.values()) for row in itertools.islice(result, row_limit + 1)]
-    return rows_from_cursor_result(col_names, raw_rows, row_limit=row_limit)
+    return rows_from_cursor_result(col_names, raw_rows, row_limit=row_limit, col_types=col_types)
 
 
 def _execute_snowflake(
@@ -317,9 +584,15 @@ def _execute_snowflake(
         cur.execute(sql)
         if cur.description is None:
             return [], [], 0, False
-        col_names = [d[0] for d in cur.description]
+        col_names = [d.name if hasattr(d, "name") else d[0] for d in cur.description]
+        col_types = [
+            _snowflake_type_code_to_col_type(
+                d.type_code if hasattr(d, "type_code") else (d[1] if len(d) > 1 else None)
+            )
+            for d in cur.description
+        ]
         raw_rows = cur.fetchmany(row_limit + 1)
-        return rows_from_cursor_result(col_names, raw_rows, row_limit=row_limit)
+        return rows_from_cursor_result(col_names, raw_rows, row_limit=row_limit, col_types=col_types)
     finally:
         sf.close()
 
@@ -351,4 +624,9 @@ def _execute_clickhouse(
         return [], [], 0, False
     res = client.query(sql)
     rows = list(itertools.islice(res.result_rows, row_limit + 1))
-    return rows_from_cursor_result(list(res.column_names), rows, row_limit=row_limit)
+    col_types = (
+        [_sql_type_name_to_col_type(getattr(t, "name", t)) for t in getattr(res, "column_types", [])]
+        if getattr(res, "column_types", None)
+        else None
+    )
+    return rows_from_cursor_result(list(res.column_names), rows, row_limit=row_limit, col_types=col_types)

@@ -352,11 +352,18 @@ def test_engine_dynamic_dag_does_not_block_on_slow_sibling(tmp_path):
 
 
 def test_upload_store_ttl_expiry(tmp_path):
+    import sqlite3
+
     store = UploadStore(tmp_path / "uploads", ttl_s=1)
     rec = store.save("data.csv", b"a,b\n1,2\n", owner_key="user:a")
     assert store.get(rec.upload_id, owner_key="user:a") is not None
-    # Force expiry by moving created_at into the past
-    rec.created_at -= 10.0
+    # Force expiry by moving persisted timestamps into the past
+    with sqlite3.connect(store.db_path) as con:
+        con.execute(
+            "UPDATE uploads SET created_at = created_at - 10.0, expires_at = expires_at - 10.0 WHERE upload_id = ?",
+            (rec.upload_id,),
+        )
+        con.commit()
     assert store.get(rec.upload_id, owner_key="user:a") is None
     assert not rec.path.exists()
 

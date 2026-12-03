@@ -1,1 +1,0 @@
-import{a as e,j as a,t as s}from"./vendor-D9lYDRim.js";const l={class:"dot-editable-text-stub"},r={__name:"EditableText",props:{value:{type:String,default:""},label:{type:String,default:""}},emits:["commit","cancel"],setup(t){return(c,n)=>(e(),a("span",l,s(t.value),1))}};export{r as default};

@@ -285,13 +285,18 @@ describe('Cycle 1 Frontend Component Tests', () => {
         },
       })
 
-      // Open the single-select popover
+      // Open the single-select popover (reka-ui >=2.12 loads PopoverContentNonModal via defineAsyncComponent)
       wrapper.vm.openState.region = true
       await nextTick()
       expect(wrapper.vm.openState.region).toBe(true)
 
+      await vi.waitFor(
+        () => {
+          expect(wrapper.find('[data-test="option-region-EMEA"]').exists()).toBe(true)
+        },
+        { timeout: 5000, interval: 10 }
+      )
       const emeaBtn = wrapper.find('[data-test="option-region-EMEA"]')
-      expect(emeaBtn.exists()).toBe(true)
       await emeaBtn.trigger('click')
       await nextTick()
 
@@ -303,8 +308,13 @@ describe('Cycle 1 Frontend Component Tests', () => {
       await nextTick()
       expect(wrapper.vm.openState.region).toBe(true)
 
+      await vi.waitFor(
+        () => {
+          expect(wrapper.find('[data-test="option-region-all"]').exists()).toBe(true)
+        },
+        { timeout: 5000, interval: 10 }
+      )
       const allBtn = wrapper.find('[data-test="option-region-all"]')
-      expect(allBtn.exists()).toBe(true)
       await allBtn.trigger('click')
       await nextTick()
 
@@ -500,6 +510,7 @@ describe('Cycle 2 Frontend Polish & Fixes Tests', () => {
 
   describe('AppShell Lockfile badge, DevErrorOverlay gating, and mobile header attributes (P1)', () => {
     it('renders Lockfile badge for locked apps and passes showDevOverlay=false in production', async () => {
+      window.history.replaceState(null, '', '/app/01_locked')
       mockAppShellFetch({
         apps: [
           { id: '01_locked', title: 'Locked App', has_lock: true },
@@ -824,7 +835,10 @@ describe('Craft & Polish Wave Tests', () => {
         '04_locked_dot_cloud',
         'alpha_unnumbered',
       ])
-      // Initial active app matches the first ordered app in the sidebar
+      // On "/" multi-app workspaces land on Gallery Home; clicking the first app activates it
+      expect(wrapper.find('[data-test="gallery-home"]').exists()).toBe(true)
+      await wrapper.findAll('.dot-shell-app-item')[0].trigger('click')
+      await nextTick()
       expect(wrapper.find('.dot-shell-app-item--active').attributes('data-app-id')).toBe('01_malloy_revenue')
 
       wrapper.unmount()
@@ -1064,6 +1078,7 @@ describe('Craft & Polish Wave Tests', () => {
 
   describe('AppShell ⋮ menu, Wide mode, ⌘K Command Palette, ? Shortcuts modal, toasts, and @media print', () => {
     it('supports ⋮ menu actions, Wide mode toggle, ⌘K palette, ? shortcuts modal, and toast clearing on switch', async () => {
+      window.history.replaceState(null, '', '/app/01_malloy_revenue')
       const fetchSpy = mockShellApi({
         apps: [
           { id: '01_malloy_revenue', rel_path: '01_malloy_revenue.app', title: 'Malloy Revenue Pulse' },

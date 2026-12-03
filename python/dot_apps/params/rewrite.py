@@ -48,7 +48,7 @@ from dot_apps.params.model import (
     is_valid_identifier,
 )
 
-_PARAM_RE = re.compile(r"\$([a-zA-Z_][a-zA-Z0-9_]*)")
+_PARAM_RE = re.compile(r"\$([a-zA-Z_][a-zA-Z0-9_]*)(?![a-zA-Z0-9_$])")
 
 _MULTI_SELECT_TYPES = (ParamType.MULTI_SELECT.value, ParamType.SEARCHABLE_MULTI_SELECT.value)
 
@@ -443,15 +443,51 @@ def normalize_tree_value(value: Any) -> list[list[Any]] | None:
     return [list(path) for path in kept] or None
 
 
-def _normalize_param_values(param_values: dict[str, Any]) -> dict[str, Any]:
+def _is_enforced_param_def(pdef: Any) -> bool:
+    """True if this parameter definition is server-enforced (viewer-bound / locked RLS)."""
+    if pdef is None:
+        return False
+    if isinstance(pdef, dict):
+        return bool(pdef.get("enforced")) or pdef.get("filterable") is False
+    return bool(getattr(pdef, "enforced", False)) or getattr(pdef, "filterable", True) is False
+
+
+def _normalize_param_values(
+    param_values: dict[str, Any],
+    param_defs: dict[str, CanonicalParam] | None = None,
+    *,
+    allow_unset_enforced: bool = False,
+) -> dict[str, Any]:
     """Normalize empty / "All" param values to None.
 
     When a user selects "All" or clears a filter, the value should become
     NULL in SQL so the pattern ($param IS NULL OR col = $param) works.
+
+    For server-enforced / viewer-bound RLS filters (`enforced=True` or
+    `filterable=False`), literal `"All"` / `"all"` is NEVER treated as an
+    unset wildcard sentinel; exact identity values are preserved verbatim, and
+    an unset/empty enforced value fails closed unless `allow_unset_enforced`
+    (explain-only validation) is requested.
     """
+    defs = param_defs or {}
     normalized: dict[str, Any] = {}
     for key, value in param_values.items():
-        if isinstance(value, list):
+        enforced = _is_enforced_param_def(defs.get(key))
+        if enforced:
+            if isinstance(value, (list, tuple, set)):
+                cleaned = [v for v in value if v is not None and v != ""]
+                norm_val: Any = cleaned if cleaned else None
+            elif value is None or value == "":
+                norm_val = None
+            else:
+                norm_val = value
+            if norm_val is None and not allow_unset_enforced:
+                raise ParamResolutionError(
+                    f"ERR-RLS-SCOPE: Enforced filter '${key}' resolved to an empty/unset value; "
+                    "refusing to run unscoped query."
+                )
+            normalized[key] = norm_val
+        elif isinstance(value, list):
             cleaned = [v for v in value if v is not None and v != "" and v != "All"]
             normalized[key] = cleaned if cleaned else None
         elif value is None or value == "" or value == "All":
@@ -1685,10 +1721,26 @@ def compile_template(
     return compiled
 
 
-def render_compiled(compiled: CompiledTemplate, param_values: dict[str, Any]) -> tuple[str, list[Any]]:
+def render_compiled(
+    compiled: CompiledTemplate,
+    param_values: dict[str, Any],
+    *,
+    allow_unset_enforced: bool = False,
+) -> tuple[str, list[Any]]:
     """Render values into a compiled template. No parsing happens here."""
-    values = _normalize_param_values(param_values)
     defs = compiled.param_defs
+    values = _normalize_param_values(param_values, defs, allow_unset_enforced=allow_unset_enforced)
+    if not allow_unset_enforced:
+        for seg in compiled.segments:
+            if not isinstance(seg, str):
+                pdef = defs.get(seg.name)
+                if _is_enforced_param_def(pdef):
+                    v = values.get(seg.name)
+                    if v is None or v == "" or (isinstance(v, (list, tuple, set)) and len(v) == 0):
+                        raise ParamResolutionError(
+                            f"ERR-RLS-SCOPE: Enforced filter '${seg.name}' has an unset/empty value; "
+                            "refusing to run unscoped query."
+                        )
     if compiled.connector_type == "looker":
         # A Looker template can hold both explore(...) filter holes and ordinary
         # outer SQL, which need DIFFERENT representations of the same date value:
@@ -1715,6 +1767,8 @@ def rewrite_params(
     param_values: dict[str, Any],
     param_defs: dict[str, CanonicalParam],
     connector_type: str = "postgres",
+    *,
+    allow_unset_enforced: bool = False,
 ) -> tuple[str, list[Any]]:
     """Substitute $param placeholders with escaped literal values.
 
@@ -1726,14 +1780,18 @@ def rewrite_params(
         # is not SQL. Keep its binder isolated from sqlglot's SQL-only IR.
         from dot_apps.params.adapters.malloy import insert_params
 
-        return insert_params(sql, param_defs, param_values)
+        return insert_params(sql, param_defs, param_values, allow_unset_enforced=allow_unset_enforced)
     if connector_type == "cubejs":
         # A Cube template is query JSON: an unset filter leaves the query, it is not a NULL guard.
         from dot_apps.params.adapters.cube import render
 
-        return render(sql, param_defs, _normalize_param_values(param_values))
+        return render(
+            sql,
+            param_defs,
+            _normalize_param_values(param_values, param_defs, allow_unset_enforced=allow_unset_enforced),
+        )
     compiled = compile_template(sql, param_defs, connector_type)
-    return render_compiled(compiled, param_values)
+    return render_compiled(compiled, param_values, allow_unset_enforced=allow_unset_enforced)
 
 
 _CANONICAL_IN_RE = re.compile(r"(?is)^(?:NOT\s+)?IN\s*\(?\s*\$[a-zA-Z_][a-zA-Z0-9_]*\s*\)?$")

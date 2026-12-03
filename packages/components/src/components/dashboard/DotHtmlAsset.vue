@@ -6,6 +6,9 @@
   import { scopeAppCss } from '@/utils/scopeAppCss'
   import { ensureAppFontsLoaded } from '@/utils/fontLoader'
   import { beginAppScriptOwner, endAppScriptOwner, disposeAppScriptListeners } from '@/utils/appDataSdk'
+  import { APP_CONTEXT_KEY } from '@/composables/appContext'
+  import { getApiBaseUrl } from '@/axiosInstance'
+  import { resolveAssetUrlContext, rewriteCssAssetUrls, rewriteRelativeAssetUrl } from '@/utils/appAssetUrl'
 
   // Module-level queue ensures injected scripts execute in mount order
   // and that inline scripts wait for preceding external scripts to load.
@@ -136,6 +139,7 @@
     // default runs scripts.
     inject: {
       appScriptGate: { default: null },
+      appContext: { from: APP_CONTEXT_KEY, default: null },
     },
     props: {
       node: { type: Object, required: true },
@@ -150,8 +154,13 @@
       // keeps its structural id across the edit, so Vue patches this instance in
       // place rather than remounting — without the watcher the edit would never
       // reach the DOM (the original bug).
+      assetUrlContext() {
+        return resolveAssetUrlContext(this.appContext, getApiBaseUrl() ?? '')
+      },
       assetSignature() {
-        return `${this.node.tag}|${JSON.stringify(this.node.attrs || {})}|${this.node.text || ''}`
+        const ctx = this.assetUrlContext
+        const ctxKey = ctx ? `${ctx.apiBase}|${ctx.appId}` : ''
+        return `${ctxKey}|${this.node.tag}|${JSON.stringify(this.node.attrs || {})}|${this.node.text || ''}`
       },
     },
     watch: {
@@ -251,9 +260,11 @@
       _buildElement() {
         const tag = this.node.tag
         const el = document.createElement(tag)
+        const assetCtx = this.assetUrlContext
         for (const [k, v] of Object.entries(this.node.attrs || {})) {
           try {
-            el.setAttribute(k, v)
+            const val = (k === 'src' || k === 'href') && typeof v === 'string' ? rewriteRelativeAssetUrl(v, assetCtx) : v
+            el.setAttribute(k, val)
           } catch {
             // Skip invalid attribute names rather than breaking the whole app.
           }
@@ -262,9 +273,10 @@
           if (tag === 'style') {
             // Scope author <style> selectors to the app so they can't leak
             // into the host shell. Opt out per-block with <style data-dot-unscoped>.
+            const cssWithAssets = rewriteCssAssetUrls(this.node.text, assetCtx)
             el.textContent = !('data-dot-unscoped' in (this.node.attrs || {}))
-              ? scopeAppCss(this.node.text)
-              : this.node.text
+              ? scopeAppCss(cssWithAssets)
+              : cssWithAssets
             ensureAppFontsLoaded(this.node.text)
           } else if (!el.src && _isClassicScript(this.node.attrs)) {
             // Give each inline classic script its own lexical scope by

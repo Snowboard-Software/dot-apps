@@ -1,5 +1,6 @@
 import { createApp } from 'vue'
 import './index.css'
+import '../public/app-utilities.css'
 import AppShell from './shell/AppShell.vue'
 import { installDotApps } from './plugin'
 

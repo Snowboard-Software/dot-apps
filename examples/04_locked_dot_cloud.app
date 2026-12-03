@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
   <title>Locked Dot Cloud Report</title>
+  <meta name="category" content="Dot Cloud Lockfile">
+  <meta name="description" content="Natural-language Dot Cloud report replayed offline with zero LLM tokens via SHA-256 verified sibling lockfile.">
   <meta name="lead-table" content="orders">
   <theme color="#0284C7" base="stone" radius="0.5" space="3" card-style="bordered"/>
 

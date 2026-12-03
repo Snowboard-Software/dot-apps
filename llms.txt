@@ -1,0 +1,99 @@
+# Dot Apps (`dot-apps`)
+
+> Open-source, self-hostable runtime for declarative `.app` interactive data applications — literal SQL, Malloy semantic models, sandboxed Python & Plotly, native BI charts, hierarchical/pivot tables, narrative `<md>` with live citations, and zero-LLM deterministic lockfiles.
+
+## Quickstart & CLI
+
+```bash
+pip install dot-apps
+
+dot-app hello                                # Launch the built-in 6-app showcase
+dot-app examples                             # List bundled showcase apps
+dot-app examples memo --dir ./my-apps        # Copy an example + its data/queries/scripts
+dot-app init ./my-apps --template sql --with-skill --ci
+dot-app skills ./my-apps                     # Install coding-agent skill into .agents/skills/dot-app/
+dot-app doctor ./my-apps                     # Check Python, Node/Malloy, connections.yaml & secrets
+dot-app dev ./my-apps --open                 # Dev server with hot reload on .app/.sql/.py/.malloy
+dot-app run ./my-apps/sales.app --rows 5     # Execute queries in terminal (browserless agent loop)
+dot-app validate --execute ./my-apps         # Syntax, schema, column-binding & data-quality checks
+dot-app validate --dot-cloud ./my-apps       # Lint portability for Dot Cloud
+dot-app migrate legacy.app --dry-run         # Preview migration of legacy <chart request="..."/>
+dot-app migrate legacy.app --write           # Convert legacy charts & copy *.chart.json artifacts
+dot-app impact revenue ./my-apps             # Trace column/metric references across apps & Malloy
+dot-app search margin ./my-apps              # Full-text search across titles, prose, cards & queries
+dot-app lock status ./my-apps                # Inspect .app.lock SHA-256 verification & staleness
+dot-app lock eject report.app --remove-lock  # Eject locked NL queries into literal raw-sql/malloy
+dot-app export sales.app -o report.html      # Export offline HTML report, JSON snapshot, or PDF
+dot-app serve ./my-apps --host 0.0.0.0 --port 8501
+```
+
+## `.app` File Anatomy
+
+An `.app` file is a single standard HTML document: `<head>` declares metadata, theme, filters, and queries; `<body>` declares layout and native BI components.
+
+```html
+<!doctype html>
+<html lang="en">
+<head>
+  <title>Revenue Memo</title>
+  <meta name="category" content="Narrative & Memo">
+  <meta name="description" content="One-line summary shown in the gallery.">
+  <meta name="connection" content="warehouse">
+  <meta name="model" content="malloy/sales.malloy">
+  <theme preset="executive"/>
+
+  <filter name="region" type="multi-select" label="Region" column="region" table="orders"/>
+  <filter name="basis" type="segmented" scope="view" label="Basis" options="Raw,Rebase 100,% change" default="Raw"/>
+
+  <query name="headline" type="raw-sql" src="queries/headline.sql"/>
+  <query name="model_out" type="python" inputs="headline" uses="region">
+    import pandas as pd
+    from dot import load_df, params, save_df
+    save_df(load_df("headline"))
+  </query>
+</head>
+<body class="space-y-4 p-4">
+  <filter-bar sticky/>
+  <md>Revenue reached **{{headline.total_revenue | currency_compact}}** at **{{headline.gross_margin | percent_ratio}}** margin.</md>
+  <kpis source="headline">
+    <kpi col="total_revenue" title="Revenue" fmt="currency" currency="USD"/>
+  </kpis>
+  <chart source="monthly" type="bar" mode="stacked" x="month" y="revenue" series="product" click-filter="region" fmt="currency" currency="USD"/>
+  <data-table source="breakdown" group-by="region,segment" sort="revenue desc"/>
+</body>
+</html>
+```
+
+## Core Declarations (`<head>`)
+
+- **Metadata**: `<title>`, `<meta name="description" content="...">`, `<meta name="category" content="...">`, `<meta name="connection" content="...">`, `<meta name="model" content="...">`, `<meta name="refresh" content="5m">`, `<meta name="auto-cross-filter" content="false">`.
+- **Theme**: `<theme preset="editorial|executive|vivid|stark|mono"/>` or explicit `color`, `base` (`stone|neutral|zinc|slate|gray`), `space` (`1..5`), `radius` (`0..1.0`), `font`, `card-style` (`filled|bordered|transparent`).
+- **Filters**: `<filter name="..." type="select|multi-select|searchable-multi-select|segmented|slider|pills|toggle|number|date|date-range|relative-date|text|tree|file"/>`.
+  - Use `scope="view"` for instant client-side chart transforms (`view-scale`, `view-window`, `view-normalize`, `view-smooth`, `view-series`).
+  - Use `table="orders" column="region"` (SQL) or `model="..." source="orders" column="region"` (Malloy) to auto-synthesize dropdown options.
+- **Queries (`<query name="..." type="...">`)**:
+  - `type="raw-sql"`: Literal SQL (DuckDB, Postgres, BigQuery, Snowflake, ClickHouse via `connections.yaml`). Always guard optional filters: `($p IS NULL OR col = $p)`, `($p IS NULL OR col IN ($p))`, `($p IS NULL OR dt >= $p) AND ($p_end IS NULL OR dt < $p_end)`.
+  - `type="malloy"`: Literal Malloy (`run: orders -> { where: ($p is null or col ? $p) ... }`) backed by `.malloy` models.
+  - `type="python"`: Sandboxed Python with `from dot import params, viewer, load_df, save_df, save_figure, load_file, load_file_df, set_message`. Chain queries with `inputs="q1,q2"`, declare params with `uses="p1,p2"`, or mark `trigger="action"` for `<button action="...">`.
+  - `type="data"`: Inline JSON array for static fixtures/targets.
+  - External files: `<query name="..." type="raw-sql|malloy|python" src="queries/file.sql"/>` (hot-reloaded automatically).
+  - Offline Dot Cloud playback: sibling `{app}.lock` compiles NL queries; sibling `{app_stem}.assets/{card_id}.chart.json` renders pre-built Plotly/map figures with zero LLM tokens.
+
+## Core Layout & Components (`<body>`)
+
+- **Charts (`<chart source="..." type="...">`)**: `bar`, `bar-h`, `stacked-bar`, `stacked-bar-100`, `line`, `area`, `combo`, `pie` (`donut="true"`), `heatmap` (`x`, `y`, `value`), `scatter`, `bubble` (`size`), `waterfall` (`role`), `treemap` (`path`, `y`), `gauge` (`col`, `min`, `max`, `target`), `plotly` (Python `save_figure`).
+  - `x` is always the category/time column (even on `bar-h`); `y` accepts single or comma-separated multi-metric columns (`y="revenue,target"`).
+  - Supports zero-JS `click-filter="filter"` or `click-filter="filter:col"`, annotations (`<note>`, `<ref-line>`, `<ref-band>`, `<highlight>`, `<delta>`, `<trend>`, `<markers>`), `interval="band|error"`, and `facet="col"`.
+- **KPIs**: `<kpis source="q"><kpi col="..." title="..." fmt="currency|integer|decimal|percent-ratio|percent-unit" spark-source="..." spark-x="..." spark-y="..."/></kpis>`.
+- **Tables**: `<data-table source="q" group-by="a,b" pivot="dt:year,dt:quarter" sort="rev desc" totals="true" click-filter="...">` with `<column col="..." fmt="..." bar/>` and `<column name="..." formula="a / total(a)"/>`.
+- **Narrative & Logic**: `<md>` / `<markdown>` with live pipes (`{{q.col | currency_compact}}`, `currency`, `currency_whole`, `percent`, `percent_ratio`, `integer`, `number`, `compact`, `decimal:2`, `date`, `raw`), `<if source="q" when="col > 0">`, `<alert type="info|warning|success|error">`, `<tabs>/<tab>`, `<grid cols="2">`, `<button action="...">`.
+
+## Detailed Documentation & Skills
+
+- [skills/dot-app/SKILL.md](skills/dot-app/SKILL.md) — Complete authoring guide, project layout, and validation checklist
+- [skills/dot-app/charts.md](skills/dot-app/charts.md) — All native chart families, view transforms, annotations & facets
+- [skills/dot-app/tables.md](skills/dot-app/tables.md) — Hierarchical tables, pivots, formulas & formatting
+- [skills/dot-app/controls.md](skills/dot-app/controls.md) — Filters, view controls, sections & tree filters
+- [skills/dot-app/malloy.md](skills/dot-app/malloy.md) — Malloy semantic models & parameter idioms
+- [skills/dot-app/python-and-interactive.md](skills/dot-app/python-and-interactive.md) — Python DAG, Plotly figures, file uploads & action buttons
+- [skills/dot-app/scripts.md](skills/dot-app/scripts.md) — `dot.tooltip()`, `dot.query()`, `dot.onData()`, and `dot.store`

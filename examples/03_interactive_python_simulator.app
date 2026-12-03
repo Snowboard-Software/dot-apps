@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
   <title>ARR Growth Simulator</title>
+  <meta name="category" content="Python &amp; Simulation">
+  <meta name="description" content="Interactive Python financial model with live sliders, Plotly confidence bands, CSV overrides, and scenario snapshot preview.">
   <theme color="#7C3AED" base="zinc" radius="0.6" space="3" card-style="bordered"/>
 
   <!-- Interactive Python inputs (just like Streamlit sliders/controls, without full-script reruns) -->
@@ -37,7 +39,8 @@ else:
     arr = start_k * 1000.0
     for m in range(1, horizon + 1):
         net_rate = growth - churn
-        arr = arr * (1.0 + net_rate)
+        prev_arr = arr
+        arr = prev_arr * (1.0 + net_rate)
         spread = 0.03 * math.sqrt(m)
         rows.append({
             "month": f"M{m:02d}",
@@ -45,7 +48,7 @@ else:
             "arr": round(arr, 2),
             "low": round(arr * (1.0 - spread), 2),
             "high": round(arr * (1.0 + spread), 2),
-            "net_mrr_added": round((arr * net_rate) / 12.0, 2),
+            "net_mrr_added": round((arr - prev_arr) / 12.0, 2),
         })
     save_df(pd.DataFrame(rows))
   </query>
@@ -104,7 +107,7 @@ from dot import load_df, params, set_message
 kpis = load_df("forecast_kpis")
 end_arr = float(kpis["ending_arr"].iloc[0]) if len(kpis) else 0.0
 set_message(
-    f"Scenario logged: ${end_arr:,.0f} ending ARR "
+    f"Scenario snapshot captured (session preview): ${end_arr:,.0f} ending ARR "
     f"({params.get('monthly_growth')}% growth / {params.get('monthly_churn')}% churn over {params.get('horizon_months')}m)."
 )
   </query>
@@ -114,7 +117,7 @@ set_message(
     <div class="space-y-1">
       <h1 class="text-2xl font-semibold tracking-tight">ARR Growth Simulator</h1>
       <p class="text-sm opacity-75">
-        Interactive Python financial model with live sliders, confidence bands, CSV overrides, and scenario logging.
+        Interactive Python financial model with live sliders, confidence bands, CSV overrides, and session scenario snapshot preview.
       </p>
     </div>
     <button action="save_scenario"

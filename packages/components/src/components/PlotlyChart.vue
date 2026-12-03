@@ -11,7 +11,15 @@
   >
     <!--full screen button-->
     <div class="m-auto" :style="fullscreen ? 'padding: 40px; padding-top: 10px' : ''">
-      <div ref="plotlyDiv" />
+      <div
+        v-if="renderError"
+        class="dot-plotly-render-error rounded-md border border-red-500/30 bg-red-500/5 px-3 py-2 text-xs text-red-600 dark:text-red-400"
+        role="alert"
+        data-test="plotly-render-error"
+      >
+        {{ renderError }}
+      </div>
+      <div v-show="!renderError" ref="plotlyDiv" />
       <ChartScope
         v-if="fullscreen"
         :context="cardToolbar?.context?.value"
@@ -283,11 +291,13 @@
     // Guard against recursive renders
     if (this.isRendering) return
     this.isRendering = true
+    this.renderError = null
 
     try {
       await loadPlotly()
     } catch (error) {
       this.isRendering = false
+      this.renderError = error?.message || 'Unable to load chart renderer'
       trackChartError(error, this.chartConfig)
       return
     }
@@ -578,10 +588,17 @@
         }
         const reuse = target && target.data && target.layout
         const plotlyConfig = { displayModeBar: false, responsive: true }
+        const handlePlotError = error => {
+          console.error('Error rendering chart:', error)
+          this.renderError = error?.message || 'Unable to render chart'
+          trackChartError(error, this.chartConfig)
+        }
         // Either call draws the figure at its own ranges, so no zoom survives it.
         this.isZoomed = false
         if (reuse) {
-          Plotly.react(target, this.chartConfig.data, this.plotLayout(), plotlyConfig).then(() => this.afterDraw())
+          Plotly.react(target, this.chartConfig.data, this.plotLayout(), plotlyConfig)
+            .then(() => this.afterDraw())
+            .catch(handlePlotError)
         } else {
           // newPlot measures the container synchronously. On cold mount inside
           // a grid/flex card the container is often still collapsed, so
@@ -594,9 +611,9 @@
           // reveals those panels and needs a full replot, since resize alone
           // won't recreate line/area paths drawn against a 0-extent axis.
           this._mountedCollapsed = wasCollapsed
-          Plotly.newPlot(target, this.chartConfig.data, this.plotLayout(), plotlyConfig).then(() =>
-            this.rememberDrawnAxes()
-          )
+          Plotly.newPlot(target, this.chartConfig.data, this.plotLayout(), plotlyConfig)
+            .then(() => this.rememberDrawnAxes())
+            .catch(handlePlotError)
           // Attach listeners only when this newPlot is the FINAL one for the
           // mount. In the collapsed branch the RAF callback runs another
           // newPlot that tears the listeners back off, so we defer wiring
@@ -607,10 +624,14 @@
             if (!div?.data) return
             try {
               if (wasCollapsed) {
-                Plotly.newPlot(div, this.chartConfig.data, this.plotLayout(), plotlyConfig).then(() => this.afterDraw())
+                Plotly.newPlot(div, this.chartConfig.data, this.plotLayout(), plotlyConfig)
+                  .then(() => this.afterDraw())
+                  .catch(handlePlotError)
                 this.setupListeners()
               } else {
-                Plotly.Plots.resize(div).then(() => this.fitToWidth())
+                Plotly.Plots.resize(div)
+                  .then(() => this.fitToWidth())
+                  .catch(e => console.warn('[PlotlyChart] post-mount resize failed:', e?.message || e))
               }
             } catch (e) {
               // Surface but don't crash: the common cause is unmount mid-RAF.
@@ -620,6 +641,7 @@
         }
       } catch (error) {
         console.error('Error rendering chart:', error)
+        this.renderError = error?.message || 'Unable to render chart'
         trackChartError(error, this.chartConfig)
       } finally {
         // If a re-render was requested mid-flight (filter change races with the
@@ -676,6 +698,7 @@
         isZoomed: false,
         isRendering: false, // Guard to prevent recursive renders
         pendingRerender: false, // Set when data changes mid-render; consumed by renderChart's finally
+        renderError: null,
         downloadFailed: false,
         // Where files cannot be saved (some MCP hosts), there is no button.
         canSave: canSaveFiles(),

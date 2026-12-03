@@ -6,18 +6,29 @@ from dot_apps.connectors.malloy_executor import (
     execute_malloy,
     get_default_malloy_engine,
     malloy_model_fingerprint,
+    resolve_malloy_config_path,
+    synthesize_malloy_config_from_project,
 )
-from dot_apps.connectors.sql_executor import DEFAULT_MAX_ROWS, close_sql_pools, dialect_for_connection, execute_sql
+from dot_apps.connectors.sql_executor import (
+    DEFAULT_MAX_ROWS,
+    QueryExecutionError,
+    close_sql_pools,
+    dialect_for_connection,
+    execute_sql,
+)
 
 __all__ = [
     "ConnectionConfig",
     "ConnectionsRegistry",
     "DEFAULT_MAX_ROWS",
     "MalloyEngineManager",
+    "QueryExecutionError",
     "close_sql_pools",
     "dialect_for_connection",
     "execute_malloy",
     "execute_sql",
     "get_default_malloy_engine",
     "malloy_model_fingerprint",
+    "resolve_malloy_config_path",
+    "synthesize_malloy_config_from_project",
 ]

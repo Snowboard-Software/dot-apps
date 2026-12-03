@@ -61,8 +61,7 @@
     line-height: 1.4;
   }
 
-  .dot-toast--dark,
-  :global(.dark) .dot-toast {
+  .dot-toast--dark {
     background: #1c1917;
     color: #f5f5f4;
     border-color: rgba(255, 255, 255, 0.14);

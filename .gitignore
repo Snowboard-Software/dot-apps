@@ -10,4 +10,3 @@ dist-lib/
 *.duckdb.wal
 .dot-apps-cache/
 .DS_Store
-uv.lock

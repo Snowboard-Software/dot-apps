@@ -10,13 +10,16 @@ import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
 from pydantic import BaseModel, Field
+from python_multipart.exceptions import MultipartParseError
+from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -27,10 +30,175 @@ from dot_apps.parser.app_viewer_scope import ViewerScopeError
 from dot_apps.parser.json_utils import to_jsonable
 from dot_apps.python_runner import shutdown_python_pool
 from dot_apps.runtime import AppRuntimeEngine
+from dot_apps.runtime import uploads as _uploads_mod
+from dot_apps.runtime.engine import resolve_confined_asset_root
 from dot_apps.runtime.uploads import MAX_UPLOAD_BYTES
 from dot_apps.state import AppStateStore
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+_MULTIPART_OVERHEAD_BYTES = 64 * 1024  # Max allowed framing/header overhead around an uploaded file
+
+
+class _UploadTooLargeError(Exception):
+    """Internal signal to abort multipart streaming immediately when ingress cap is exceeded."""
+
+
+def _is_allowed_dev_ws_origin(ws: WebSocket) -> bool:
+    """Allow only same-origin or loopback Origins on the dev reload WebSocket (checked before accept)."""
+    origin = ws.headers.get("origin")
+    if origin is None:
+        return True
+    cleaned = origin.strip()
+    if not cleaned or cleaned.lower() == "null":
+        return False
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        return False
+    req_host = (ws.headers.get("host") or ws.url.netloc or "").strip().lower()
+    if req_host and parsed.netloc.lower() == req_host:
+        return True
+    return parsed.hostname.lower() in {"localhost", "127.0.0.1", "::1"}
+
+
+def _decode_disposition_filename(params: dict[bytes, bytes]) -> str:
+    raw_star = params.get(b"filename*")
+    if raw_star:
+        text = raw_star.decode("utf-8", errors="replace")
+        if "''" in text:
+            _, _, encoded = text.partition("''")
+            return unquote(encoded)
+        return unquote(text)
+    raw_plain = params.get(b"filename")
+    if raw_plain:
+        return raw_plain.decode("utf-8", errors="replace")
+    return "upload.csv"
+
+
+async def _read_bounded_multipart_file(request: Request, max_bytes: int) -> tuple[str, str, bytes]:
+    """Stream a single `file` field from `multipart/form-data` enforcing `max_bytes` without temp-file spooling."""
+    ct_header = (request.headers.get("content-type") or "").encode("latin-1", errors="ignore")
+    content_type, ct_params = parse_options_header(ct_header)
+    if content_type.lower() != b"multipart/form-data" or b"boundary" not in ct_params:
+        raise HTTPException(status_code=400, detail="Expected multipart/form-data upload with boundary.")
+
+    raw_cap = max_bytes + _MULTIPART_OVERHEAD_BYTES
+    cl_header = request.headers.get("content-length")
+    if cl_header is not None:
+        try:
+            content_length = int(cl_header.strip())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header.") from exc
+        if content_length < 0:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header.")
+        if content_length > raw_cap:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Uploaded file exceeds {max_bytes} byte limit.",
+            )
+
+    state: dict[str, Any] = {
+        "cur_header_name": bytearray(),
+        "cur_header_val": bytearray(),
+        "part_headers": {},
+        "is_file_part": False,
+        "found_file": False,
+        "file_part_completed": False,
+        "stream_completed": False,
+        "filename": "upload.csv",
+        "file_content_type": "",
+        "file_bytes": 0,
+        "chunks": [],
+    }
+
+    def on_part_begin() -> None:
+        state["cur_header_name"] = bytearray()
+        state["cur_header_val"] = bytearray()
+        state["part_headers"] = {}
+        state["is_file_part"] = False
+
+    def on_header_field(data: bytes, start: int, end: int) -> None:
+        state["cur_header_name"].extend(data[start:end])
+
+    def on_header_value(data: bytes, start: int, end: int) -> None:
+        state["cur_header_val"].extend(data[start:end])
+
+    def on_header_end() -> None:
+        name = bytes(state["cur_header_name"]).decode("latin-1").strip().lower()
+        val = bytes(state["cur_header_val"]).strip()
+        state["part_headers"][name] = val
+        state["cur_header_name"] = bytearray()
+        state["cur_header_val"] = bytearray()
+
+    def on_headers_finished() -> None:
+        disp = state["part_headers"].get("content-disposition", b"")
+        _disp_type, disp_params = parse_options_header(disp)
+        field_name = disp_params.get(b"name", b"").decode("utf-8", errors="replace")
+        if field_name == "file" and not state["found_file"]:
+            state["is_file_part"] = True
+            state["found_file"] = True
+            state["filename"] = _decode_disposition_filename(disp_params)
+            state["file_content_type"] = (
+                state["part_headers"].get("content-type", b"").decode("latin-1", errors="ignore").strip()
+            )
+
+    def on_part_data(data: bytes, start: int, end: int) -> None:
+        if not state["is_file_part"]:
+            return
+        chunk_len = end - start
+        if chunk_len <= 0:
+            return
+        state["file_bytes"] += chunk_len
+        if state["file_bytes"] > max_bytes:
+            raise _UploadTooLargeError()
+        state["chunks"].append(bytes(data[start:end]))
+
+    def on_part_end() -> None:
+        if state["is_file_part"]:
+            state["file_part_completed"] = True
+        state["is_file_part"] = False
+
+    def on_end() -> None:
+        state["stream_completed"] = True
+
+    parser = MultipartParser(
+        ct_params[b"boundary"],
+        {
+            "on_part_begin": on_part_begin,
+            "on_header_field": on_header_field,
+            "on_header_value": on_header_value,
+            "on_header_end": on_header_end,
+            "on_headers_finished": on_headers_finished,
+            "on_part_data": on_part_data,
+            "on_part_end": on_part_end,
+            "on_end": on_end,
+        },
+    )
+
+    raw_bytes_read = 0
+    try:
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            raw_bytes_read += len(chunk)
+            if raw_bytes_read > raw_cap:
+                raise _UploadTooLargeError()
+            parser.write(chunk)
+        parser.finalize()
+    except _UploadTooLargeError as exc:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Uploaded file exceeds {max_bytes} byte limit.",
+        ) from exc
+    except MultipartParseError as exc:
+        raise HTTPException(status_code=400, detail="Malformed multipart upload.") from exc
+
+    if not state["stream_completed"]:
+        raise HTTPException(status_code=400, detail="Incomplete multipart upload.")
+    if not state["found_file"]:
+        raise HTTPException(status_code=422, detail="Missing required 'file' field in multipart upload.")
+    if not state["file_part_completed"]:
+        raise HTTPException(status_code=400, detail="Incomplete multipart upload.")
+    return state["filename"], state["file_content_type"], b"".join(state["chunks"])
 
 
 _PRECOMPRESSED_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".woff2", ".gz", ".br", ".zip"})
@@ -164,7 +332,7 @@ def create_app(
             allow_headers=["*"],
         )
     app.add_middleware(_NonSSEGZipMiddleware, minimum_size=1024)
-    install_oidc_routes(app, auth)
+    install_oidc_routes(app, auth, dev_mode=engine.dev_mode)
 
     def _viewer(request: Request) -> dict[str, Any] | None:
         return resolve_viewer(request, auth)
@@ -192,8 +360,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ViewerScopeError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
-        engine.clear_parse_cache()
-        engine.memo.clear()
+        engine.clear_app_cache(app_id)
         return {"ok": True, "id": app_id}
 
     @app.get("/api/config")
@@ -228,6 +395,14 @@ def create_app(
                     "has_lock": e.has_lock,
                     "mtime": e.mtime,
                     "error_count": len(e.parse_errors),
+                    "description": e.description,
+                    "category": e.category,
+                    "theme_color": e.theme_color,
+                    "query_kinds": list(e.query_kinds),
+                    "has_plotly": e.has_plotly,
+                    "has_markdown": e.has_markdown,
+                    "query_count": e.query_count,
+                    "chart_count": e.chart_count,
                 }
                 for e in entries
             ]
@@ -413,7 +588,8 @@ def create_app(
         }
 
     @app.post("/api/apps/{app_id:path}/uploads")
-    async def api_upload_file(app_id: str, request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
+    async def api_upload_file(app_id: str, request: Request) -> dict[str, Any]:
+        # Authenticate & authorize BEFORE touching or parsing the request body
         viewer = _viewer(request)
         try:
             await asyncio.to_thread(engine.load_app, app_id, viewer=viewer)
@@ -421,26 +597,15 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ViewerScopeError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            chunk = await file.read(1024 * 1024)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > MAX_UPLOAD_BYTES:
-                raise HTTPException(
-                    status_code=413,
-                    detail=f"Uploaded file exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MiB limit.",
-                )
-            chunks.append(chunk)
-        content = b"".join(chunks)
+        max_bytes = min(MAX_UPLOAD_BYTES, _uploads_mod.MAX_UPLOAD_BYTES)
+        filename, content_type, content = await _read_bounded_multipart_file(request, max_bytes)
         try:
             rec = await asyncio.to_thread(
                 engine.uploads.save,
-                file.filename or "upload.csv",
+                filename,
                 content,
                 owner_key=_viewer_key(viewer),
+                content_type=content_type,
             )
         except ValueError as exc:
             raise HTTPException(status_code=413, detail=str(exc)) from exc
@@ -505,14 +670,20 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ViewerScopeError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
-        candidate_roots = [
-            (entry.path.parent / f"{entry.path.stem}.assets").resolve(),
-            (entry.path.parent / "assets").resolve(),
-            (engine.workspace_root / "assets").resolve(),
+        raw_roots = [
+            entry.path.parent / f"{entry.path.stem}.assets",
+            entry.path.parent / "assets",
+            engine.workspace_root / "assets",
         ]
         target: Path | None = None
-        for assets_root in candidate_roots:
-            cand = (assets_root / resolved_asset_path).resolve()
+        for raw_root in raw_roots:
+            assets_root = resolve_confined_asset_root(raw_root, engine.workspace_root)
+            if assets_root is None:
+                continue
+            try:
+                cand = (assets_root / resolved_asset_path).resolve()
+            except OSError:
+                continue
             if cand.is_relative_to(assets_root) and cand.is_file():
                 target = cand
                 break
@@ -524,6 +695,9 @@ def create_app(
     if engine.dev_mode:
         @app.websocket("/ws/reload")
         async def ws_reload(ws: WebSocket) -> None:
+            if not _is_allowed_dev_ws_origin(ws):
+                await ws.close(code=1008)
+                return
             await reload_hub.connect(ws)
             try:
                 while True:

@@ -10,8 +10,13 @@ Build interactive BI dashboards, data apps, what-if simulators, and analytical t
 ## Quickstart & Local Workflow
 
 ```bash
-# Try the built-in 4-app showcase immediately (no clone needed)
+# Try the built-in 6-app showcase gallery immediately (no clone needed)
 dot-app hello
+dot-app examples [slug] --dir ./my-workspace
+
+# Migrate legacy Dot Cloud <chart request="..."> apps to declarative zero-LLM charts
+dot-app migrate ./my-workspace/legacy.app --dry-run
+dot-app migrate ./my-workspace/legacy.app --write --artifacts-dir ./artifacts
 
 # Install this skill into any project for Claude Code, Codex, Cursor, or Antigravity
 dot-app skills ./my-workspace

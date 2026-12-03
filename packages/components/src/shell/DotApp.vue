@@ -7,10 +7,10 @@
     :data-dot-title-size="theme?.title_size || theme?.['title-size'] || 'sm'"
   >
     <!-- Runtime error banner (network / stream error) -->
-    <div v-if="runtimeError" class="dot-app-error-banner" role="alert">
+    <div v-if="runtimeError" class="dot-app-error-banner" role="alert" data-test="app-runtime-error">
       <Icon icon="lucide:alert-triangle" class="h-4 w-4 shrink-0" />
       <span class="flex-1">{{ runtimeError }}</span>
-      <button type="button" class="dot-app-error-retry" @click="refresh({ forceRefresh: true })">Retry</button>
+      <button type="button" class="dot-app-error-retry" data-test="app-error-retry" @click="retryApp">Retry</button>
     </div>
 
     <!-- Loading shell state -->
@@ -22,12 +22,42 @@
       </div>
     </div>
 
+    <!-- Parse error state: shown BEFORE document body whenever parse diagnostics prevent execution -->
+    <div
+      v-else-if="parseErrors.length"
+      class="dot-app-parse-fallback"
+      role="alert"
+      data-test="app-parse-error"
+    >
+      <Icon icon="lucide:alert-triangle" class="h-5 w-5 shrink-0 text-red-500" />
+      <div class="min-w-0 flex-1">
+        <p class="font-medium">
+          {{ showDevOverlay ? `Unable to render ${filePath || appId}` : 'Unable to load this app' }}
+        </p>
+        <p class="text-xs opacity-70">
+          <template v-if="showDevOverlay">
+            {{ parseErrors.length }} parse {{ parseErrors.length === 1 ? 'error' : 'errors' }} found in the .app source.
+          </template>
+          <template v-else>
+            This app has {{ parseErrors.length }} configuration
+            {{ parseErrors.length === 1 ? 'error' : 'errors' }} that prevented its queries from running.
+          </template>
+        </p>
+      </div>
+      <button v-if="showDevOverlay" type="button" class="dot-app-error-retry" @click="overlayDismissed = false">
+        Show details
+      </button>
+      <button v-else-if="!isStaticMode" type="button" class="dot-app-error-retry" @click="retryApp">
+        Retry
+      </button>
+    </div>
+
     <!-- Main rendered dashboard body (never mount a nested <body> tag; iterate children like EmbedAppPage) -->
     <div
       v-else-if="documentAst?.body"
       class="dot-app-body dot-themed"
       :class="documentAst.body.attrs?.class || ''"
-      :style="documentAst.body.attrs?.style || ''"
+      :style="bodyStyle"
     >
       <DashboardRenderer
         v-for="(child, index) in documentAst.body.children || []"
@@ -42,20 +72,6 @@
         @update:param-values="updateParamValues"
         @action-completed="onActionCompleted"
       />
-    </div>
-
-    <!-- Parse error empty fallback when overlay is dismissed -->
-    <div v-else-if="parseErrors.length" class="dot-app-parse-fallback">
-      <Icon icon="lucide:alert-triangle" class="h-5 w-5 text-red-500" />
-      <div>
-        <p class="font-medium">Unable to render {{ filePath || appId }}</p>
-        <p class="text-xs opacity-70">
-          {{ parseErrors.length }} parse {{ parseErrors.length === 1 ? 'error' : 'errors' }} found in the .app source.
-        </p>
-      </div>
-      <button v-if="showDevOverlay" type="button" class="dot-app-error-retry" @click="overlayDismissed = false">
-        Show details
-      </button>
     </div>
 
     <DevErrorOverlay
@@ -86,8 +102,20 @@
   import { createSeriesSlotsProvider } from '@/utils/appSeriesColors'
   import { ensureFontLoaded, fontFamilyCSS } from '@/utils/fontLoader'
   import { installAppDataSdk, replayListenersSoon, uninstallAppDataSdk } from '@/utils/appDataSdk'
+  import { encodeAppPath, rewriteCssAssetUrls } from '@/utils/appAssetUrl'
   import { isStaticBundleMode } from '@/utils/staticBundle'
   import { useUserStore } from '@/stores/userStore'
+  import {
+    flushSavedState,
+    getLastWriteError,
+    getLocalKeyRev,
+    getPendingWrites,
+    hasPendingWrites,
+    isFlushInFlight,
+    queueSavedStateWrite,
+    snapshotLocalKeyRevs,
+    waitForInFlightFlush,
+  } from './savedStateQueue'
 
   const props = defineProps({
     appId: { type: String, required: true },
@@ -108,6 +136,7 @@
   })
 
   const {
+    shell,
     documentAst,
     datasets,
     artifacts,
@@ -123,6 +152,7 @@
     loadingShell,
     streaming,
     runtimeError,
+    shellError,
     dataAsOf,
     freshness,
     queryTelemetry,
@@ -135,97 +165,104 @@
     requestDataset,
   } = runtime
 
+  const isStaticMode = computed(() => isStaticBundleMode())
+
+  function retryApp() {
+    if (!shell.value || shellError.value || !documentAst.value || parseErrors.value.length > 0) {
+      return loadApp(props.appId, { preserveParams: false, forceRefresh: true })
+    }
+    return refresh({ forceRefresh: true })
+  }
+
   const trimmedBase = computed(() => String(props.baseUrl || '').replace(/\/+$/, ''))
-  const encodeAppPath = id =>
-    String(id || '')
-      .split('/')
-      .map(encodeURIComponent)
-      .join('/')
+  const bodyStyle = computed(() => {
+    const raw = documentAst.value?.body?.attrs?.style || ''
+    if (!raw) return ''
+    return rewriteCssAssetUrls(raw, {
+      appId: props.appId,
+      apiBase: trimmedBase.value,
+      staticMode: isStaticBundleMode(),
+    })
+  })
 
   // Persistent per-viewer saved state (`window.dot.store`)
+  // Pending writes, per-key revisions, in-flight flushes, and unacknowledged
+  // write errors live in the shell-level `savedStateQueue` so they survive
+  // Gallery navigation (unmount/remount), prevent delayed GETs from overwriting
+  // newer local edits, retain errors until acknowledged, and retry on remount.
   const savedState = reactive({})
-  const savedStateError = ref(null)
-  const pendingStateWrites = new Map()
-  let statePersistTimer = null
-  let stateFlushPromise = null
+  const savedStateError = computed(() => getLastWriteError(props.appId))
+  let activeHydrationToken = 0
 
   function resetSavedStateLocal() {
-    clearTimeout(statePersistTimer)
-    statePersistTimer = null
-    pendingStateWrites.clear()
-    savedStateError.value = null
     for (const key of Object.keys(savedState)) {
       delete savedState[key]
     }
   }
 
+  function applyPendingWritesToLocal(id) {
+    const existingPending = getPendingWrites(id)
+    if (!existingPending) return
+    for (const [key, entry] of existingPending.entries()) {
+      if (entry.isDelete) {
+        delete savedState[key]
+      } else {
+        savedState[key] = entry.value
+      }
+    }
+  }
+
   async function hydrateSavedState(id) {
+    const hydrationToken = ++activeHydrationToken
     resetSavedStateLocal()
     if (!id || isStaticBundleMode()) return
+    // Re-apply any still-unacknowledged local writes for this app (e.g. after a failed unmount flush)
+    applyPendingWritesToLocal(id)
+    // Snapshot per-key revisions before awaiting any in-flight flush or GET so any
+    // local edit made after hydration starts can never be overwritten by a slow GET.
+    const revSnapshot = snapshotLocalKeyRevs(id)
+    // If writes for this app are currently draining (e.g. fast Gallery round-trip or A -> B -> A switch),
+    // wait for them so hydration reflects the just-written values or failed retry state.
+    if (isFlushInFlight(id)) {
+      await waitForInFlightFlush(id)
+      if (props.appId !== id || hydrationToken !== activeHydrationToken) return
+      applyPendingWritesToLocal(id)
+    }
     try {
       const res = await fetch(`${trimmedBase.value}/api/apps/${encodeAppPath(id)}/state`, {
         credentials: 'same-origin',
       })
-      if (!res.ok || props.appId !== id) return
-      const payload = await res.json().catch(() => null)
-      if (props.appId !== id) return
-      const state = payload?.state && typeof payload.state === 'object' ? payload.state : {}
-      for (const [key, val] of Object.entries(state)) {
-        if (!pendingStateWrites.has(key)) {
-          savedState[key] = val
+      if (res.ok && props.appId === id && hydrationToken === activeHydrationToken) {
+        const payload = await res.json().catch(() => null)
+        if (props.appId === id && hydrationToken === activeHydrationToken) {
+          const state = payload?.state && typeof payload.state === 'object' ? payload.state : {}
+          const pendingForApp = getPendingWrites(id)
+          for (const [key, val] of Object.entries(state)) {
+            const snapRev = revSnapshot.get(key) || 0
+            const currRev = getLocalKeyRev(id, key)
+            if (currRev === snapRev && !pendingForApp?.has(key)) {
+              savedState[key] = val
+            }
+          }
         }
       }
     } catch {
       /* state hydration is best-effort */
     }
-  }
-
-  async function flushSavedState() {
-    clearTimeout(statePersistTimer)
-    statePersistTimer = null
-    if (!pendingStateWrites.size || isStaticBundleMode()) {
-      pendingStateWrites.clear()
-      return stateFlushPromise || Promise.resolve()
+    // Automatically retry any unacknowledged writes that survived unmount or an earlier failure.
+    if (props.appId === id && hydrationToken === activeHydrationToken && hasPendingWrites(id)) {
+      await flushSavedState(id)
     }
-    const id = props.appId
-    const base = trimmedBase.value
-    const entries = [...pendingStateWrites.entries()]
-    pendingStateWrites.clear()
-    if (!id) return
-
-    const run = async () => {
-      try {
-        for (const [key, { value, isDelete }] of entries) {
-          const res = await fetch(`${base}/api/apps/${encodeAppPath(id)}/state`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ key, value: isDelete ? null : value, delete: !!isDelete }),
-            credentials: 'same-origin',
-          })
-          if (!res.ok) {
-            const errBody = await res.json().catch(() => null)
-            throw new Error(errBody?.detail || errBody?.error || `Failed to persist state (HTTP ${res.status})`)
-          }
-        }
-        savedStateError.value = null
-      } catch (err) {
-        savedStateError.value = err?.message || 'Failed to persist state'
-      }
-    }
-
-    const previous = stateFlushPromise || Promise.resolve()
-    const nextPromise = previous.then(run, run)
-    stateFlushPromise = nextPromise
-    await nextPromise
-    if (stateFlushPromise === nextPromise) stateFlushPromise = null
   }
 
   function persistSavedState(key, isDelete = false) {
-    pendingStateWrites.set(key, { value: isDelete ? null : savedState[key], isDelete: !!isDelete })
-    clearTimeout(statePersistTimer)
-    statePersistTimer = setTimeout(() => {
-      flushSavedState()
-    }, 250)
+    const targetAppId = props.appId
+    if (!targetAppId || isStaticBundleMode()) return
+    queueSavedStateWrite(targetAppId, key, {
+      value: isDelete ? null : savedState[key],
+      isDelete: !!isDelete,
+      base: trimmedBase.value,
+    })
   }
 
   // Theme & chart color palette providers
@@ -277,6 +314,12 @@
     get baseUrl() {
       return props.baseUrl
     },
+    get apiBase() {
+      return trimmedBase.value
+    },
+    get staticMode() {
+      return isStaticBundleMode()
+    },
     refresh,
     onActionCompleted,
     requestDataset,
@@ -316,13 +359,12 @@
       savedStateWritable: true,
       savedStateError: savedStateError.value,
       persistSavedState,
-      flushSavedState,
+      flushSavedState: () => flushSavedState(props.appId),
     }))
   })
 
   onBeforeUnmount(() => {
-    clearTimeout(statePersistTimer)
-    statePersistTimer = null
+    flushSavedState(null, { keepalive: true })
     if (sdkHandle) {
       uninstallAppDataSdk(sdkHandle)
       sdkHandle = null
@@ -385,7 +427,10 @@
 
   watch(
     () => props.appId,
-    async id => {
+    async (id, prevId) => {
+      if (prevId && prevId !== id) {
+        flushSavedState(prevId)
+      }
       if (!id) return
       overlayDismissed.value = false
       await Promise.all([hydrateSavedState(id), loadApp(id)])
@@ -396,12 +441,16 @@
 
   defineExpose({
     refresh,
+    retryApp,
     reloadFromDisk,
     syncParamsFromUrl,
+    flushSavedState,
     appTitle,
     hasLock,
     streaming,
     loadingShell,
+    runtimeError,
+    shellError,
     dataAsOf,
     parseErrors,
     datasets,
@@ -442,7 +491,7 @@
     font-size: 0.8125rem;
   }
 
-  :global(.dark) .dot-app-error-banner {
+  .dot-dashboard-canvas.dark .dot-app-error-banner {
     color: #fca5a5;
   }
 

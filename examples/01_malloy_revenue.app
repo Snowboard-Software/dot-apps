@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
   <title>Malloy Revenue Pulse</title>
+  <meta name="category" content="BI &amp; Semantic">
+  <meta name="description" content="Shared Malloy semantic metrics with live warehouse filters, KPI sparklines, client-side view transforms, and hierarchical pivots.">
   <meta name="model" content="malloy/sales.malloy">
   <meta name="refresh" content="5m">
   <theme style="Nova" color="#0F766E" base="stone" radius="0.6" space="3" card-style="bordered"/>

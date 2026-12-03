@@ -11,7 +11,7 @@ COPY packages/components/package*.json ./
 RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
 
 COPY packages/components/ ./
-RUN npm run build && \
+RUN npm run build && npm run build:static && \
     mkdir -p /ui-dist && \
     if [ -d dist ]; then \
       cp -a dist/. /ui-dist/; \
@@ -60,7 +60,9 @@ COPY --from=ghcr.io/astral-sh/uv:0.6 /uv /usr/local/bin/uv
 
 WORKDIR /app
 
-COPY pyproject.toml README.md LICENSE ./
+COPY pyproject.toml README.md LICENSE llms.txt ./
+COPY examples ./examples
+COPY skills ./skills
 COPY python ./python
 RUN rm -rf ./python/dot_apps/static
 COPY --from=ui-builder /ui-dist ./python/dot_apps/static

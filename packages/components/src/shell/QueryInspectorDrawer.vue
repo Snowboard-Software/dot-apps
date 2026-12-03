@@ -10,7 +10,7 @@
       data-test="query-inspector-drawer"
       @click.self="$emit('close')"
     >
-      <aside class="dot-inspector-drawer">
+      <aside ref="drawerRef" class="dot-inspector-drawer" tabindex="-1">
         <header class="dot-inspector-header">
           <div class="dot-inspector-title-group">
             <Icon icon="lucide:activity" class="h-4 w-4 shrink-0 opacity-75" />
@@ -238,6 +238,7 @@
 <script setup>
   import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
   import { Icon } from '@iconify/vue'
+  import { useModalFocus } from '@/composables/useModalFocus'
 
   const props = defineProps({
     open: { type: Boolean, default: false },
@@ -252,9 +253,12 @@
 
   const emit = defineEmits(['close', 'rerun'])
 
+  const drawerRef = ref(null)
   const expanded = ref({})
   const copiedKey = ref('')
   let copiedTimer = null
+
+  useModalFocus(() => props.open, drawerRef)
 
   function normalizeLanguage(raw) {
     const val = String(raw || '').toLowerCase().trim()
