@@ -133,17 +133,16 @@ class UploadStore:
         expires_at = now + self.ttl_s
         eff_owner = owner_key or "anonymous"
         eff_ct = str(content_type or "").strip()
-        with self._lock:
-            with self._connect() as con:
-                con.execute(
-                    """
+        with self._lock, self._connect() as con:
+            con.execute(
+                """
                     INSERT OR REPLACE INTO uploads
                         (upload_id, owner_key, filename, content_type, file_path, size_bytes, created_at, expires_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (upload_id, eff_owner, orig, eff_ct, str(dest), len(content), now, expires_at),
-                )
-                con.commit()
+                (upload_id, eff_owner, orig, eff_ct, str(dest), len(content), now, expires_at),
+            )
+            con.commit()
         return UploadedFileRecord(
             upload_id=upload_id,
             filename=orig,

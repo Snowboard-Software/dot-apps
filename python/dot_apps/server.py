@@ -7,7 +7,7 @@ import json
 import mimetypes
 import os
 import threading
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -300,22 +300,14 @@ def create_app(
         finally:
             if watch_task is not None:
                 watch_task.cancel()
-                try:
+                with suppress(asyncio.CancelledError):
                     await watch_task
-                except asyncio.CancelledError:
-                    pass
-            try:
+            with suppress(Exception):
                 engine.malloy_engine.stop()
-            except Exception:
-                pass
-            try:
+            with suppress(Exception):
                 shutdown_python_pool()
-            except Exception:
-                pass
-            try:
+            with suppress(Exception):
                 close_sql_pools()
-            except Exception:
-                pass
 
     app = FastAPI(title="Dot Apps", version=__version__, lifespan=lifespan)
     cors_env = (os.environ.get("DOT_APPS_CORS_ORIGINS") or "").strip()
@@ -448,10 +440,8 @@ def create_app(
 
             def _enqueue(item: dict[str, Any] | None) -> None:
                 if not loop.is_closed():
-                    try:
+                    with suppress(RuntimeError):
                         loop.call_soon_threadsafe(queue.put_nowait, item)
-                    except RuntimeError:
-                        pass
 
             def _produce() -> None:
                 try:
@@ -659,7 +649,7 @@ def create_app(
                 prefix = f"{candidate_id}/assets/"
                 if combined.startswith(prefix):
                     resolved_app_id = candidate_id
-                    resolved_asset_path = combined[len(prefix):]
+                    resolved_asset_path = combined[len(prefix) :]
                     entry = entries[candidate_id]
                     break
         if entry is None:
@@ -693,6 +683,7 @@ def create_app(
         return FileResponse(target, media_type=media_type or "application/octet-stream")
 
     if engine.dev_mode:
+
         @app.websocket("/ws/reload")
         async def ws_reload(ws: WebSocket) -> None:
             if not _is_allowed_dev_ws_origin(ws):
@@ -738,8 +729,22 @@ async def _watch_workspace(engine: AppRuntimeEngine, hub: _ReloadHub) -> None:
         return
 
     exts = {
-        ".app", ".lock", ".malloy", ".sql", ".py", ".yaml", ".yml", ".json",
-        ".css", ".js", ".png", ".svg", ".jpg", ".csv", ".parquet", ".duckdb",
+        ".app",
+        ".lock",
+        ".malloy",
+        ".sql",
+        ".py",
+        ".yaml",
+        ".yml",
+        ".json",
+        ".css",
+        ".js",
+        ".png",
+        ".svg",
+        ".jpg",
+        ".csv",
+        ".parquet",
+        ".duckdb",
     }
     watch_paths = [engine.base_dir]
     if engine.connections_path is not None:

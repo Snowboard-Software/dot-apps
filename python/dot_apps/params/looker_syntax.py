@@ -8,12 +8,11 @@ and the shared supported-argument grammar.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
 import re
+from dataclasses import dataclass
 
 import json5
-
 
 _IDENTIFIER_CHARACTERS = frozenset("_$")
 # A dollar-quote tag follows unquoted-identifier rules, which admit non-ASCII letters.
@@ -53,7 +52,8 @@ def ensure_authorized_explore_names(source: str, model_name: str, explore_name: 
             continue
 
         content = call.content(source)
-        leading = re.match(r"\s*", content).group(0)
+        leading_match = re.match(r"\s*", content)
+        leading = leading_match.group(0) if leading_match is not None else ""
         body = content[len(leading) :]
         inserted = f"{leading}name={json.dumps(qualified)}"
         if body:
@@ -411,9 +411,8 @@ def validate_explore_arguments(
                 not isinstance(key, str) or not isinstance(item, str) for key, item in value.items()
             ):
                 raise SyntaxError("Looker explore filters must be an object with string keys and values.")
-        elif name == "limit":
-            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 100_000:
-                raise SyntaxError("Looker explore limit must be an integer from 1 through 100000.")
+        elif name == "limit" and (isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 100_000):
+            raise SyntaxError("Looker explore limit must be an integer from 1 through 100000.")
         decoded[name] = value
 
     if require_fields and not decoded.get("fields"):
@@ -474,7 +473,7 @@ def replace_explore_calls(source: str, calls: list[ExploreCall], replacements: l
         raise ValueError("Every Explore call must have exactly one replacement.")
     parts: list[str] = []
     cursor = 0
-    for call, replacement in zip(calls, replacements):
+    for call, replacement in zip(calls, replacements, strict=True):
         parts.extend((source[cursor : call.start], replacement))
         cursor = call.end
     parts.append(source[cursor:])

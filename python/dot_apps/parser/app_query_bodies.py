@@ -19,7 +19,6 @@ from dataclasses import dataclass, field
 
 from loguru import logger
 
-
 _QUERY_OPEN = re.compile(r"<query\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>", re.IGNORECASE)
 _QUERY_CLOSE = re.compile(r"</query\s*>", re.IGNORECASE)
 _QUERY_TYPE_ATTR = re.compile(

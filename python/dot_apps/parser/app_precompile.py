@@ -42,7 +42,7 @@ def resolve_card_ids(doc: DotDocument) -> None:
                 if child.tag != "kpi":
                     continue
                 own = child.attrs.get("source")
-                if kpi_tile_owns_card(own, strip_source):
+                if own and kpi_tile_owns_card(own, strip_source):
                     child.attrs["id"] = next_unique_card_id(own, used)
                 else:
                     child.attrs["id"] = card_id

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -175,14 +176,14 @@ def _is_unset(value: Any) -> bool:
 
 def _resolve(
     name: str,
-    param_defs: dict[str, CanonicalParam],
+    param_defs: Mapping[str, CanonicalParam],
     values: dict[str, Any],
     *,
     allow_unset_enforced: bool = False,
 ) -> _Resolved:
     pdef = param_defs.get(name)
     if pdef is not None:
-        raw = values[name] if name in values else pdef.default
+        raw = values.get(name, pdef.default)
         enforced = _is_enforced_param(pdef)
         norm = _normalize(raw, enforced=enforced)
         if enforced and _is_unset(norm) and not allow_unset_enforced:
@@ -198,7 +199,7 @@ def _resolve(
         base = name[: -len("_end")]
         base_def = param_defs.get(base)
         if base_def is not None and base_def.type in _RANGE_TYPES:
-            raw = values[base] if base in values else base_def.default
+            raw = values.get(base, base_def.default)
             normalized = _normalize(raw, enforced=_is_enforced_param(base_def))
             if isinstance(normalized, dict):
                 end = normalized.get("end")
@@ -381,7 +382,7 @@ def _render_value(resolved: _Resolved, operator: str | None) -> tuple[str, list[
 
 def insert_params(
     template: str,
-    params: dict[str, CanonicalParam],
+    params: Mapping[str, CanonicalParam],
     values: dict[str, Any],
     connection: dict[str, Any] | None = None,
     *,

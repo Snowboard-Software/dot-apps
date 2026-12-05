@@ -121,14 +121,15 @@ class _CookieCSRFMiddleware:
                 path = str(scope.get("path") or "").rstrip("/")
                 has_session_cookie = bool(request.cookies.get(self._session_cookie))
                 has_session_viewer = bool((scope.get("session") or {}).get("viewer"))
-                if path == "/auth/logout" or has_session_cookie or has_session_viewer:
-                    if not is_same_origin_request(request):
-                        resp = JSONResponse(
-                            {"detail": "CSRF check failed: same-origin Origin or Referer header required"},
-                            status_code=403,
-                        )
-                        await resp(scope, receive, send)
-                        return
+                if (path == "/auth/logout" or has_session_cookie or has_session_viewer) and not is_same_origin_request(
+                    request
+                ):
+                    resp = JSONResponse(
+                        {"detail": "CSRF check failed: same-origin Origin or Referer header required"},
+                        status_code=403,
+                    )
+                    await resp(scope, receive, send)
+                    return
         await self._app(scope, receive, send)
 
 
@@ -149,14 +150,19 @@ class AuthConfig:
     dev_user_attrs: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_env(cls, mode: AuthMode | None = None) -> "AuthConfig":
-        resolved_mode: AuthMode = mode or os.environ.get("DOT_APPS_AUTH", "none").strip().lower()  # type: ignore[assignment]
-        if resolved_mode not in {"none", "proxy", "oidc"}:
+    def from_env(cls, mode: AuthMode | None = None) -> AuthConfig:
+        raw_mode = (mode or os.environ.get("DOT_APPS_AUTH", "none")).strip().lower()
+        resolved_mode: AuthMode
+        if raw_mode == "proxy":
+            resolved_mode = "proxy"
+        elif raw_mode == "oidc":
+            resolved_mode = "oidc"
+        else:
             resolved_mode = "none"
         dev_attrs: dict[str, Any] = {}
         for k, v in os.environ.items():
             if k.startswith("DOT_APPS_DEV_ATTR_"):
-                attr_name = k[len("DOT_APPS_DEV_ATTR_"):].lower()
+                attr_name = k[len("DOT_APPS_DEV_ATTR_") :].lower()
                 dev_attrs[attr_name] = [x.strip() for x in v.split(",")] if "," in v else v
         return cls(
             mode=resolved_mode,
@@ -206,7 +212,7 @@ def resolve_viewer(request: Request, config: AuthConfig) -> dict[str, Any] | Non
         prefix_lower = config.attr_prefix.lower()
         for hdr_key, hdr_val in request.headers.items():
             if hdr_key.lower().startswith(prefix_lower):
-                name = hdr_key[len(config.attr_prefix):].strip().lower().replace("-", "_")
+                name = hdr_key[len(config.attr_prefix) :].strip().lower().replace("-", "_")
                 if not name:
                     continue
                 if "," in hdr_val:
@@ -240,7 +246,7 @@ def install_oidc_routes(app: FastAPI, config: AuthConfig, *, dev_mode: bool = Fa
     if config.mode != "oidc":
         return
     try:
-        from authlib.integrations.starlette_client import OAuth
+        from authlib.integrations.starlette_client import OAuth  # ty: ignore[import-not-found]
         from starlette.middleware.sessions import SessionMiddleware
         from starlette.responses import RedirectResponse
     except ImportError as exc:
@@ -307,7 +313,9 @@ def install_oidc_routes(app: FastAPI, config: AuthConfig, *, dev_mode: bool = Fa
     @app.post("/auth/logout")
     async def auth_logout(request: Request):
         if not is_same_origin_request(request):
-            raise HTTPException(status_code=403, detail="CSRF check failed: same-origin Origin or Referer header required")
+            raise HTTPException(
+                status_code=403, detail="CSRF check failed: same-origin Origin or Referer header required"
+            )
         request.session.clear()
         return RedirectResponse(url="/", status_code=303)
 

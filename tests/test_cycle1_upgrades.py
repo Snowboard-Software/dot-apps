@@ -8,7 +8,6 @@ import sys
 import time
 from pathlib import Path
 
-import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
@@ -24,7 +23,9 @@ EXAMPLES_DIR = REPO_ROOT / "examples"
 CLI_BIN = Path(sys.executable).parent / "dot-app"
 
 
-def _run_cli(*args: str, cwd: Path | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def _run_cli(
+    *args: str, cwd: Path | None = None, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     merged_env = {**os.environ, **(env or {})}
     return subprocess.run(
         [str(CLI_BIN), *args],
@@ -58,7 +59,8 @@ def test_python_warm_pool_speed_isolation_and_tracebacks():
             mode="subprocess",
         )
         assert r1.ok, r1.error
-        assert r1.df is not None and r1.df.iloc[0]["v"] == 42
+        assert r1.df is not None
+        assert r1.df.iloc[0]["v"] == 42
 
         # Run 2: fast warm execution + verify NO global or module leakage
         t0 = time.perf_counter()
@@ -79,7 +81,8 @@ def test_python_warm_pool_speed_isolation_and_tracebacks():
         )
         warm_ms = (time.perf_counter() - t0) * 1000
         assert r2.ok, r2.error
-        assert r2.df is not None and r2.df.iloc[0]["v"] == 43
+        assert r2.df is not None
+        assert r2.df.iloc[0]["v"] == 43
         assert warm_ms < 500, f"expected warm worker run < 500ms, got {warm_ms:.1f}ms"
 
         # Traceback reports exact .app source file and line number
@@ -119,7 +122,8 @@ def test_python_warm_pool_speed_isolation_and_tracebacks():
             mode="subprocess",
         )
         assert r_after.ok, r_after.error
-        assert r_after.df is not None and int(r_after.df.iloc[0]["ok"]) == 1
+        assert r_after.df is not None
+        assert int(r_after.df.iloc[0]["ok"]) == 1
     finally:
         shutdown_python_pool()
 
@@ -174,8 +178,12 @@ def test_malloy_numeric_sum_and_friendly_errors(tmp_path):
             engine=engine.malloy_engine,
         )
         assert count == 1
-        assert isinstance(rows[0]["total_deals"], (int, float)), f"expected numeric total_deals, got {rows[0]['total_deals']!r}"
-        assert isinstance(rows[0]["total_won"], (int, float)), f"expected numeric total_won, got {rows[0]['total_won']!r}"
+        assert isinstance(rows[0]["total_deals"], (int, float)), (
+            f"expected numeric total_deals, got {rows[0]['total_deals']!r}"
+        )
+        assert isinstance(rows[0]["total_won"], (int, float)), (
+            f"expected numeric total_won, got {rows[0]['total_won']!r}"
+        )
         assert any(c.name == "total_deals" and c.type == "number" for c in cols)
 
         # Missing model produces clean FileNotFoundError
@@ -218,7 +226,8 @@ def test_parser_exact_body_lines_missing_source_and_unclosed_tags():
     assert errs
     # Missing source= on <chart> at line 8
     chart_errs = [e for e in errs if "source" in e.message.lower() and e.element == "chart"]
-    assert chart_errs and chart_errs[0].start_line == 8
+    assert chart_errs
+    assert chart_errs[0].start_line == 8
     # Deduplicated unknown source error on <kpis> (reported once, not 3x!)
     nonexistent_errs = [e for e in errs if "nonexistent" in e.message]
     assert len(nonexistent_errs) == 1
@@ -346,7 +355,9 @@ def test_engine_dynamic_dag_does_not_block_on_slow_sibling(tmp_path):
         for ev in engine.stream_app_runtime("dag"):
             if ev["type"] == "dataset":
                 order.append(ev["query_name"])
-        assert order.index("fast_child") < order.index("slow_sibling"), f"expected fast_child before slow_sibling, got {order}"
+        assert order.index("fast_child") < order.index("slow_sibling"), (
+            f"expected fast_child before slow_sibling, got {order}"
+        )
     finally:
         shutdown_python_pool()
 
@@ -398,9 +409,8 @@ def test_server_gzip_cache_headers_and_dev_only_ws(tmp_path):
         assert "no-cache" in r_idx.headers.get("cache-control", "")
 
         # /ws/reload rejected in prod mode
-        with pytest.raises(Exception):
-            with client.websocket_connect("/ws/reload"):
-                pass
+        with pytest.raises(Exception), client.websocket_connect("/ws/reload"):
+            pass
 
     # Dev mode: source_lines present & /ws/reload connects cleanly
     dev_engine = AppRuntimeEngine(EXAMPLES_DIR, cache_dir=tmp_path / "dev_cache", dev_mode=True)

@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
-import os
 import stat
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -106,7 +105,9 @@ def test_sql_identifier_injection_and_options_allowlist():
 
     # SQL metacharacters rejected
     with pytest.raises(ParamResolutionError):
-        rewrite_params("SELECT $[dim] FROM orders", {"dim": "region; DROP TABLE orders--"}, defs, connector_type="duckdb")
+        rewrite_params(
+            "SELECT $[dim] FROM orders", {"dim": "region; DROP TABLE orders--"}, defs, connector_type="duckdb"
+        )
 
     # Valid identifier syntax, but NOT in declared options allowlist -> rejected
     with pytest.raises(ParamResolutionError):
@@ -292,7 +293,9 @@ def test_secret_redaction_in_query_errors_and_python_env(tmp_path: Path, monkeyp
         params={},
         mode="subprocess",
     )
-    assert res.ok and res.df is not None and bool(res.df["leaked"].iloc[0]) is False
+    assert res.ok
+    assert res.df is not None
+    assert bool(res.df["leaked"].iloc[0]) is False
 
 
 # ---------------------------------------------------------------------------
@@ -480,17 +483,13 @@ def test_state_store_isolation_anonymous_vs_authenticated(tmp_path: Path):
 
     # All three namespaces stay completely isolated
     assert client.get("/api/apps/demo/state").json()["state"] == {"k": "anon_val"}
-    assert (
-        client.get("/api/apps/demo/state", headers={"X-Forwarded-Email": "anonymous"}).json()["state"]
-        == {"k": "spoof_anon_email"}
-    )
-    assert (
-        client.get("/api/apps/demo/state", headers={"X-Forwarded-Email": "alice@acme.com"}).json()["state"]
-        == {"k": "alice_val"}
-    )
-    assert (
-        client.get("/api/apps/demo/state", headers={"X-Forwarded-Email": "bob@acme.com"}).json()["state"] == {}
-    )
+    assert client.get("/api/apps/demo/state", headers={"X-Forwarded-Email": "anonymous"}).json()["state"] == {
+        "k": "spoof_anon_email"
+    }
+    assert client.get("/api/apps/demo/state", headers={"X-Forwarded-Email": "alice@acme.com"}).json()["state"] == {
+        "k": "alice_val"
+    }
+    assert client.get("/api/apps/demo/state", headers={"X-Forwarded-Email": "bob@acme.com"}).json()["state"] == {}
 
 
 # ---------------------------------------------------------------------------
@@ -662,7 +661,7 @@ def test_empty_datasets_and_special_serialization_and_plotly_arrays(tmp_path: Pa
     assert to_jsonable(Decimal("12.50")) == 12.5
     assert to_jsonable(Decimal("NaN")) is None
     assert to_jsonable(date(2026, 1, 2)) == "2026-01-02"
-    assert to_jsonable(datetime(2026, 1, 2, 3, 4, tzinfo=timezone.utc)) == "2026-01-02T03:04:00+00:00"
+    assert to_jsonable(datetime(2026, 1, 2, 3, 4, tzinfo=UTC)) == "2026-01-02T03:04:00+00:00"
 
     ds_inf = DatasetResult(query_name="t", status="completed", rows=[{"a": float("inf"), "b": float("nan")}])
     assert ds_inf.rows == [{"a": None, "b": None}]
@@ -713,7 +712,10 @@ save_figure(fig)
     with client.stream("POST", "/api/apps/types/runtime/stream", json={"params": {}}) as resp:
         assert resp.status_code == 200
         raw_lines = [line[6:] for line in resp.iter_lines() if line.startswith("data: ")]
-        events = [json.loads(line, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"Invalid JSON {c}"))) for line in raw_lines]
+        events = [
+            json.loads(line, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"Invalid JSON {c}")))
+            for line in raw_lines
+        ]
 
     ds = {e["query_name"]: e["dataset"] for e in events if e["type"] == "dataset"}
     arts = {e["card_id"]: e["artifact"] for e in events if e["type"] == "artifact"}
@@ -974,7 +976,7 @@ def test_connections_env_interpolation_fallback_and_duckdb_concurrency(tmp_path:
     conn_c = reg_c.get("wh")
 
     def _query():
-        cols, rows, count, _ = execute_sql(conn_c, "SELECT SUM(n) AS s FROM nums", reg_c)
+        _cols, rows, count, _ = execute_sql(conn_c, "SELECT SUM(n) AS s FROM nums", reg_c)
         assert count == 1
         return rows[0]["s"]
 

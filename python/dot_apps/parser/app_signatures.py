@@ -201,10 +201,10 @@ def params_schema_from_dict(
 
 
 __all__ = [
-    "quick_hash",
+    "card_rows_hash",
     "card_signature",
     "chart_spec_signature",
-    "card_rows_hash",
-    "query_signature",
     "params_schema_from_dict",
+    "query_signature",
+    "quick_hash",
 ]

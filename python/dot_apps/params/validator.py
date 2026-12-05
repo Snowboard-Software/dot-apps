@@ -23,15 +23,14 @@ See `~/.claude/plans/twinkling-watching-hartmanis.md` Phases 3-4.
 from __future__ import annotations
 
 import re
-from typing import Iterable, Optional
+from collections.abc import Iterable
 
-from dot_apps.parser.app_errors import CompileError
 from dot_apps.params.model import CanonicalParam, ParamType
 from dot_apps.params.spec import (
     idiom_for,
     scalar_types_with_null_guard,
 )
-
+from dot_apps.parser.app_errors import CompileError
 
 # ── Regex tokens ──────────────────────────────────────────────────────
 # Kept close to rewrite.py's patterns so a template that passes the
@@ -77,7 +76,7 @@ _BARE_EQ_RE = re.compile(
 def validate_idiom(
     template: str,
     param_defs: dict[str, CanonicalParam],
-    query_name: Optional[str] = None,
+    query_name: str | None = None,
 ) -> list[CompileError]:
     """Check Contract A idiom compliance on a compiled SQL template.
 
@@ -108,7 +107,7 @@ def validate_idiom(
 def validate_threading(
     template: str,
     declared_params: Iterable[str],
-    query_name: Optional[str] = None,
+    query_name: str | None = None,
 ) -> list[CompileError]:
     """Check that every declared param is threaded into the SQL.
 
@@ -162,7 +161,7 @@ def validate_threading(
 def _check_all_literal(
     template: str,
     errors: list[CompileError],
-    query_name: Optional[str],
+    query_name: str | None,
 ) -> None:
     for m in _ALL_LITERAL_RE.finditer(template):
         pname = m.group(1)
@@ -184,7 +183,7 @@ def _check_all_literal(
 def _check_bool_literal(
     template: str,
     errors: list[CompileError],
-    query_name: Optional[str],
+    query_name: str | None,
     param_defs: dict[str, CanonicalParam],
 ) -> None:
     for m in _BOOL_LITERAL_RE.finditer(template):
@@ -209,8 +208,8 @@ def _check_bool_literal(
 def _check_bare_in(
     template: str,
     errors: list[CompileError],
-    query_name: Optional[str],
-    param_defs: dict[str, CanonicalParam],  # noqa: ARG001 — kept for signature parity
+    query_name: str | None,
+    param_defs: dict[str, CanonicalParam],
 ) -> None:
     """Flag any `IN $p` that isn't paired with `$p IS NULL` somewhere."""
     guarded = set(_NULL_GUARD_RE.findall(template))
@@ -237,7 +236,7 @@ def _check_bare_in(
 def _check_bare_scalar_eq(
     template: str,
     errors: list[CompileError],
-    query_name: Optional[str],
+    query_name: str | None,
     param_defs: dict[str, CanonicalParam],
 ) -> None:
     """Flag `col = $p` for scalar params that lack a `$p IS NULL` sibling.
@@ -285,7 +284,7 @@ def _check_bare_scalar_eq(
 def _check_identifier_usage(
     template: str,
     errors: list[CompileError],
-    query_name: Optional[str],
+    query_name: str | None,
     param_defs: dict[str, CanonicalParam],
 ) -> None:
     """`$[p]` is only legal when `params[p].type == identifier`.
@@ -336,7 +335,7 @@ def _check_identifier_usage(
 def _check_undeclared_markers(
     template: str,
     errors: list[CompileError],
-    query_name: Optional[str],
+    query_name: str | None,
     param_defs: dict[str, CanonicalParam],
 ) -> None:
     """Every `$marker` referenced in the SQL must be declared."""
@@ -381,7 +380,7 @@ def _check_undeclared_markers(
 def _check_json_in_sql(
     template: str,
     errors: list[CompileError],
-    query_name: Optional[str],
+    query_name: str | None,
 ) -> None:
     """`$json(name)` is API-only. Rejected in SQL templates."""
     for m in _JSON_RE.finditer(template):

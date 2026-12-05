@@ -91,10 +91,7 @@ def normalize_block(text: str | None) -> str:
 
 
 def compute_entry_digest(compiled: Any) -> str:
-    if isinstance(compiled, str):
-        payload = normalize_block(compiled)
-    else:
-        payload = yaml.safe_dump(compiled, sort_keys=True)
+    payload = normalize_block(compiled) if isinstance(compiled, str) else yaml.safe_dump(compiled, sort_keys=True)
     return quick_hash(payload)[:16]
 
 
@@ -154,7 +151,7 @@ def inspect_lock_entry(
             severity="error",
             message=(
                 f"Query '{query.name}' is a natural-language request query with no sibling '{lock_name}'. "
-                "Use literal type=\"raw-sql\" / type=\"malloy\" or commit a compiled .app.lock file from Dot Cloud."
+                'Use literal type="raw-sql" / type="malloy" or commit a compiled .app.lock file from Dot Cloud.'
             ),
         )
     entry = lock.by_name().get(query.name)
@@ -165,7 +162,7 @@ def inspect_lock_entry(
             severity="error",
             message=(
                 f"Query '{query.name}' has no entry in '{lock_name}'. "
-                "Re-export the lockfile from Dot Cloud or convert the query to literal type=\"raw-sql\" / type=\"malloy\"."
+                'Re-export the lockfile from Dot Cloud or convert the query to literal type="raw-sql" / type="malloy".'
             ),
         )
     if not entry.compiled:
@@ -209,11 +206,11 @@ def inspect_lock_entry(
             ),
         )
     if doc_params is not None and entry.params:
-        locked_param_names = {str(p.get("name") or "").strip() for p in entry.params if isinstance(p, dict) and p.get("name")}
+        locked_param_names = {
+            str(p.get("name") or "").strip() for p in entry.params if isinstance(p, dict) and p.get("name")
+        }
         declared_data_params = {
-            (p.name or k.split(".", 1)[-1])
-            for k, p in doc_params.items()
-            if p.scope != "view" and p.filterable
+            (p.name or k.split(".", 1)[-1]) for k, p in doc_params.items() if p.scope != "view" and p.filterable
         }
         missing_in_app = sorted(locked_param_names - declared_data_params)
         if missing_in_app:
@@ -288,9 +285,7 @@ def eject_locked_queries_to_source(
 
     doc, _orig_errs = parse_dot_html(source)
     orig_by_name = {q.name: q for q in doc.queries}
-    request_form_names = {
-        q.name for q in doc.queries if q.kind in {"sql_request", "dbt_sl_request"}
-    }
+    request_form_names = {q.name for q in doc.queries if q.kind in {"sql_request", "dbt_sl_request"}}
     by_name = lock.by_name()
     ejected: list[str] = []
 
@@ -350,11 +345,7 @@ def eject_locked_queries_to_source(
     if ejected:
         new_doc, new_errs = parse_dot_html(updated)
         ejected_set = set(ejected)
-        ejected_errs = [
-            e
-            for e in new_errs
-            if any(f'query[name="{qn}"]' == (e.element or "") for qn in ejected_set)
-        ]
+        ejected_errs = [e for e in new_errs if any(f'query[name="{qn}"]' == (e.element or "") for qn in ejected_set)]
         if ejected_errs:
             details = "; ".join(e.message for e in ejected_errs)
             raise ValueError(f"Lock ejection produced invalid query markup: {details}")

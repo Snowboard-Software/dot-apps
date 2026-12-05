@@ -14,6 +14,7 @@ Tiers:
 from __future__ import annotations
 
 import atexit
+import contextlib
 import errno
 import io
 import json
@@ -148,10 +149,8 @@ class _WarmWorker:
             )
         except Exception:
             for fd in (p_to_w_w, w_to_p_r):
-                try:
+                with contextlib.suppress(OSError):
                     os.close(fd)
-                except OSError:
-                    pass
             self._base_tmp.cleanup()
             raise
         finally:
@@ -234,16 +233,12 @@ class _WarmWorker:
             return
         self._cleaned = True
         if self._tx is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self._tx.close()
-            except Exception:
-                pass
             self._tx = None
         if self._rx_fd is not None:
-            try:
+            with contextlib.suppress(Exception):
                 os.close(self._rx_fd)
-            except Exception:
-                pass
             self._rx_fd = None
         if self.proc.poll() is None:
             try:
@@ -258,10 +253,8 @@ class _WarmWorker:
                     self.proc.wait(timeout=1)
                 except Exception:
                     pass
-        try:
+        with contextlib.suppress(Exception):
             self._base_tmp.cleanup()
-        except Exception:
-            pass
 
 
 class WarmPythonWorkerPool:
@@ -468,9 +461,12 @@ def _build_bwrap_cmd(bwrap: str, work_dir: Path, script_path: Path) -> list[str]
         bwrap,
         "--unshare-all",
         "--die-with-parent",
-        "--proc", "/proc",
-        "--dev", "/dev",
-        "--tmpfs", "/tmp",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/tmp",
     ]
 
     # Minimal read-only OS runtime mounts (no `/`, no `$HOME`, no workspace root)
@@ -539,12 +535,17 @@ def _build_bwrap_cmd(bwrap: str, work_dir: Path, script_path: Path) -> list[str]
     _ro_mount_if_needed(Path(__file__).resolve().parent)
 
     work_str = str(work_dir)
-    cmd.extend([
-        "--bind", work_str, work_str,
-        "--chdir", work_str,
-        sys.executable,
-        str(script_path),
-    ])
+    cmd.extend(
+        [
+            "--bind",
+            work_str,
+            work_str,
+            "--chdir",
+            work_str,
+            sys.executable,
+            str(script_path),
+        ]
+    )
     return cmd
 
 
@@ -724,11 +725,7 @@ def run_python_query(
                 error=f"Python query '{query_name}' rejected unsafe symlinked outputs directory.",
             )
 
-        saved_parquets = sorted(
-            p.stem
-            for p in outputs_dir.glob("*.parquet")
-            if not p.is_symlink() and p.is_file()
-        )
+        saved_parquets = sorted(p.stem for p in outputs_dir.glob("*.parquet") if not p.is_symlink() and p.is_file())
         df: pd.DataFrame | None = None
         figure: dict[str, Any] | None = None
         message: str | None = None

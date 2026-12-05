@@ -26,6 +26,7 @@ from typing import Any
 
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
+from dot_apps.params.model import is_valid_identifier
 from dot_apps.parser.app_models import (
     CompilationError,
     DotConfig,
@@ -48,8 +49,6 @@ from dot_apps.parser.app_query_bodies import (
 )
 from dot_apps.parser.app_table_spec import CARD_ATTRS, table_markup_errors, table_query_columns, unread_attrs
 from dot_apps.parser.app_viewer_scope import looks_like_viewer_token, viewer_default_type_error, viewer_token
-from dot_apps.params.model import is_valid_identifier
-
 
 # ── v2 vocabulary ─────────────────────────────────────────────────────
 
@@ -493,8 +492,8 @@ VALID_ANNOTATION_WEIGHTS = frozenset({"quiet", "normal", "loud"})
 # (`validate_native_chart_view_transforms` in app_precompile.py).
 # Charts and tables both bind view controls, but view-columns is table-only.
 CHART_VIEW_BINDING_ATTRS = ("view-scale", "view-window", "view-normalize", "view-smooth", "view-series")
-VIEW_BINDING_ATTRS = CHART_VIEW_BINDING_ATTRS + ("view-columns",)
-VIEW_TRANSFORM_ATTRS = CHART_VIEW_BINDING_ATTRS + ("scale-toggle", "range-selector")
+VIEW_BINDING_ATTRS = (*CHART_VIEW_BINDING_ATTRS, "view-columns")
+VIEW_TRANSFORM_ATTRS = (*CHART_VIEW_BINDING_ATTRS, "scale-toggle", "range-selector")
 
 
 def native_chart_kind(node: DotNode) -> str | None:
@@ -1059,7 +1058,7 @@ def inject_card_request(source: str, card_id: str, modification: str) -> str | N
         return None
     # The compiler reads `attrs.request or card.text` — fold the text form
     # in too, or the new attr would shadow the original instructions.
-    existing = (tag.get("request") or "").strip() or tag.get_text(strip=True)
+    existing = _tag_attr_str(tag, "request").strip() or tag.get_text(strip=True)
     tag["request"] = f"{existing}{CHART_EDIT_MARKER}{modification.strip()}".strip()
     tag["id"] = card_id
     return restore_query_bodies(mask, str(soup), "inject_card_request")
@@ -1068,12 +1067,26 @@ def inject_card_request(source: str, card_id: str, modification: str) -> str | N
 # ── Sections ─────────────────────────────────────────────────────────
 
 
+def _tag_attr(tag: Tag, name: str) -> str | None:
+    val = tag.get(name)
+    if val is None:
+        return None
+    if isinstance(val, list):
+        return " ".join(str(v) for v in val)
+    return str(val)
+
+
+def _tag_attr_str(tag: Tag, name: str, default: str = "") -> str:
+    val = _tag_attr(tag, name)
+    return default if val is None else val
+
+
 def _has_scope_marker(tag: Tag) -> bool:
-    return (tag.get("scope") or "").strip().lower() == _SECTION_SCOPE_MARKER
+    return _tag_attr_str(tag, "scope").strip().lower() == _SECTION_SCOPE_MARKER
 
 
 def _is_scope_section(tag: Tag) -> bool:
-    sid = (tag.get("id") or "").strip()
+    sid = _tag_attr_str(tag, "id").strip()
     return bool(_has_scope_marker(tag) and sid and _NAME_RE.match(sid))
 
 
@@ -1082,7 +1095,7 @@ def _scope_section_of(tag: Tag) -> str | None:
     parent = tag.find_parent("section")
     while parent is not None:
         if _is_scope_section(parent):
-            return (parent.get("id") or "").strip()
+            return _tag_attr_str(parent, "id").strip()
         parent = parent.find_parent("section")
     return None
 
@@ -1092,7 +1105,7 @@ def _validate_sections(soup: BeautifulSoup, errors: list[CompilationError]) -> N
     for sec in soup.find_all("section"):
         if not _has_scope_marker(sec):
             continue
-        sid = (sec.get("id") or "").strip()
+        sid = _tag_attr_str(sec, "id").strip()
         line = getattr(sec, "sourceline", None)
 
         if not (sid and _NAME_RE.match(sid)):
@@ -1134,7 +1147,7 @@ def _validate_sections(soup: BeautifulSoup, errors: list[CompilationError]) -> N
     for sec in soup.find_all("section"):
         if _has_scope_marker(sec):
             continue
-        sid = (sec.get("id") or "").strip()
+        sid = _tag_attr_str(sec, "id").strip()
         if sid in seen:
             errors.append(
                 CompilationError(
@@ -1167,8 +1180,8 @@ def _extract_meta(soup: BeautifulSoup) -> tuple[str, str, bool | None, str, str,
     auto_cross_filter: bool | None = None
     owner = owner_from_meta_tags(owner_meta_tags(soup))
     for meta in soup.find_all("meta"):
-        name = (meta.get("name") or "").strip().lower()
-        content = (meta.get("content") or "").strip()
+        name = _tag_attr_str(meta, "name").strip().lower()
+        content = _tag_attr_str(meta, "content").strip()
         if name == "lead-table":
             default_lead_table = content
         elif name == "connection":
@@ -1202,8 +1215,8 @@ def _extract_theme(soup: BeautifulSoup, config: DotConfig, errors: list[Compilat
         return
     theme_line = getattr(theme_tag, "sourceline", None)
 
-    preset_raw = theme_tag.get("preset")
-    preset_key = preset_raw.strip().lower() if isinstance(preset_raw, str) and preset_raw.strip() else None
+    preset_raw = _tag_attr(theme_tag, "preset")
+    preset_key = preset_raw.strip().lower() if preset_raw and preset_raw.strip() else None
     preset_defaults: dict[str, Any] = {}
     if preset_key is not None:
         if preset_key in THEME_PRESETS:
@@ -1230,13 +1243,13 @@ def _extract_theme(soup: BeautifulSoup, config: DotConfig, errors: list[Compilat
                 )
             )
 
-    radius_raw = theme_tag.get("radius")
+    radius_raw = _tag_attr(theme_tag, "radius")
     try:
         radius = float(radius_raw) if radius_raw is not None else None
     except (ValueError, TypeError):
         radius = None
 
-    space_raw = theme_tag.get("space")
+    space_raw = _tag_attr(theme_tag, "space")
     space = None
     if space_raw is not None:
         try:
@@ -1296,7 +1309,7 @@ def _extract_theme(soup: BeautifulSoup, config: DotConfig, errors: list[Compilat
             )
             viz.pop("text")
 
-    card_style = theme_tag.get("card-style")
+    card_style = _tag_attr(theme_tag, "card-style")
     if card_style and card_style not in VALID_CARD_STYLE:
         errors.append(
             CompilationError(
@@ -1308,7 +1321,7 @@ def _extract_theme(soup: BeautifulSoup, config: DotConfig, errors: list[Compilat
         )
         card_style = None
 
-    title_size = theme_tag.get("title-size")
+    title_size = _tag_attr(theme_tag, "title-size")
     if title_size and title_size not in VALID_TITLE_SIZE:
         errors.append(
             CompilationError(
@@ -1322,15 +1335,15 @@ def _extract_theme(soup: BeautifulSoup, config: DotConfig, errors: list[Compilat
 
     config.theme = DotTheme(
         preset=preset_key if preset_key in THEME_PRESETS else preset_raw,
-        color=theme_tag.get("color") or preset_defaults.get("color"),
+        color=_tag_attr(theme_tag, "color") or preset_defaults.get("color"),
         space=space if space is not None else (preset_defaults.get("space") if space_raw is None else None),
-        style=theme_tag.get("style") or preset_defaults.get("style"),
+        style=_tag_attr(theme_tag, "style") or preset_defaults.get("style"),
         radius=radius if radius is not None else (preset_defaults.get("radius") if radius_raw is None else None),
-        base=theme_tag.get("base") or preset_defaults.get("base"),
-        font=theme_tag.get("font") or preset_defaults.get("font"),
+        base=_tag_attr(theme_tag, "base") or preset_defaults.get("base"),
+        font=_tag_attr(theme_tag, "font") or preset_defaults.get("font"),
         card_style=card_style or preset_defaults.get("card_style"),
         title_size=title_size,
-        inherit_org_brand=_bool_attr(theme_tag.get("inherit-org-brand")),
+        inherit_org_brand=_bool_attr(_tag_attr(theme_tag, "inherit-org-brand")),
         viz=viz,
     )
 
@@ -1338,7 +1351,7 @@ def _extract_theme(soup: BeautifulSoup, config: DotConfig, errors: list[Compilat
 def _extract_filters(soup: BeautifulSoup, config: DotConfig, errors: list[CompilationError]) -> None:
     """Parse every `<filter>` tag in `<head>` into `config.params`."""
     for filt in soup.find_all("filter"):
-        name = filt.get("name")
+        name = _tag_attr(filt, "name")
         if not name:
             errors.append(
                 CompilationError(
@@ -1363,7 +1376,7 @@ def _extract_filters(soup: BeautifulSoup, config: DotConfig, errors: list[Compil
             )
             continue
 
-        raw_type = filt.get("type", "text")
+        raw_type = _tag_attr_str(filt, "type", "text")
         canonical_type = _V2_FILTER_TYPES.get(raw_type)
         if canonical_type is None:
             errors.append(
@@ -1409,7 +1422,7 @@ def _extract_filters(soup: BeautifulSoup, config: DotConfig, errors: list[Compil
         # whoever is looking at the dashboard. The token is kept verbatim here and
         # resolved per viewer at render time (app_viewer_scope) — baking a value in
         # at parse time would hand one person's value to every later reader.
-        raw_default = filt.get("default")
+        raw_default = _tag_attr(filt, "default")
         default_token = viewer_token(raw_default)
         if default_token:
             type_error = viewer_default_type_error(canonical_type, default_token)
@@ -1455,10 +1468,16 @@ def _extract_filters(soup: BeautifulSoup, config: DotConfig, errors: list[Compil
             continue
         # `scope="view"` makes the control client-side (drives chart display,
         # never re-queries; see DotParam).
-        scope = (filt.get("scope") or "data").strip().lower()
+        scope = _tag_attr_str(filt, "scope", "data").strip().lower() or "data"
         if scope not in ("data", "view"):
             scope = "data"
-        if canonical_type == "toggle" and default is False and filt.get("column") and not required and scope == "data":
+        if (
+            canonical_type == "toggle"
+            and default is False
+            and _tag_attr(filt, "column")
+            and not required
+            and scope == "data"
+        ):
             # A column toggle threads as `($p IS NULL OR col = $p)`, where FALSE keeps only the false
             # rows under an off chip. Off by default is unset (ENG-1889). A view control never reaches
             # SQL, so it keeps the FALSE its scripts read.
@@ -1468,7 +1487,7 @@ def _extract_filters(soup: BeautifulSoup, config: DotConfig, errors: list[Compil
         # Widget chrome (segmented/slider/pills) is orthogonal to the canonical
         # value type used for SQL threading. `type="segmented"` is sugar; an
         # explicit `widget=` overrides.
-        widget = raw_type if raw_type in _WIDGET_SUGAR_TYPES else filt.get("widget")
+        widget = raw_type if raw_type in _WIDGET_SUGAR_TYPES else _tag_attr(filt, "widget")
 
         # View values are keyed by bare name app-wide, so two sections' same-named
         # view controls would silently share one value — reject at compile time.
@@ -1515,37 +1534,37 @@ def _extract_filters(soup: BeautifulSoup, config: DotConfig, errors: list[Compil
             type=canonical_type,
             default=default,
             required=required,
-            label=filt.get("label"),
-            placeholder=filt.get("placeholder"),
+            label=_tag_attr(filt, "label"),
+            placeholder=_tag_attr(filt, "placeholder"),
             options=options,
             options_query=options_query,
             options_column=options_column,
-            column=filt.get("column"),
-            lead_table=filt.get("lead-table"),
-            table=filt.get("table"),
-            model=filt.get("model"),
-            source=filt.get("source"),
-            connection=filt.get("connection"),
-            accept=filt.get("accept"),
+            column=_tag_attr(filt, "column"),
+            lead_table=_tag_attr(filt, "lead-table"),
+            table=_tag_attr(filt, "table"),
+            model=_tag_attr(filt, "model"),
+            source=_tag_attr(filt, "source"),
+            connection=_tag_attr(filt, "connection"),
+            accept=_tag_attr(filt, "accept"),
             enforced=enforced,
             editable=is_editable,
             widget=widget,
             scope=scope,
-            disabled_when=filt.get("disabled-when"),
-            min=_coerce_num(filt.get("min")),
-            max=_coerce_num(filt.get("max")),
-            step=_coerce_num(filt.get("step")),
+            disabled_when=_tag_attr(filt, "disabled-when"),
+            min=_coerce_num(_tag_attr(filt, "min")),
+            max=_coerce_num(_tag_attr(filt, "max")),
+            step=_coerce_num(_tag_attr(filt, "step")),
             levels=levels,
         )
 
 
 def _tree_levels(filt: Tag) -> tuple[list[str] | None, str | None]:
     """The `levels=` of a `type="tree"` filter, or the error that explains what it needs."""
-    name = filt.get("name")
-    raw = filt.get("levels") or ""
+    name = _tag_attr(filt, "name")
+    raw = _tag_attr_str(filt, "levels")
     levels = [level.strip() for level in raw.split(",") if level.strip()]
     if not levels:
-        hint = f' (it has column="{filt.get("column")}")' if filt.get("column") else ""
+        hint = f' (it has column="{_tag_attr(filt, "column")}")' if _tag_attr(filt, "column") else ""
         return None, (
             f'<filter name="{name}" type="tree"> needs levels="LEVEL_1, LEVEL_2, ...": the hierarchy\'s '
             f"columns on its lead-table, outermost first{hint}."
@@ -1560,14 +1579,14 @@ def _tree_levels(filt: Tag) -> tuple[list[str] | None, str | None]:
         )
     if len({level.lower() for level in levels}) < len(levels):
         return None, f'<filter name="{name}" type="tree"> names a level twice in levels="{raw}".'
-    if filt.get("default"):
+    if _tag_attr(filt, "default"):
         return None, (
             f'<filter name="{name}" type="tree"> starts on every row and takes no default. '
             "Remove default=; a viewer narrows it from there."
         )
-    if (filt.get("scope") or "").strip().lower() == "view":
+    if _tag_attr_str(filt, "scope").strip().lower() == "view":
         return None, f'<filter name="{name}" type="tree"> filters rows in SQL, so it cannot be scope="view".'
-    if filt.get("options"):
+    if _tag_attr(filt, "options"):
         return None, (
             f'<filter name="{name}" type="tree"> reads its tree from lead-table= (or an options-query= '
             "returning one column per level), not from options=."
@@ -1594,7 +1613,7 @@ def _extract_queries(
     queries: list[DotQuery] = []
     query_names: set[str] = set()
     for q in soup.find_all("query"):
-        name = q.get("name")
+        name = _tag_attr(q, "name")
         if not name:
             errors.append(
                 CompilationError(
@@ -1619,7 +1638,7 @@ def _extract_queries(
             )
             continue
 
-        raw_type = q.get("type", "sql")
+        raw_type = _tag_attr_str(q, "type", "sql")
         canonical_kind = _V2_QUERY_TYPES.get(raw_type)
         if canonical_kind is None:
             errors.append(
@@ -1646,9 +1665,9 @@ def _extract_queries(
             continue
         query_names.add(name)
 
-        src = (q.get("src") or "").strip() or None
+        src = _tag_attr_str(q, "src").strip() or None
         body = _query_body(q, name, canonical_kind, errors, mask, src=src)
-        explicit_lead = q.get("lead-table")
+        explicit_lead = _tag_attr(q, "lead-table")
         # Distinguish "attr absent" (None) from "attr present and empty"
         # (""). Empty-string is an intentional opt-out of the file
         # default; None means "inherit from <meta name='lead-table'>".
@@ -1658,13 +1677,13 @@ def _extract_queries(
             lead_table = default_lead_table
         else:
             lead_table = None
-        connection = q.get("connection") or default_connection or None
-        model = q.get("model") or (default_model if canonical_kind == "malloy" else None) or None
-        source_attr = q.get("source") or None
-        trigger = (q.get("trigger") or "").strip().lower() or None
-        inputs = _csv_list(q.get("inputs"))
-        uses = _csv_list(q.get("uses"))
-        skips = _csv_list(q.get("skips"))
+        connection = _tag_attr(q, "connection") or default_connection or None
+        model = _tag_attr(q, "model") or (default_model if canonical_kind == "malloy" else None) or None
+        source_attr = _tag_attr(q, "source") or None
+        trigger = _tag_attr_str(q, "trigger").strip().lower() or None
+        inputs = _csv_list(_tag_attr(q, "inputs"))
+        uses = _csv_list(_tag_attr(q, "uses"))
+        skips = _csv_list(_tag_attr(q, "skips"))
         lazy_attr = q.get("on-demand")
         on_demand = (lazy_attr is not None and str(lazy_attr).lower() in {"", "true"}) or trigger == "action"
         if lazy_attr is not None and str(lazy_attr).lower() not in {"", "true", "false"}:
@@ -1692,9 +1711,13 @@ def _extract_queries(
         # `query:`, `source:`, `import`) or explicit `model=` or external `src=`
         # runs directly as kind="malloy"; NL prose with `lead-table=` (Dot Cloud
         # authored) stays `sql_request` so sibling `.app.lock` templates execute cleanly.
-        if canonical_kind == "malloy" and raw_type == "malloy":
-            if not src and (q.get("request") or (not model and not _MALLOY_LITERAL_RE.match(body or "") and lead_table)):
-                canonical_kind = "sql_request"
+        if (
+            canonical_kind == "malloy"
+            and raw_type == "malloy"
+            and not src
+            and (_tag_attr(q, "request") or (not model and not _MALLOY_LITERAL_RE.match(body or "") and lead_table))
+        ):
+            canonical_kind = "sql_request"
 
         # Kind-specific validation.
         if canonical_kind in _REQUEST_FORM_KINDS and not lead_table:
@@ -1773,7 +1796,7 @@ def _query_body(
     `request=` attribute. External reusable queries carry `src="path/to/file"`
     and an empty inline body; specifying both `src=` and inline content is an error.
     """
-    request_attr = q.get("request")
+    request_attr = _tag_attr(q, "request")
     parsed_text = str(q.string if q.string is not None else (q.get_text() or ""))
     authored = mask.authored(parsed_text)
     text = parsed_text if authored is None else authored
@@ -1786,7 +1809,7 @@ def _query_body(
                     attr="src",
                     message=(
                         f"query '{name}' specifies both `src=\"{src}\"` and an inline body; "
-                        "use either `src=\"...\"` or an inline body, not both."
+                        'use either `src="..."` or an inline body, not both.'
                     ),
                     start_line=getattr(q, "sourceline", None),
                     code="ERR-QUERY-SRC",
@@ -1825,10 +1848,10 @@ def _resolve_filter_options(
       4. Omitted — type-driven (date-range needs no options) or compiler
          falls back to the filter's `column=` for select/multi-select.
     """
-    oq = filt.get("options-query")
+    oq = _tag_attr(filt, "options-query")
     if oq:
         return (None, oq.strip(), None)
-    raw = filt.get("options")
+    raw = _tag_attr(filt, "options")
     if raw is None:
         return (None, None, None)
     if "," in raw:
@@ -2098,7 +2121,7 @@ def _derive_required_columns(doc: DotDocument) -> None:
             # An exact alias contract requires every matrix role to be named.
             roles = [node.attrs.get(attr, "") for attr in ("x", "y", "value")]
             if all(roles):
-                for col in roles + [node.attrs.get("size", "")]:
+                for col in [*roles, node.attrs.get("size", "")]:
                     add_col(source, col)
             else:
                 read_whole.add(source)
@@ -3012,7 +3035,9 @@ def _validate_on_demand_sources(node: DotNode, lazy_names: set[str], errors: lis
         _validate_on_demand_sources(child, lazy_names, errors)
 
 
-_SWALLOWED_BLOCK_TAGS = frozenset({"chart", "data-table", "kpis", "grid", "row", "tabs", "tab", "filter-bar", "section", "header", "footer"})
+_SWALLOWED_BLOCK_TAGS = frozenset(
+    {"chart", "data-table", "kpis", "grid", "row", "tabs", "tab", "filter-bar", "section", "header", "footer"}
+)
 
 
 def _validate_card_sources(
@@ -3036,7 +3061,7 @@ def _validate_card_sources(
             CompilationError(
                 element=element_ref,
                 attr="source",
-                message=f"<{tag}> is missing required `source=\"...\"` attribute naming a declared <query>.",
+                message=f'<{tag}> is missing required `source="..."` attribute naming a declared <query>.',
                 start_line=node.start_line,
             )
         )
@@ -3068,30 +3093,29 @@ def _validate_card_sources(
                 )
                 break
 
-    if source and tag in _SOURCE_TAGS:
-        if source not in query_names:
-            own_missing_source = source
-            if not (tag == "kpi" and parent_missing_source == source):
-                matches = get_close_matches(source, sorted(query_names), n=1, cutoff=0.5)
-                suggestion = matches[0] if matches else None
-                msg = f"references undefined query '{source}'"
-                if suggestion:
-                    msg += f" — Did you mean '{suggestion}'?"
-                errors.append(
-                    CompilationError(
-                        element=element_ref,
-                        attr="source",
-                        message=msg,
-                        start_line=node.start_line,
-                        code="ERR-QUERY-REF",
-                        suggestion=suggestion,
-                        fix=(
-                            f'Change source="{source}" to source="{suggestion}".'
-                            if suggestion
-                            else f'Declare <query name="{source}" ...> in <head>.'
-                        ),
-                    )
+    if source and tag in _SOURCE_TAGS and source not in query_names:
+        own_missing_source = source
+        if not (tag == "kpi" and parent_missing_source == source):
+            matches = get_close_matches(source, sorted(query_names), n=1, cutoff=0.5)
+            suggestion = matches[0] if matches else None
+            msg = f"references undefined query '{source}'"
+            if suggestion:
+                msg += f" — Did you mean '{suggestion}'?"
+            errors.append(
+                CompilationError(
+                    element=element_ref,
+                    attr="source",
+                    message=msg,
+                    start_line=node.start_line,
+                    code="ERR-QUERY-REF",
+                    suggestion=suggestion,
+                    fix=(
+                        f'Change source="{source}" to source="{suggestion}".'
+                        if suggestion
+                        else f'Declare <query name="{source}" ...> in <head>.'
+                    ),
                 )
+            )
 
     chart_type = node.attrs.get("type")
     if chart_type and tag == "chart" and chart_type not in VALID_CHART_TYPES:

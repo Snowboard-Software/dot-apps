@@ -1201,7 +1201,7 @@ def table_rows_advice(
                 coarser = "month"
             hint = f' (pivot="{name}:{coarser}")' if coarser else ""
             advice.append(
-                f"Table '{table}' pivots into {members * values:,} columns ({members:,} {name} members × {values} "
+                f"Table '{table}' pivots into {members * values:,} columns ({members:,} {name} members \u00d7 {values} "
                 f"value{'s' if values > 1 else ''}), more than a reader can scan: pivot by a coarser grain{hint} "
                 f"or move {name} to group-by"
             )

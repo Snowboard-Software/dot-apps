@@ -41,12 +41,11 @@ class AppStateStore:
         return contextlib.closing(sqlite3.connect(self.db_path, timeout=5.0))
 
     def get(self, app_id: str, viewer_key: str) -> dict[str, Any]:
-        with self._lock:
-            with self._connect() as con:
-                row = con.execute(
-                    "SELECT state_json FROM app_state WHERE app_id = ? AND viewer_key = ?",
-                    (app_id, viewer_key),
-                ).fetchone()
+        with self._lock, self._connect() as con:
+            row = con.execute(
+                "SELECT state_json FROM app_state WHERE app_id = ? AND viewer_key = ?",
+                (app_id, viewer_key),
+            ).fetchone()
         if not row:
             return {}
         try:
@@ -55,7 +54,9 @@ class AppStateStore:
         except Exception:
             return {}
 
-    def update(self, app_id: str, viewer_key: str, *, key: str, value: Any = None, delete: bool = False) -> dict[str, Any]:
+    def update(
+        self, app_id: str, viewer_key: str, *, key: str, value: Any = None, delete: bool = False
+    ) -> dict[str, Any]:
         with self._lock:
             state = self.get(app_id, viewer_key)
             if delete:

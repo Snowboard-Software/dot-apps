@@ -18,9 +18,9 @@ from dot_apps.connectors.sql_executor import (
 )
 
 __all__ = [
+    "DEFAULT_MAX_ROWS",
     "ConnectionConfig",
     "ConnectionsRegistry",
-    "DEFAULT_MAX_ROWS",
     "MalloyEngineManager",
     "QueryExecutionError",
     "close_sql_pools",

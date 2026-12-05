@@ -154,7 +154,7 @@ def test_theme_presets_override_and_invalid_fuzzy_suggestion():
 
     # Explicit attributes override preset defaults
     doc2, errs2 = parse_dot_html(
-        '<!doctype html><html><head><title>T</title>'
+        "<!doctype html><html><head><title>T</title>"
         '<theme preset="executive" color="#EF4444" space="2" font="Inter" />'
         "</head><body></body></html>"
     )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -15,7 +16,7 @@ import time
 import urllib.request
 import webbrowser
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Literal
 
 import typer
 
@@ -48,12 +49,16 @@ def _root_callback(
     """Dot Apps CLI."""
 
 
-def _resolve_sandbox(python_sandbox: str, no_python: bool) -> str:
+def _resolve_sandbox(python_sandbox: str, no_python: bool) -> Literal["subprocess", "bwrap", "disabled"]:
     if no_python:
         return "disabled"
-    if python_sandbox not in {"subprocess", "bwrap", "disabled"}:
-        raise typer.BadParameter("python-sandbox must be one of: subprocess, bwrap, disabled")
-    return python_sandbox
+    if python_sandbox == "subprocess":
+        return "subprocess"
+    if python_sandbox == "bwrap":
+        return "bwrap"
+    if python_sandbox == "disabled":
+        return "disabled"
+    raise typer.BadParameter("python-sandbox must be one of: subprocess, bwrap, disabled")
 
 
 def _require_existing_path(path: Path) -> None:
@@ -147,7 +152,9 @@ def _print_server_banner(
     if host in {"0.0.0.0", "::"}:
         lan_ip = _detect_lan_ip()
         if lan_ip:
-            typer.echo(f"  {_c('➜', fg='green', bold=True)}  {_c('Network:', bold=True)}   {_c(f'http://{lan_ip}:{port}', fg='cyan')}")
+            typer.echo(
+                f"  {_c('➜', fg='green', bold=True)}  {_c('Network:', bold=True)}   {_c(f'http://{lan_ip}:{port}', fg='cyan')}"
+            )
     typer.echo(f"  {_c('Workspace:', dim=True)} {workspace}")
     meta = f"{app_count} app(s) · Python: {python_sandbox}"
     if not dev_mode:
@@ -167,8 +174,8 @@ def cmd_hello(
     host: str = typer.Option("127.0.0.1", help="Bind host"),
     port: int = typer.Option(8501, help="Preferred bind port (auto-picks next free port if busy)"),
     no_open: bool = typer.Option(False, "--no-open", help="Do not automatically open the browser"),
-    eject: Optional[Path] = typer.Option(None, "--eject", help="Copy the showcase gallery into a folder and exit"),
-    dot_url: Optional[str] = typer.Option(None, "--dot-url", help="Optional Dot Cloud URL for 'Ask Dot' handoff"),
+    eject: Path | None = typer.Option(None, "--eject", help="Copy the showcase gallery into a folder and exit"),
+    dot_url: str | None = typer.Option(None, "--dot-url", help="Optional Dot Cloud URL for 'Ask Dot' handoff"),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Show full Uvicorn request logs"),
 ) -> None:
     """Launch the built-in 6-app interactive showcase with zero setup (just like `streamlit hello`)."""
@@ -193,6 +200,7 @@ def cmd_hello(
         return
 
     import uvicorn
+
     from dot_apps.auth import AuthConfig
     from dot_apps.connectors.malloy_executor import _locate_malloy_engine_script
     from dot_apps.runtime import AppRuntimeEngine
@@ -229,6 +237,7 @@ def cmd_hello(
             extra_note=extra_note,
         )
         if not no_open:
+
             def _open_when_ready() -> None:
                 if _wait_for_healthz(f"http://{display_host}:{chosen_port}/healthz", timeout_s=8.0):
                     webbrowser.open(local_url)
@@ -250,7 +259,7 @@ def cmd_dev(
     path: Path = typer.Argument(Path("."), help="Directory of .app files or a single .app file"),
     host: str = typer.Option("127.0.0.1", help="Bind host"),
     port: int = typer.Option(8501, help="Bind port"),
-    connections: Optional[Path] = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
+    connections: Path | None = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
     python_sandbox: str = typer.Option("subprocess", help="Python execution mode: subprocess | bwrap | disabled"),
     no_python: bool = typer.Option(False, "--no-python", help="Disable <query type='python'> execution"),
     python_env: list[str] = typer.Option(
@@ -258,7 +267,7 @@ def cmd_dev(
         "--python-env",
         help="Allowlist an environment variable to pass into <query type='python'> (repeatable)",
     ),
-    dot_url: Optional[str] = typer.Option(None, "--dot-url", help="Optional Dot Cloud URL for 'Ask Dot' handoff"),
+    dot_url: str | None = typer.Option(None, "--dot-url", help="Optional Dot Cloud URL for 'Ask Dot' handoff"),
     open_browser: bool = typer.Option(False, "--open", help="Open the app in your default browser once ready"),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Show full Uvicorn request logs"),
 ) -> None:
@@ -267,6 +276,7 @@ def cmd_dev(
     mode = _resolve_sandbox(python_sandbox, no_python)
 
     import uvicorn
+
     from dot_apps.auth import AuthConfig
     from dot_apps.runtime import AppRuntimeEngine
     from dot_apps.server import create_app
@@ -274,7 +284,7 @@ def cmd_dev(
     engine = AppRuntimeEngine(
         path,
         connections_path=connections,
-        python_sandbox=mode,  # type: ignore[arg-type]
+        python_sandbox=mode,
         python_env_allowlist=tuple(python_env),
         dev_mode=True,
     )
@@ -293,6 +303,7 @@ def cmd_dev(
     )
 
     if open_browser:
+
         def _open_when_ready() -> None:
             if _wait_for_healthz(f"{local_url}/healthz", timeout_s=8.0):
                 webbrowser.open(local_url)
@@ -314,8 +325,8 @@ def cmd_serve(
     path: Path = typer.Argument(Path("."), help="Directory of .app files or a single .app file"),
     host: str = typer.Option("0.0.0.0", help="Bind host"),
     port: int = typer.Option(8501, help="Bind port"),
-    connections: Optional[Path] = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
-    auth: Optional[str] = typer.Option(None, "--auth", envvar="DOT_APPS_AUTH", help="Auth mode: none | proxy | oidc"),
+    connections: Path | None = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
+    auth: str | None = typer.Option(None, "--auth", envvar="DOT_APPS_AUTH", help="Auth mode: none | proxy | oidc"),
     python_sandbox: str = typer.Option(
         "subprocess",
         "--python-sandbox",
@@ -329,7 +340,9 @@ def cmd_serve(
         help="Allowlist an environment variable to pass into <query type='python'> (repeatable)",
     ),
     cache_ttl: int = typer.Option(300, "--cache-ttl", help="Default query cache TTL in seconds"),
-    dot_url: Optional[str] = typer.Option(None, "--dot-url", envvar="DOT_URL", help="Optional Dot Cloud URL for 'Ask Dot' handoff"),
+    dot_url: str | None = typer.Option(
+        None, "--dot-url", envvar="DOT_URL", help="Optional Dot Cloud URL for 'Ask Dot' handoff"
+    ),
 ) -> None:
     """Run production self-hosted server."""
     _require_existing_path(path)
@@ -339,6 +352,7 @@ def cmd_serve(
     mode = _resolve_sandbox(python_sandbox, no_python)
 
     import uvicorn
+
     from dot_apps.auth import AuthConfig
     from dot_apps.runtime import AppRuntimeEngine
     from dot_apps.server import create_app
@@ -346,7 +360,7 @@ def cmd_serve(
     engine = AppRuntimeEngine(
         path,
         connections_path=connections,
-        python_sandbox=mode,  # type: ignore[arg-type]
+        python_sandbox=mode,
         python_env_allowlist=tuple(python_env),
         default_ttl_s=cache_ttl,
         dev_mode=False,
@@ -371,7 +385,7 @@ def cmd_serve(
 @cli.command("validate")
 def cmd_validate(
     path: Path = typer.Argument(Path("."), help="Directory of .app files or a single .app file"),
-    connections: Optional[Path] = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
+    connections: Path | None = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
     no_explain: bool = typer.Option(False, "--no-explain", help="Skip SQL DESCRIBE / Malloy compile checks"),
     execute: bool = typer.Option(
         False,
@@ -417,6 +431,7 @@ def cmd_validate(
         raise typer.Exit(code=1)
 
     from loguru import logger
+
     from dot_apps.connectors import close_sql_pools
     from dot_apps.runtime import AppRuntimeEngine
 
@@ -461,10 +476,8 @@ def cmd_validate(
 
             issues = engine.validate_all(run_explain=not no_explain, execute=execute, dot_cloud=dot_cloud)
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 engine.malloy_engine.stop()
-            except Exception:
-                pass
             if execute:
                 try:
                     from dot_apps.python_runner import shutdown_python_pool
@@ -472,10 +485,8 @@ def cmd_validate(
                     shutdown_python_pool()
                 except Exception:
                     pass
-            try:
+            with contextlib.suppress(Exception):
                 close_sql_pools()
-            except Exception:
-                pass
 
     errors = [i for i in issues if i.severity == "error"]
     warnings = [i for i in issues if i.severity != "error"]
@@ -569,9 +580,7 @@ def _canonicalize_cli_filters(doc: Any, raw_filters: dict[str, Any]) -> tuple[di
             close = get_close_matches(key, sorted_valid, n=1, cutoff=0.5)
             did_you_mean = f" Did you mean '{close[0]}'?" if close else ""
             declared_hint = (
-                f" Declared filters: {', '.join(sorted_valid)}."
-                if sorted_valid
-                else " This app declares no filters."
+                f" Declared filters: {', '.join(sorted_valid)}." if sorted_valid else " This app declares no filters."
             )
             errors.append(f"Unknown filter '{key}'.{did_you_mean}{declared_hint}")
 
@@ -593,7 +602,7 @@ def cmd_export(
     app_file: Path = typer.Argument(..., help="Path to a .app file"),
     output: Path = typer.Option(Path("export.pdf"), "--output", "-o", help="Output .html, .pdf, or .json path"),
     fmt: str = typer.Option("auto", "--format", help="Output format: auto | html | json | pdf"),
-    connections: Optional[Path] = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
+    connections: Path | None = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
     filters: list[str] = typer.Option([], "--filter", "-f", help="Filter override as key=value"),
     allow_partial: bool = typer.Option(False, "--allow-partial", help="Still succeed when one or more queries fail"),
 ) -> None:
@@ -718,17 +727,19 @@ def cmd_export(
 
             # PDF export via Playwright if installed
             try:
-                from playwright.sync_api import sync_playwright
-            except ImportError:
+                from playwright.sync_api import sync_playwright  # ty: ignore[import-not-found]
+            except ImportError as exc:
                 typer.echo(
                     "PDF export requires Playwright (`pip install playwright && playwright install chromium`). "
                     "Use `-o report.html` for standalone HTML export or `-o snapshot.json` for JSON export.",
                     err=True,
                 )
-                raise typer.Exit(code=1)
+                raise typer.Exit(code=1) from exc
+
+            from urllib.parse import urlencode
 
             import uvicorn
-            from urllib.parse import urlencode
+
             from dot_apps.connectors.malloy_executor import _find_free_port
             from dot_apps.server import create_app
 
@@ -756,18 +767,12 @@ def cmd_export(
             finally:
                 server.should_exit = True
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 engine.malloy_engine.stop()
-            except Exception:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 shutdown_python_pool()
-            except Exception:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 close_sql_pools()
-            except Exception:
-                pass
 
 
 _STARTER_CSV = """order_month,region,category,revenue,orders
@@ -976,7 +981,7 @@ save_df(pd.DataFrame([{
   <kpis source="summary">
     <kpi col="ending_arr" title="Ending ARR" fmt="currency" currency="USD" />
     <kpi col="ending_mrr" title="Ending MRR" fmt="currency" currency="USD" />
-    <kpi col="multiple" title="Growth Multiple" fmt="decimal" suffix="×" />
+    <kpi col="multiple" title="Growth Multiple" fmt="decimal" suffix="\u00d7" />
   </kpis>
 
   <chart source="projection" type="area" title="Projected ARR" x="month" y="arr" fmt="currency" currency="USD" />
@@ -1011,7 +1016,9 @@ def _install_skill_to(dest_dir: Path, *, force: bool = True) -> Path:
 
 @cli.command("skills")
 def cmd_skills(
-    directory: Path = typer.Argument(Path("."), help="Project directory to install the dot-app coding-agent skill into"),
+    directory: Path = typer.Argument(
+        Path("."), help="Project directory to install the dot-app coding-agent skill into"
+    ),
     claude: bool = typer.Option(False, "--claude", help="Also install into .claude/skills/dot-app"),
 ) -> None:
     """Install the dot-app coding-agent skill into `.agents/skills/dot-app/` (for Claude Code, Codex, Cursor, Antigravity)."""
@@ -1027,9 +1034,11 @@ def cmd_skills(
 @cli.command("run")
 def cmd_run(
     app_file: Path = typer.Argument(..., help="Path to a .app file"),
-    query: Optional[str] = typer.Option(None, "--query", "-q", help="Run only one named query (including on-demand/action queries)"),
+    query: str | None = typer.Option(
+        None, "--query", "-q", help="Run only one named query (including on-demand/action queries)"
+    ),
     filters: list[str] = typer.Option([], "--filter", "-f", help="Filter override as key=value (repeatable)"),
-    connections: Optional[Path] = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
+    connections: Path | None = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
     rows: int = typer.Option(5, "--rows", "-n", help="Preview rows per dataset in terminal output"),
     as_json: bool = typer.Option(False, "--json", help="Emit structured JSON for coding agents & CI"),
 ) -> None:
@@ -1051,6 +1060,7 @@ def cmd_run(
             param_values[key] = val
 
     from loguru import logger
+
     from dot_apps.connectors import close_sql_pools
     from dot_apps.python_runner import shutdown_python_pool
     from dot_apps.runtime import AppRuntimeEngine
@@ -1117,24 +1127,18 @@ def cmd_run(
                 except KeyError as exc:
                     msg = exc.args[0] if exc.args else str(exc)
                     typer.echo(f"ERROR: {msg}", err=True)
-                    raise typer.Exit(code=1)
+                    raise typer.Exit(code=1) from exc
             else:
                 for ev in engine.stream_app_runtime(app_id, param_values=param_values, refresh=True, loaded=loaded):
                     if ev["type"] == "dataset":
                         datasets[ev["query_name"]] = ev["dataset"]
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 engine.malloy_engine.stop()
-            except Exception:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 shutdown_python_pool()
-            except Exception:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 close_sql_pools()
-            except Exception:
-                pass
 
     failed = [name for name, ds in datasets.items() if ds.get("status") == "failed"]
     if as_json:
@@ -1173,7 +1177,7 @@ def cmd_run(
             if ds.get("message"):
                 typer.echo(f"  message: {ds['message']}")
             if ds.get("stdout"):
-                typer.echo(f"  stdout:\n    " + "\n    ".join(str(ds["stdout"]).strip().splitlines()))
+                typer.echo("  stdout:\n    " + "\n    ".join(str(ds["stdout"]).strip().splitlines()))
             if status == "failed":
                 typer.echo(f"  error: {ds.get('error')}", err=True)
             elif rows > 0 and ds.get("rows"):
@@ -1215,13 +1219,15 @@ def cmd_lock_status(
             diag = inspect_lock_entry(entry.path.name, lock, lock_err, q, doc.config.params)
             if diag.severity != "ok":
                 has_issues = True
-            report.append({
-                "app": entry.rel_path,
-                "query": q.name,
-                "status": diag.status,
-                "severity": diag.severity,
-                "message": diag.message,
-            })
+            report.append(
+                {
+                    "app": entry.rel_path,
+                    "query": q.name,
+                    "status": diag.status,
+                    "severity": diag.severity,
+                    "message": diag.message,
+                }
+            )
 
     if as_json:
         typer.echo(json.dumps({"ok": not has_issues, "entries": report}, indent=2))
@@ -1284,7 +1290,7 @@ def cmd_lock_bless(
 def cmd_lock_eject(
     app_file: Path = typer.Argument(..., help="Path to a locked .app file to convert to literal SQL/Malloy"),
     remove_lock: bool = typer.Option(False, "--remove-lock", help="Delete the sibling .app.lock file after ejecting"),
-    connections: Optional[Path] = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
+    connections: Path | None = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
 ) -> None:
     """Convert a Dot Cloud locked NL `.app` file into a standalone literal `raw-sql` / `malloy` app."""
     if not app_file.is_file() or app_file.suffix != ".app":
@@ -1314,7 +1320,7 @@ def cmd_lock_eject(
         new_src, ejected = eject_locked_queries_to_source(src, lock, registry=registry)
     except ValueError as exc:
         typer.echo(f"ERROR: {exc}", err=True)
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=1) from exc
     if not ejected:
         if remove_lock:
             orig_doc, _ = parse_dot_html(src)
@@ -1343,9 +1349,7 @@ def cmd_lock_eject(
         raise
     if remove_lock:
         reparsed_doc, _ = parse_dot_html(new_src)
-        remaining_locked = [
-            q.name for q in reparsed_doc.queries if q.kind in {"sql_request", "dbt_sl_request"}
-        ]
+        remaining_locked = [q.name for q in reparsed_doc.queries if q.kind in {"sql_request", "dbt_sl_request"}]
         if remaining_locked:
             typer.echo(
                 f"Ejected {len(ejected)} locked query(s) ({', '.join(ejected)}) into literal SQL/Malloy in {app_file.name}."
@@ -1357,7 +1361,9 @@ def cmd_lock_eject(
             )
             raise typer.Exit(code=1)
         lock_path_for(app_file).unlink(missing_ok=True)
-    typer.echo(f"Ejected {len(ejected)} locked query(s) ({', '.join(ejected)}) into literal SQL/Malloy in {app_file.name}.")
+    typer.echo(
+        f"Ejected {len(ejected)} locked query(s) ({', '.join(ejected)}) into literal SQL/Malloy in {app_file.name}."
+    )
 
 
 _CI_WORKFLOW_YML = """name: Validate Dot Apps
@@ -1401,9 +1407,11 @@ def _workspace_root_for(root: Path) -> Path:
         return root
     cur = root.parent
     while True:
-        if (cur / "connections.yaml").is_file() or any(
-            (cur / d).is_dir() for d in ("malloy", "models", "data", "queries")
-        ) or (cur / ".git").exists():
+        if (
+            (cur / "connections.yaml").is_file()
+            or any((cur / d).is_dir() for d in ("malloy", "models", "data", "queries"))
+            or (cur / ".git").exists()
+        ):
             return cur
         if cur.parent == cur:
             break
@@ -1561,9 +1569,22 @@ def cmd_impact(
             if node.tag == "chart":
                 src_attr = node.attrs.get("source", "")
                 for attr in (
-                    "x", "y", "series", "size", "value", "col", "delta-col",
-                    "target", "path", "role", "facet", "lower", "upper",
-                    "tooltip-extra", "click-filter", "source",
+                    "x",
+                    "y",
+                    "series",
+                    "size",
+                    "value",
+                    "col",
+                    "delta-col",
+                    "target",
+                    "path",
+                    "role",
+                    "facet",
+                    "lower",
+                    "upper",
+                    "tooltip-extra",
+                    "click-filter",
+                    "source",
                 ):
                     raw_val = (node.attrs.get(attr) or "").strip()
                     if not raw_val:
@@ -1589,8 +1610,15 @@ def cmd_impact(
             elif node.tag == "kpi":
                 src_attr = node.attrs.get("source", "")
                 for attr in (
-                    "col", "delta-col", "target", "share-of",
-                    "spark-x", "spark-y", "spark-col", "spark-compare", "source",
+                    "col",
+                    "delta-col",
+                    "target",
+                    "share-of",
+                    "spark-x",
+                    "spark-y",
+                    "spark-col",
+                    "spark-compare",
+                    "source",
                 ):
                     raw_val = (node.attrs.get(attr) or "").strip()
                     if raw_val and raw_val.lower() == field_lower:
@@ -1706,10 +1734,10 @@ def cmd_impact(
     # 4. .malloy files in workspace
     malloy_files: list[Path] = []
     if root.is_dir():
-        malloy_files = [fp for fp in sorted(root.rglob("*.malloy")) if not _is_ignored(fp)]
+        malloy_files = [fp for fp in sorted(root.rglob("*.malloy")) if not _is_ignored(fp, root=root)]
     else:
         malloy_files = referenced_malloy + [
-            fp for fp in sorted(root.parent.glob("*.malloy")) if not _is_ignored(fp)
+            fp for fp in sorted(root.parent.glob("*.malloy")) if not _is_ignored(fp, root=root.parent)
         ]
 
     for mfp in malloy_files:
@@ -1730,9 +1758,7 @@ def cmd_impact(
                 )
         if m_matches:
             rel_m = (
-                resolved_m.relative_to(ws_root).as_posix()
-                if resolved_m.is_relative_to(ws_root)
-                else resolved_m.name
+                resolved_m.relative_to(ws_root).as_posix() if resolved_m.is_relative_to(ws_root) else resolved_m.name
             )
             grouped.append(
                 {
@@ -1800,16 +1826,12 @@ def cmd_search(
             if node.tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
                 text = node.text or " ".join(c.text or "" for c in node.children if c.text)
                 if text and needle in text.lower():
-                    matches.append(
-                        {"field": "heading", "line": node.start_line, "snippet": _make_snippet(text, term)}
-                    )
+                    matches.append({"field": "heading", "line": node.start_line, "snippet": _make_snippet(text, term)})
             elif node.tag == "md" and node.text:
                 for idx, line in enumerate(node.text.splitlines()):
                     if needle in line.lower():
                         ln = (node.start_line + idx) if node.start_line else None
-                        matches.append(
-                            {"field": "markdown", "line": ln, "snippet": _make_snippet(line, term)}
-                        )
+                        matches.append({"field": "markdown", "line": ln, "snippet": _make_snippet(line, term)})
             elif node.tag in {"chart", "kpi", "kpis", "data-table", "tab", "section"}:
                 for attr in ("title", "subtitle", "label", "description"):
                     val = node.attrs.get(attr)
@@ -1822,9 +1844,7 @@ def cmd_search(
                             }
                         )
             elif node.text and node.tag not in {"script", "style"} and needle in node.text.lower():
-                matches.append(
-                    {"field": "text", "line": node.start_line, "snippet": _make_snippet(node.text, term)}
-                )
+                matches.append({"field": "text", "line": node.start_line, "snippet": _make_snippet(node.text, term)})
 
         for q in doc.queries:
             if needle in q.name.lower():
@@ -1896,13 +1916,15 @@ def cmd_init(
         Path("."),
         help="Target directory to scaffold a starter workspace (or 'ci' to create the GitHub Actions validation workflow)",
     ),
-    target_dir: Optional[Path] = typer.Argument(
+    target_dir: Path | None = typer.Argument(
         None,
         help="Optional target directory when running `dot-app init ci [path]`",
     ),
     template: str = typer.Option("sql", "--template", "-t", help="Starter template: sql | malloy | python"),
     malloy: bool = typer.Option(False, "--malloy", help="Shortcut for --template malloy"),
-    with_skill: bool = typer.Option(False, "--with-skill", help="Also install .agents/skills/dot-app/ for coding agents"),
+    with_skill: bool = typer.Option(
+        False, "--with-skill", help="Also install .agents/skills/dot-app/ for coding agents"
+    ),
     ci: bool = typer.Option(False, "--ci", help="Also create .github/workflows/dot-apps-validate.yml"),
     force: bool = typer.Option(False, "--force", help="Overwrite existing starter files"),
 ) -> None:
@@ -1935,11 +1957,7 @@ def cmd_init(
 
     files: dict[Path, str] = {
         target / "connections.yaml": (
-            "connections:\n"
-            "  duckdb:\n"
-            "    type: duckdb\n"
-            "    path: \":memory:\"\n"
-            "    default: true\n"
+            'connections:\n  duckdb:\n    type: duckdb\n    path: ":memory:"\n    default: true\n'
         ),
         target / "data" / "sample.csv": _STARTER_CSV,
         target / "01_overview.app": app_content,
@@ -1948,14 +1966,14 @@ def cmd_init(
         (target / "malloy").mkdir(exist_ok=True)
         files[target / "malloy" / "sample.malloy"] = _STARTER_MALLOY_MODEL
         files[target / "malloy" / "malloy-config.json"] = (
-            '{\n'
+            "{\n"
             '  "connections": {\n'
             '    "duckdb": {\n'
             '      "is": "duckdb",\n'
             '      "workingDirectory": "."\n'
-            '    }\n'
-            '  }\n'
-            '}\n'
+            "    }\n"
+            "  }\n"
+            "}\n"
         )
 
     created: list[str] = []
@@ -1995,13 +2013,15 @@ def cmd_migrate(
     path: Path = typer.Argument(..., help="Path to a .app file or directory of .app files"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview migration diff without writing files (default)"),
     write: bool = typer.Option(False, "--write", help="Apply migration changes and copy matched artifacts to disk"),
-    eject_lock: bool = typer.Option(False, "--eject-lock", help="Also eject sibling .app.lock queries into literal SQL/Malloy"),
-    artifacts_dir: Optional[Path] = typer.Option(
+    eject_lock: bool = typer.Option(
+        False, "--eject-lock", help="Also eject sibling .app.lock queries into literal SQL/Malloy"
+    ),
+    artifacts_dir: Path | None = typer.Option(
         None,
         "--artifacts-dir",
         help="Directory containing pre-rendered *.chart.json artifacts to copy into {app_stem}.assets/",
     ),
-    connections: Optional[Path] = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
+    connections: Path | None = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
     sample_live: bool = typer.Option(
         False,
         "--sample-live",
@@ -2016,6 +2036,7 @@ def cmd_migrate(
     do_write = bool(write and not dry_run)
 
     from loguru import logger
+
     from dot_apps.connectors import close_sql_pools
     from dot_apps.migrate import migrate_app_file
     from dot_apps.runtime.engine import discover_apps
@@ -2046,10 +2067,8 @@ def cmd_migrate(
             )
             results.append(res)
     finally:
-        try:
+        with contextlib.suppress(Exception):
             close_sql_pools()
-        except Exception:
-            pass
 
     total_val_errors = sum(len(r.validation_errors) for r in results)
 
@@ -2202,7 +2221,12 @@ def _plan_example_copy(examples_dir: Path, entry_path: Path, target_dir: Path) -
                         continue
                     for key in ("path", "config_file"):
                         raw_ref = cfg.get(key)
-                        if isinstance(raw_ref, str) and raw_ref and raw_ref != ":memory:" and not Path(raw_ref).is_absolute():
+                        if (
+                            isinstance(raw_ref, str)
+                            and raw_ref
+                            and raw_ref != ":memory:"
+                            and not Path(raw_ref).is_absolute()
+                        ):
                             _add_rel(Path(raw_ref))
         except Exception:
             pass
@@ -2284,13 +2308,14 @@ def _copy_example_with_deps(
 
 @cli.command("examples")
 def cmd_examples(
-    slug: Optional[str] = typer.Argument(None, help="Optional example slug or partial name to copy into --dir"),
+    slug: str | None = typer.Argument(None, help="Optional example slug or partial name to copy into --dir"),
     target: Path = typer.Option(Path("."), "--dir", "-d", help="Target directory when copying a showcase example"),
     force: bool = typer.Option(False, "--force", help="Overwrite existing differing files in the target directory"),
     as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON output"),
 ) -> None:
     """List all bundled showcase apps, or copy one (with its data/queries/scripts) into your workspace."""
     from difflib import get_close_matches
+
     from dot_apps.runtime.engine import discover_apps
 
     examples_dir = _resolve_bundled_examples()
@@ -2336,9 +2361,7 @@ def cmd_examples(
     matched = next((e for e in entries if e.app_id.lower() == query), None)
     if matched is None:
         substr_matches = [
-            e
-            for e in entries
-            if query in e.app_id.lower() or query in e.title.lower() or query in e.category.lower()
+            e for e in entries if query in e.app_id.lower() or query in e.title.lower() or query in e.category.lower()
         ]
         if len(substr_matches) == 1:
             matched = substr_matches[0]
@@ -2418,7 +2441,7 @@ def cmd_examples(
 @cli.command("doctor")
 def cmd_doctor(
     path: Path = typer.Argument(Path("."), help="Workspace directory to inspect"),
-    connections: Optional[Path] = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
+    connections: Path | None = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
     as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON report"),
 ) -> None:
     """Check Python, Node, Malloy engine, sandbox tools, and database connections."""
@@ -2473,7 +2496,9 @@ def cmd_doctor(
             f"{eng_dir}" if has_deps else f"{eng_dir} (run `npm install` inside packages/malloy-engine)",
         )
     else:
-        _record("malloy-engine", "warn", "bundled malloy-engine not found (set MALLOY_ENGINE_URL to use external service)")
+        _record(
+            "malloy-engine", "warn", "bundled malloy-engine not found (set MALLOY_ENGINE_URL to use external service)"
+        )
 
     # 4. Optional tools: bwrap, Playwright
     bwrap_bin = shutil.which("bwrap")
@@ -2483,7 +2508,7 @@ def cmd_doctor(
         bwrap_bin if bwrap_bin else "not installed (optional; Linux-only for --python-sandbox=bwrap)",
     )
     try:
-        import playwright  # noqa: F401
+        import playwright  # noqa: F401  # ty: ignore[import-not-found]
 
         _record("playwright", "ok", "installed (PDF export available)")
     except ImportError:
@@ -2518,7 +2543,9 @@ def cmd_doctor(
                                 raw_cfg = cfg_file.read_text(encoding="utf-8")
                                 json.loads(raw_cfg)
                                 env_vars = sorted(set(_MALLOY_ENV_SECRET_RE.findall(raw_cfg)))
-                                missing_vars = [v for v in env_vars if v not in (cfg.secrets or {}) and not os.environ.get(v)]
+                                missing_vars = [
+                                    v for v in env_vars if v not in (cfg.secrets or {}) and not os.environ.get(v)
+                                ]
                                 try:
                                     display_path = cfg_file.relative_to(registry.config_dir).as_posix()
                                 except ValueError:
@@ -2575,7 +2602,9 @@ def cmd_doctor(
                             _record(f"conn:{cname}", "ok", f"malloy ({cfg.model_dir or 'workspace'}, implicit DuckDB)")
                         continue
                     try:
-                        execute_sql(cfg, "SELECT 1 AS ok", registry, working_dir=base_dir, workspace_root=registry.config_dir)
+                        execute_sql(
+                            cfg, "SELECT 1 AS ok", registry, working_dir=base_dir, workspace_root=registry.config_dir
+                        )
                         _record(f"conn:{cname}", "ok", f"{cfg.type} connected")
                     except Exception as exc:
                         _record(f"conn:{cname}", "fail", registry.redact_secrets(str(exc), conn=cfg))

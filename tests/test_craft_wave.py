@@ -99,7 +99,8 @@ save_df(load_df("sql_q"))
         assert r2.json()["datasets"]["sql_q"]["served_from"] == "memo"
 
         r_clr = client.post("/api/cache/clear")
-        assert r_clr.status_code == 200 and r_clr.json()["ok"] is True
+        assert r_clr.status_code == 200
+        assert r_clr.json()["ok"] is True
 
         r3 = client.post("/api/apps/tele/runtime", json={"params": {}})
         assert r3.status_code == 200

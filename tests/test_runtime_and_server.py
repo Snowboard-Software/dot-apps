@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 
 from dot_apps.auth import AuthConfig
@@ -119,7 +117,9 @@ def test_duckdb_sql_and_filter_option_synthesis():
 
     # On-demand query should not run during initial stream, only via execute_named_query
     assert "region_detail" not in datasets
-    detail_ds, _ = engine.execute_named_query("02_sql_duckdb_analytics", "region_detail", param_values={"region": ["APAC"]})
+    detail_ds, _ = engine.execute_named_query(
+        "02_sql_duckdb_analytics", "region_detail", param_values={"region": ["APAC"]}
+    )
     assert detail_ds.status == "completed"
     assert all(r["region"] == "APAC" for r in detail_ds.rows)
 
@@ -219,7 +219,7 @@ def test_lockfile_replay_and_tamper_detection(tmp_path: Path):
   - name: q
     kind: sql_request
     compiled: "SELECT 1 AS x"
-    digest: "{compute_entry_digest('SELECT 2 AS x')}"
+    digest: "{compute_entry_digest("SELECT 2 AS x")}"
 """,
         encoding="utf-8",
     )
@@ -289,13 +289,10 @@ def test_sse_stream_state_store_and_asset_traversal(tmp_path: Path):
     # SSE stream emits dataset + done
     with client.stream("POST", "/api/apps/demo/runtime/stream", json={"params": {}}) as resp:
         assert resp.status_code == 200
-        events = [
-            json.loads(line[6:])
-            for line in resp.iter_lines()
-            if line.startswith("data: ")
-        ]
+        events = [json.loads(line[6:]) for line in resp.iter_lines() if line.startswith("data: ")]
     types = [e["type"] for e in events]
-    assert "dataset" in types and types[-1] == "done"
+    assert "dataset" in types
+    assert types[-1] == "done"
 
     # dot.store persistence
     assert client.post("/api/apps/demo/state", json={"key": "pinned", "value": ["a", "b"]}).status_code == 200

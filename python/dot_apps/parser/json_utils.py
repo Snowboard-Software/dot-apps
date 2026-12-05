@@ -10,9 +10,7 @@ from typing import Any
 
 def _is_pandas_na(value: Any) -> bool:
     cls_name = type(value).__name__
-    if cls_name in {"NaTType", "NAType"}:
-        return True
-    return False
+    return cls_name in {"NaTType", "NAType"}
 
 
 def to_jsonable(value: Any) -> Any:

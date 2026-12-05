@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import atexit
 import collections
+import contextlib
 import hashlib
 import json
 import os
@@ -36,11 +37,88 @@ from dot_apps.parser.json_utils import to_jsonable
 _MALLOY_ENV_SECRET_RE = re.compile(r'"env"\s*:\s*"([A-Za-z_][A-Za-z0-9_]*)"')
 _RESERVED_INPUT_RE = re.compile(r"(?:no viable alternative at input|mismatched input)\s+'([A-Za-z_][A-Za-z0-9_]*)'")
 _MALLOY_RESERVED_KEYWORDS = frozenset(
-    "all and as asc avg boolean by case cast compose condition count date day days desc distinct else end exclude "
-    "export extend false filter for from full has hour hours import in include inner internal is json last left like "
-    "max min minute minutes month months not now null number on or pick private public quarter quarters right second "
-    "seconds source sql string sum table then this timestamp timestamptz to true turtle ungrouped virtual week weeks "
-    "when with year years".split()
+    [
+        "all",
+        "and",
+        "as",
+        "asc",
+        "avg",
+        "boolean",
+        "by",
+        "case",
+        "cast",
+        "compose",
+        "condition",
+        "count",
+        "date",
+        "day",
+        "days",
+        "desc",
+        "distinct",
+        "else",
+        "end",
+        "exclude",
+        "export",
+        "extend",
+        "false",
+        "filter",
+        "for",
+        "from",
+        "full",
+        "has",
+        "hour",
+        "hours",
+        "import",
+        "in",
+        "include",
+        "inner",
+        "internal",
+        "is",
+        "json",
+        "last",
+        "left",
+        "like",
+        "max",
+        "min",
+        "minute",
+        "minutes",
+        "month",
+        "months",
+        "not",
+        "now",
+        "null",
+        "number",
+        "on",
+        "or",
+        "pick",
+        "private",
+        "public",
+        "quarter",
+        "quarters",
+        "right",
+        "second",
+        "seconds",
+        "source",
+        "sql",
+        "string",
+        "sum",
+        "table",
+        "then",
+        "this",
+        "timestamp",
+        "timestamptz",
+        "to",
+        "true",
+        "turtle",
+        "ungrouped",
+        "virtual",
+        "week",
+        "weeks",
+        "when",
+        "with",
+        "year",
+        "years",
+    ]
 )
 
 
@@ -79,10 +157,8 @@ def _drain_stream(stream: Any, ring: collections.deque[str], *, is_stderr: bool)
     except Exception:
         pass
     finally:
-        try:
+        with contextlib.suppress(Exception):
             stream.close()
-        except Exception:
-            pass
 
 
 class MalloyEngineManager:
@@ -114,9 +190,7 @@ class MalloyEngineManager:
 
             script = _locate_malloy_engine_script()
             if script is None:
-                raise RuntimeError(
-                    "malloy-engine not found. Set MALLOY_ENGINE_URL or install packages/malloy-engine."
-                )
+                raise RuntimeError("malloy-engine not found. Set MALLOY_ENGINE_URL or install packages/malloy-engine.")
             port = _find_free_port()
             env = {
                 **os.environ,
@@ -184,15 +258,11 @@ class MalloyEngineManager:
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 proc.kill()
-                try:
+                with contextlib.suppress(Exception):
                     proc.wait(timeout=1)
-                except Exception:
-                    pass
         if self._client is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self._client.close()
-            except Exception:
-                pass
             self._client = None
 
     def stop(self) -> None:
@@ -403,14 +473,6 @@ def synthesize_malloy_config_from_project(
     if reg is None:
         return None, None
 
-    warehouse_id = str(
-        proj.get("warehouse_connection_id")
-        or proj.get("connection_id")
-        or proj.get("default_connection")
-        or ""
-    ).strip()
-    proj_conn_name = str(proj.get("connection_name") or "").strip()
-
     sql_conns = [c for c in reg.connections.values() if (c.type or "").lower() != "malloy"]
     chosen: ConnectionConfig | None = None
     explicit_candidates: list[str] = []
@@ -512,7 +574,9 @@ def _collect_malloy_files(
                 found_candidate = candidate
                 found_base = search_resolved.parent.resolve()
         if found_candidate is not None and found_base is not None:
-            if (found_candidate.parent / "malloy-config.json").exists() or (found_candidate.parent / "project.json").exists():
+            if (found_candidate.parent / "malloy-config.json").exists() or (
+                found_candidate.parent / "project.json"
+            ).exists():
                 model_root = found_candidate.parent.resolve()
             elif found_candidate.is_relative_to(found_base):
                 model_root = found_base
@@ -525,9 +589,7 @@ def _collect_malloy_files(
                     f"Malloy model path '{model_path}' escapes the workspace root ({ws_resolved}). "
                     "Keep models inside the served directory or configure `model_dir` in connections.yaml."
                 )
-            raise FileNotFoundError(
-                f"Malloy model file '{model_path}' not found under {search_resolved}."
-            )
+            raise FileNotFoundError(f"Malloy model file '{model_path}' not found under {search_resolved}.")
     else:
         for base in roots:
             if (base / "index.malloy").exists():
@@ -541,7 +603,7 @@ def _collect_malloy_files(
                 break
         if entry_path is None:
             raise FileNotFoundError(
-                f"No Malloy model specified (add `model=\"path/to/model.malloy\"` or `<meta name=\"model\">`) "
+                f'No Malloy model specified (add `model="path/to/model.malloy"` or `<meta name="model">`) '
                 f"and no .malloy files found under {search_resolved}."
             )
 
@@ -725,7 +787,6 @@ def execute_malloy(
         dict_rows.append(rec)
 
     columns = [
-        ColumnDef(name=c, type=_malloy_type_to_col_type(field_types.get(c), sample_values.get(c)))
-        for c in col_order
+        ColumnDef(name=c, type=_malloy_type_to_col_type(field_types.get(c), sample_values.get(c))) for c in col_order
     ]
     return columns, dict_rows, len(dict_rows), truncated, warehouse_sql

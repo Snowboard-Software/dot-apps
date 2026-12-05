@@ -14,23 +14,26 @@ adapter.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import re
 import uuid
 from bisect import bisect_right
 from collections import OrderedDict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-import sqlglot
 import json5
+import sqlglot
 from loguru import logger
 from sqlglot import exp as _exp
 from sqlglot.errors import ErrorLevel
 from sqlglot.tokens import Token, TokenType
 
+from dot_apps.params.adapters._native import coerce_toggle
 from dot_apps.params.looker_syntax import (
     check_parenthesis_balance,
     delimited_value_body,
@@ -40,7 +43,6 @@ from dot_apps.params.looker_syntax import (
     is_looker_field_reference,
     parse_explore_arguments,
 )
-from dot_apps.params.adapters._native import coerce_toggle
 from dot_apps.params.model import (
     CanonicalParam,
     ParamResolutionError,
@@ -422,9 +424,13 @@ def normalize_tree_value(value: Any) -> list[list[Any]] | None:
         except ValueError:
             return None
         # A link holding one path reads back as that path itself: ["Food"].
-        if isinstance(value, list) and value and all(_tree_scalar(v) for v in value):
-            if not any(isinstance(v, str) and v.lstrip().startswith("[") for v in value):
-                value = [value]
+        if (
+            isinstance(value, list)
+            and value
+            and all(_tree_scalar(v) for v in value)
+            and not any(isinstance(v, str) and v.lstrip().startswith("[") for v in value)
+        ):
+            value = [value]
     if not isinstance(value, (list, tuple)) or len(value) > _TREE_MAX_PATHS:
         return None
     paths: set[tuple[Any, ...]] = set()
@@ -454,7 +460,7 @@ def _is_enforced_param_def(pdef: Any) -> bool:
 
 def _normalize_param_values(
     param_values: dict[str, Any],
-    param_defs: dict[str, CanonicalParam] | None = None,
+    param_defs: Mapping[str, CanonicalParam] | None = None,
     *,
     allow_unset_enforced: bool = False,
 ) -> dict[str, Any]:
@@ -505,7 +511,7 @@ _ISO_DATE_LITERAL_RE = re.compile(r"^\d{4}-\d{2}-\d{2}([ T].*)?$")
 
 def _resolve_relative_dates(
     param_values: dict[str, Any],
-    param_defs: dict[str, CanonicalParam],
+    param_defs: Mapping[str, CanonicalParam],
     connector_type: str,
 ) -> dict[str, Any]:
     """Replace relative_date string values with _RawSQL expressions.
@@ -553,7 +559,7 @@ def _exclusive_end(end: Any) -> str:
 _RANGE_EXPANDING_TYPES = (ParamType.DATE_RANGE.value, ParamType.RELATIVE_DATE.value)
 
 
-def _expand_date_range_defs(param_defs: dict[str, CanonicalParam]) -> dict[str, CanonicalParam]:
+def _expand_date_range_defs(param_defs: Mapping[str, CanonicalParam]) -> dict[str, CanonicalParam]:
     """Add the `$name_end` DATE definition for every range-expanding param.
 
     Value-independent — this is the compile-side half of the expansion, so the
@@ -568,7 +574,7 @@ def _expand_date_range_defs(param_defs: dict[str, CanonicalParam]) -> dict[str, 
 
 def _expand_date_range_values(
     param_values: dict[str, Any],
-    param_defs: dict[str, CanonicalParam],
+    param_defs: Mapping[str, CanonicalParam],
 ) -> dict[str, Any]:
     """Expand date_range values into separate start/end tokens.
 
@@ -722,7 +728,7 @@ class CompiledTemplate:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "CompiledTemplate":
+    def from_dict(cls, data: dict[str, Any]) -> CompiledTemplate:
         return cls(
             segments=[
                 segment
@@ -891,9 +897,7 @@ class _Renderer:
         if pdef.options is not None:
             allowed = [opt.get("value") if isinstance(opt, dict) else opt for opt in pdef.options]
             if value_str not in allowed:
-                raise ParamResolutionError(
-                    f"$[{name}] value {value_str!r} is not a declared identifier option."
-                )
+                raise ParamResolutionError(f"$[{name}] value {value_str!r} is not a declared identifier option.")
         if not is_valid_identifier(value_str):
             raise ParamResolutionError(f"$[{name}] value {value_str!r} is not a safe schema-qualified identifier.")
         return _quote_identifier(value_str, self.dialect)
@@ -1023,9 +1027,10 @@ def _in_string_or_comment(tokens: list[Token], pos: int) -> bool:
 _LEADING_TRIVIA_RE = re.compile(r"(?:\s|--[^\n]*\n|/\*.*?\*/)*", re.DOTALL)
 
 
-def _parse_statements(sql: str, dialect: str) -> tuple[list[_exp.Expression], str, str] | None:
+def _parse_statements(sql: str, dialect: str) -> tuple[list[_exp.Expr], str, str] | None:
     prefixes = [""]
-    after_trivia = sql[_LEADING_TRIVIA_RE.match(sql).end() :]  # type: ignore[union-attr]
+    trivia_match = _LEADING_TRIVIA_RE.match(sql)
+    after_trivia = sql[trivia_match.end() :] if trivia_match is not None else sql
     if re.match(r"WHERE\b", after_trivia, re.IGNORECASE):
         prefixes.append("SELECT 1 ")  # bare WHERE-clause templates (comment-led too)
     # Dialect-mismatched SQL (backticks declared as postgres) usually parses as
@@ -1111,7 +1116,7 @@ def _is_identifier_like(lhs: _exp.Expression, tokens: list[Token], ti: int, body
 # is an array-transparent wrapper and the walk terminates at a list consumer.
 
 
-def _is_transparent(parent: _exp.Expression, current: _exp.Expression, node: _exp.Column, multi: bool) -> bool:
+def _is_transparent(parent: _exp.Expr, current: _exp.Expr, node: _exp.Column, multi: bool) -> bool:
     if isinstance(parent, _exp.Paren):
         return current is parent.this
     if isinstance(parent, _exp.Array):
@@ -1142,11 +1147,9 @@ def _is_transparent(parent: _exp.Expression, current: _exp.Expression, node: _ex
     return False
 
 
-def _walk_wrappers(
-    node: _exp.Column, multi: bool
-) -> tuple[_exp.Expression | None, _exp.Expression, list[_exp.Expression]]:
-    current: _exp.Expression = node
-    wrappers: list[_exp.Expression] = []
+def _walk_wrappers(node: _exp.Column, multi: bool) -> tuple[_exp.Expr | None, _exp.Expr, list[_exp.Expr]]:
+    current: _exp.Expr = node
+    wrappers: list[_exp.Expr] = []
     while current.parent is not None and _is_transparent(current.parent, current, node, multi):
         wrappers.append(current.parent)
         current = current.parent
@@ -1161,9 +1164,9 @@ _ANONYMOUS_QUANTIFIERS = frozenset({"any", "all"})
 
 
 def _consumer_kind(
-    parent: _exp.Expression | None,
-    current: _exp.Expression,
-    wrappers: list[_exp.Expression],
+    parent: _exp.Expr | None,
+    current: _exp.Expr,
+    wrappers: list[_exp.Expr],
     multi: bool,
 ) -> str | None:
     if parent is None:
@@ -1497,7 +1500,7 @@ def _compile_ast(
     spans: list[tuple[int, int]] = []
     length = 0
     cursor = 0
-    for (m, _mtype), sentinel in zip(markers, sentinels):
+    for (m, _mtype), sentinel in zip(markers, sentinels, strict=True):
         lead = sql[cursor : m.start()]
         pieces.append(lead)
         length += len(lead)
@@ -1664,7 +1667,7 @@ _COMPILE_CACHE: OrderedDict[tuple, CompiledTemplate] = OrderedDict()
 _COMPILE_CACHE_MAX = 512
 
 
-def _defs_fingerprint(param_defs: dict[str, CanonicalParam]) -> tuple:
+def _defs_fingerprint(param_defs: Mapping[str, CanonicalParam]) -> tuple:
     # A tree renders its predicate from `levels`, so they are part of what a compile means.
     return tuple(
         sorted((name, pdef.type, repr(pdef.default), tuple(pdef.levels or ())) for name, pdef in param_defs.items())
@@ -1673,7 +1676,7 @@ def _defs_fingerprint(param_defs: dict[str, CanonicalParam]) -> tuple:
 
 def compile_template(
     sql: str,
-    param_defs: dict[str, CanonicalParam],
+    param_defs: Mapping[str, CanonicalParam],
     connector_type: str = "postgres",
 ) -> CompiledTemplate:
     """Compile a template into its IR: classification, spans, diagnostics.
@@ -1684,10 +1687,8 @@ def compile_template(
     key = (sql, connector_type, _defs_fingerprint(param_defs))
     cached = _COMPILE_CACHE.get(key)
     if cached is not None:
-        try:
+        with contextlib.suppress(KeyError):  # evicted by another thread between get and touch
             _COMPILE_CACHE.move_to_end(key)
-        except KeyError:  # evicted by another thread between get and touch
-            pass
         return cached
 
     json_match = _JSON_MARKER_RE.search(sql)
@@ -1765,7 +1766,7 @@ def render_compiled(
 def rewrite_params(
     sql: str,
     param_values: dict[str, Any],
-    param_defs: dict[str, CanonicalParam],
+    param_defs: Mapping[str, CanonicalParam],
     connector_type: str = "postgres",
     *,
     allow_unset_enforced: bool = False,
@@ -1799,7 +1800,7 @@ _CANONICAL_IN_RE = re.compile(r"(?is)^(?:NOT\s+)?IN\s*\(?\s*\$[a-zA-Z_][a-zA-Z0-
 
 def migrate_template_bindings(
     sql: str,
-    param_defs: dict[str, CanonicalParam],
+    param_defs: Mapping[str, CanonicalParam],
     connector_type: str = "postgres",
 ) -> str | None:
     """Rewrite exotic membership bindings to the canonical `IN $p` form.
@@ -1863,10 +1864,7 @@ def _escape_literal(value: Any, dialect: str = "postgres") -> str:
     safe = str(value)
     if dialect in _BACKSLASH_ESCAPE_DIALECTS:
         safe = safe.replace("\\", "\\\\")
-    if dialect in _QUOTE_BACKSLASH_DIALECTS:
-        safe = safe.replace("'", "\\'")  # `''` is a syntax error in these grammars
-    else:
-        safe = safe.replace("'", "''")
+    safe = safe.replace("'", "\\'") if dialect in _QUOTE_BACKSLASH_DIALECTS else safe.replace("'", "''")
     return f"'{safe}'"
 
 
@@ -1902,7 +1900,7 @@ def _coerce_value(value: Any, pdef: CanonicalParam | None) -> Any:
     return value
 
 
-def get_default_param_values(param_defs: dict[str, CanonicalParam]) -> dict[str, Any]:
+def get_default_param_values(param_defs: Mapping[str, CanonicalParam]) -> dict[str, Any]:
     """Build initial param values from defaults."""
     defaults: dict[str, Any] = {}
     for name, pdef in param_defs.items():
@@ -1961,7 +1959,7 @@ def _toggle_off_value(pdef: CanonicalParam) -> bool | None:
 
 
 def resolve_param_values(
-    param_defs: dict[str, CanonicalParam],
+    param_defs: Mapping[str, CanonicalParam],
     param_values: dict[str, Any] | None,
 ) -> dict[str, Any]:
     """Merge client-supplied values over defaults, dropping stale-shaped ones.
@@ -2002,17 +2000,17 @@ def resolve_param_values(
 
 
 __all__ = [
-    "rewrite_params",
-    "compile_template",
-    "render_compiled",
-    "migrate_template_bindings",
+    "_DIALECT_MAP",
     "CompiledTemplate",
+    "ParamResolutionError",
     "TemplateDiagnostic",
+    "compile_template",
     "get_default_param_values",
-    "resolve_param_values",
-    "value_binds_to_type",
+    "migrate_template_bindings",
     "normalize_tree_value",
     "referenced_param_names",
-    "ParamResolutionError",
-    "_DIALECT_MAP",
+    "render_compiled",
+    "resolve_param_values",
+    "rewrite_params",
+    "value_binds_to_type",
 ]

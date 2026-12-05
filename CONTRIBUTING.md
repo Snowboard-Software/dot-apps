@@ -38,16 +38,15 @@ cd dot-apps
 ### 2. Set up Python runtime & CLI
 
 ```bash
-uv venv
-uv pip install -e ".[dev]"
+uv sync --extra dev
 ```
 
-Activate the virtual environment (`source .venv/bin/activate` on macOS/Linux) or prefix commands with `.venv/bin/`.
+This creates `.venv/`, installs `dot-apps` in editable mode along with `pytest`, `pytest-cov`, `ruff`, and Astral `ty`. Prefix commands with `uv run` (or activate `.venv/bin/activate`).
 
 Optional warehouse/auth extras for connector work:
 
 ```bash
-uv pip install -e ".[dev,postgres,bigquery,snowflake,clickhouse,oidc]"
+uv sync --extra dev --extra postgres --extra bigquery --extra snowflake --extra clickhouse --extra oidc
 ```
 
 ### 3. Set up the Malloy engine
@@ -107,26 +106,41 @@ bunx vite build
 
 ---
 
-## Running Tests & Workspace Checks
+## Running Checks, Linting, Typechecking & Tests
 
-Run all three test suites and example validations before opening a pull request:
+Run the full quality gate in one command before opening a pull request:
 
 ```bash
-# 1. Python runtime, parser, connectors, auth, and CLI tests
-pytest
+make check
+```
 
-# 2. Malloy semantic-layer engine tests
+Or run individual checks directly:
+
+```bash
+# 1. Lint & formatting (Ruff)
+uv run ruff check python tests
+uv run ruff format --check python tests
+
+# 2. Static typechecking (Astral ty)
+uv run ty check python/dot_apps tests
+
+# 3. Python runtime, parser, connectors, auth, and CLI tests
+uv run pytest
+
+# 4. Malloy semantic-layer engine tests
 (cd packages/malloy-engine && npm test)
 
-# 3. Vue 3 component & viewer shell unit tests
+# 5. Vue 3 component & viewer shell unit tests
 (cd packages/components && bun run test:unit)
 
-# 4. Validate all example .app files (parser, SQL EXPLAIN, Malloy compile, Python AST)
-dot-app validate ./examples
+# 6. Validate and execute all example .app files (parser, SQL EXPLAIN, Malloy compile, Python AST & execution)
+uv run dot-app validate --execute ./examples
 
-# 5. Verify workspace & toolchain health
-dot-app doctor ./examples
+# 7. Verify workspace & toolchain health
+uv run dot-app doctor ./examples
 ```
+
+To auto-format and auto-fix safe lint issues locally, run `make format`.
 
 ---
 
@@ -135,10 +149,9 @@ dot-app doctor ./examples
 Before requesting review, please make sure:
 
 - [ ] Your branch is up to date with `main` and focused on a single concern.
-- [ ] All test suites pass (`pytest`, `packages/malloy-engine` `npm test`, `packages/components` `bun run test:unit`).
-- [ ] `dot-app validate ./examples` and `dot-app doctor ./examples` succeed cleanly.
+- [ ] `make check` passes (`uv lock --check`, `ruff`, `ty`, `pytest`, `packages/malloy-engine` `npm test`, `packages/components` `bun run test:unit`, `dot-app doctor ./examples`, `dot-app validate --execute ./examples`).
 - [ ] New behavior includes unit/integration tests and updated documentation (`README.md` or `CHANGELOG.md` if user-facing).
-- [ ] If you modified `packages/components`, you verified `bun run build` and `bun run build:lib` succeed without errors.
+- [ ] If you modified `packages/components`, you verified `bun run build`, `bun run build:static`, and `bun run build:lib` succeed without errors.
 - [ ] Security-sensitive changes (Python sandbox, auth/RLS headers, SQL/Malloy connectors, uploads) preserve the boundaries documented in [SECURITY.md](SECURITY.md).
 
 ---

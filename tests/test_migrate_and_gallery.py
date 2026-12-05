@@ -161,8 +161,10 @@ def test_gallery_api_metadata_across_all_six_examples(tmp_path: Path) -> None:
             # Enriched gallery fields
             assert item["category"] == expected_cat
             assert len(item["description"]) >= 20
-            assert isinstance(item["theme_color"], str) and item["theme_color"].startswith("#")
-            assert isinstance(item["query_kinds"], list) and len(item["query_kinds"]) >= 1
+            assert isinstance(item["theme_color"], str)
+            assert item["theme_color"].startswith("#")
+            assert isinstance(item["query_kinds"], list)
+            assert len(item["query_kinds"]) >= 1
             assert item["query_count"] >= 1
             assert item["chart_count"] >= 1
 
@@ -230,7 +232,8 @@ def test_validate_execute_all_six_examples_zero_errors(tmp_path: Path) -> None:
     try:
         ds, _arts = engine.execute_named_query("06_launch_control_slideshow", "record_signoff")
         assert ds.status == "completed"
-        assert ds.message and "Session sign-off preview recorded" in ds.message
+        assert ds.message
+        assert "Session sign-off preview recorded" in ds.message
     finally:
         engine.malloy_engine.stop()
 
@@ -415,4 +418,6 @@ def test_llms_txt_present_and_complete() -> None:
     assert "dot-app migrate" in text
     assert "dot-app examples" in text
     assert "skills/dot-app/SKILL.md" in text
-    assert "raw-sql" in text and "malloy" in text and "python" in text
+    assert "raw-sql" in text
+    assert "malloy" in text
+    assert "python" in text

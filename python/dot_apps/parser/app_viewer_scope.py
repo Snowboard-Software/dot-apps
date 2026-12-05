@@ -27,11 +27,10 @@ cannot override a viewer-bound filter (or any filter marked ``locked="true"`` or
 from __future__ import annotations
 
 import re
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, Iterator, Mapping
-
-from loguru import logger
+from typing import Any
 
 
 class ViewerScopeError(PermissionError):
@@ -55,7 +54,7 @@ _NO_VIEWER_IDENTITY: ContextVar[bool] = ContextVar("dot_app_render_lacks_viewer"
 
 
 @contextmanager
-def viewer_identity_absent(absent: bool = True) -> Iterator[None]:
+def viewer_identity_absent(absent: bool = True) -> Generator[None]:
     """Mark the enclosed App execution as running under a substitute identity.
 
     Set by the public/embed runtime, whose queries run as the App owner rather
@@ -158,9 +157,7 @@ def is_enforced_param(param: Any) -> bool:
     if _param_field(param, "enforced"):
         return True
     filterable = _param_field(param, "filterable")
-    if filterable is False:
-        return True
-    return False
+    return filterable is False
 
 
 def resolve_viewer_defaults(
@@ -237,7 +234,7 @@ def document_with_viewer_defaults(document: Any, org_id: str, user: dict | None)
     """
     config = getattr(document, "config", None)
     params = getattr(config, "params", None) if config is not None else None
-    if not source_viewer_tokens(params):
+    if config is None or not source_viewer_tokens(params):
         return document
     resolved = resolve_viewer_defaults(params, org_id, user)
     return document.model_copy(update={"config": config.model_copy(update={"params": resolved})})
@@ -249,9 +246,9 @@ __all__ = [
     "VIEWER_DEFAULT_TYPES",
     "VIEWER_TOKEN_RE",
     "ViewerScopeError",
+    "document_with_viewer_defaults",
     "is_enforced_param",
     "looks_like_viewer_token",
-    "document_with_viewer_defaults",
     "params_without_viewer_defaults",
     "render_lacks_viewer_identity",
     "resolve_viewer_defaults",

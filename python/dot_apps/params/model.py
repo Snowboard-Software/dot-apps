@@ -11,13 +11,13 @@ See docs/dot-app-builder-architecture.md and plan
 from __future__ import annotations
 
 import re
-from enum import Enum
-from typing import Any, Optional
+from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 
-class ParamType(str, Enum):
+class ParamType(StrEnum):
     """The 12 canonical param types.
 
     Value-bearing: select, multi_select, searchable_multi_select, text,
@@ -101,34 +101,34 @@ class CanonicalParam(BaseModel):
     # `request_dataframe`), callers may include the name here. When params
     # are the values of a `dict[str, CanonicalParam]` (e.g. in `DotConfig`),
     # the name is the outer key and this field is usually None.
-    name: Optional[str] = None
+    name: str | None = None
     type: str = "text"
     default: Any = None
-    label: Optional[str] = None
-    description: Optional[str] = None
+    label: str | None = None
+    description: str | None = None
     required: bool = False
     filterable: bool = True
 
     # Option sources (mutually exclusive). `options` is list of raw option
     # values (typically str). Future: richer `{value, label}` objects — we
     # keep the list element type permissive (`Any`) so that's additive.
-    options: Optional[list[Any]] = None
-    options_from: Optional[str] = None  # query name that provides options
+    options: list[Any] | None = None
+    options_from: str | None = None  # query name that provides options
 
     # Number-specific
-    min: Optional[float] = None
-    max: Optional[float] = None
-    step: Optional[float] = None
+    min: float | None = None
+    max: float | None = None
+    step: float | None = None
 
     # UI-only (kept from legacy `DotParam`)
-    placeholder: Optional[str] = None
+    placeholder: str | None = None
 
     # Forward-looking; parser preserves but runtime doesn't act on it yet
-    cascade_from: Optional[str] = None
+    cascade_from: str | None = None
 
     # Tree-only: the hierarchy's columns, outermost first. A selected path
     # ["Food", "Chips"] reads `LEVEL1 = 'Food' AND LEVEL2 = 'Chips'`.
-    levels: Optional[list[str]] = None
+    levels: list[str] | None = None
 
     @field_validator("type", mode="before")
     @classmethod
@@ -141,7 +141,7 @@ class CanonicalParam(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def _validate_consistency(self) -> "CanonicalParam":
+    def _validate_consistency(self) -> CanonicalParam:
         if self.options is not None and self.options_from is not None:
             raise ValueError("options and options_from are mutually exclusive on a param.")
         if self.required and self.default is None:
@@ -182,8 +182,8 @@ def coerce_param_dict(raw: dict[str, Any]) -> CanonicalParam:
 
 __all__ = [
     "CanonicalParam",
-    "ParamType",
     "ParamResolutionError",
+    "ParamType",
     "coerce_param_dict",
     "is_valid_identifier",
 ]

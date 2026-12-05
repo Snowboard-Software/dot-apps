@@ -415,7 +415,7 @@ def test_r3_05_migration_chart_artifact_validation_binding_and_containment(tmp_p
     mig_a = migrate_app_file(app_a, write=True, validate=True)
     assert mig_a.written is True
     assert (assets_a / "chart-panel.chart.json").is_file()
-    assert 'request=' not in app_a.read_text(encoding="utf-8")
+    assert "request=" not in app_a.read_text(encoding="utf-8")
     assert mig_a.validation_errors == []
 
     engine_a = AppRuntimeEngine(app_a, dev_mode=True)
@@ -485,7 +485,7 @@ def test_r3_05_migration_chart_artifact_validation_binding_and_containment(tmp_p
 def test_r3_06_prose_request_apostrophes_and_same_line_sql_comments(tmp_path: Path):
     # Two request queries on ONE line with apostrophes
     prose_src = (
-        '<!doctype html><html><head><title>Prose</title>'
+        "<!doctype html><html><head><title>Prose</title>"
         '<query name="a" type="sql" lead-table="orders">Today\'s sales</query>'
         '<query name="b" type="sql" lead-table="orders">Yesterday\'s sales</query>'
         '<query name="c" type="malloy" lead-table="orders">Customer\'s churn</query>'
@@ -505,7 +505,7 @@ def test_r3_06_prose_request_apostrophes_and_same_line_sql_comments(tmp_path: Pa
 
     # Literal SQL query ending with a same-line `-- reporting note` before `</query>`
     comment_src = (
-        '<!doctype html><html><head><title>Comment</title>'
+        "<!doctype html><html><head><title>Comment</title>"
         '<query name="q1" type="raw-sql" connection="duckdb">SELECT 1 AS n -- reporting note</query>'
         '<query name="q2" type="raw-sql" connection="duckdb">SELECT 2 AS n -- second note</query>'
         '</head><body><data-table source="q1"/></body></html>'
@@ -522,8 +522,10 @@ def test_r3_06_prose_request_apostrophes_and_same_line_sql_comments(tmp_path: Pa
     app_p.write_text(comment_src, encoding="utf-8")
     engine = AppRuntimeEngine(app_p, dev_mode=True)
     ds = {e["query_name"]: e["dataset"] for e in engine.stream_app_runtime("comment") if e["type"] == "dataset"}
-    assert ds["q1"]["status"] == "completed" and ds["q1"]["rows"] == [{"n": 1}]
-    assert ds["q2"]["status"] == "completed" and ds["q2"]["rows"] == [{"n": 2}]
+    assert ds["q1"]["status"] == "completed"
+    assert ds["q1"]["rows"] == [{"n": 1}]
+    assert ds["q2"]["status"] == "completed"
+    assert ds["q2"]["rows"] == [{"n": 2}]
 
 
 # ---------------------------------------------------------------------------
@@ -534,7 +536,10 @@ def test_r3_06_prose_request_apostrophes_and_same_line_sql_comments(tmp_path: Pa
 def test_r3_07_migration_read_only_sampling_and_statement_leading_guard(tmp_path: Path, monkeypatch):
     # Statement-leading keyword guard allows scalar `replace(...)` and CTEs, blocks mutations
     assert _sql_read_only_violation("SELECT replace('Q_4', '_', '') AS quarter") is None
-    assert _sql_read_only_violation("WITH cleaned AS (SELECT replace(q, '_', '') AS q FROM t) SELECT * FROM cleaned") is None
+    assert (
+        _sql_read_only_violation("WITH cleaned AS (SELECT replace(q, '_', '') AS q FROM t) SELECT * FROM cleaned")
+        is None
+    )
     assert _sql_read_only_violation("SELECT update_date, delete_flag FROM events") is None
     assert _sql_read_only_violation("WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d") is not None
     assert _sql_read_only_violation("REPLACE INTO t VALUES (1)") is not None
@@ -564,7 +569,7 @@ def test_r3_07_migration_read_only_sampling_and_statement_leading_guard(tmp_path
     rolled_back = {"count": 0}
 
     class _FakeCursor:
-        description = [("val", 23)]
+        description = (("val", 23),)
 
         def __enter__(self):
             return self
@@ -594,13 +599,14 @@ def test_r3_07_migration_read_only_sampling_and_statement_leading_guard(tmp_path
             rolled_back["count"] += 1
 
     fake_psycopg = types.ModuleType("psycopg")
-    fake_psycopg.connect = lambda *a, **kw: _FakePGConn()  # type: ignore[attr-defined]
+    fake_psycopg.__dict__["connect"] = lambda *a, **kw: _FakePGConn()
     monkeypatch.setitem(sys.modules, "psycopg", fake_psycopg)
 
     reg = ConnectionsRegistry(connections={}, config_dir=tmp_path, workspace_root=tmp_path)
     pg_cfg = ConnectionConfig(name="pg", type="postgres", dsn="postgresql://u:p@localhost/db")
     cols, rows, _, _ = execute_sql(pg_cfg, "SELECT 42 AS val", reg, read_only=True)
-    assert cols[0].name == "val" and rows == [{"val": 42}]
+    assert cols[0].name == "val"
+    assert rows == [{"val": 42}]
     assert executed_stmts[0] == "BEGIN TRANSACTION READ ONLY"
     assert executed_stmts[1] == "SET standard_conforming_strings = on"
     assert executed_stmts[2] == "SELECT 42 AS val"
@@ -644,13 +650,19 @@ def test_r3_08_cross_worker_sqlite_memo_invalidation(tmp_path: Path):
     worker_a.put(key2, ds_other, app_id="app2")
 
     # Warm Worker B's L1 in-memory cache for both apps
-    assert worker_b.get(key1, ttl_s=300).rows == [{"v": 1}]
-    assert worker_b.get(key2, ttl_s=300).rows == [{"v": 99}]
+    cached_1 = worker_b.get(key1, ttl_s=300)
+    assert cached_1 is not None
+    assert cached_1.rows == [{"v": 1}]
+    cached_2 = worker_b.get(key2, ttl_s=300)
+    assert cached_2 is not None
+    assert cached_2.rows == [{"v": 99}]
 
     # Worker A clears app1 -> Worker B MUST evict app1 from L1 and miss, while app2 remains cached
     worker_a.clear(app_id="app1")
     assert worker_b.get(key1, ttl_s=300) is None
-    assert worker_b.get(key2, ttl_s=300).rows == [{"v": 99}]
+    cached_2_after = worker_b.get(key2, ttl_s=300)
+    assert cached_2_after is not None
+    assert cached_2_after.rows == [{"v": 99}]
 
     # Worker A clears globally -> Worker B MUST also invalidate app2 from L1!
     worker_a.clear()

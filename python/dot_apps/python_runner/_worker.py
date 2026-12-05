@@ -24,7 +24,7 @@ import pyarrow  # noqa: F401
 with contextlib.suppress(Exception):
     import plotly.graph_objects  # noqa: F401
 
-import dot
+import dot  # ty: ignore[import-not-found]
 
 _MAX_TASKS_PER_WORKER = 200
 

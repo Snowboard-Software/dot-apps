@@ -67,8 +67,8 @@ from loguru import logger
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
-from dot_apps.parser.app_errors import CompileError
 from dot_apps.params.model import ParamType
+from dot_apps.parser.app_errors import CompileError
 
 _TEMPORAL = frozenset({ParamType.DATE.value, ParamType.DATE_RANGE.value, ParamType.RELATIVE_DATE.value})
 _RANGE = frozenset({ParamType.DATE_RANGE.value, ParamType.RELATIVE_DATE.value})
@@ -206,24 +206,24 @@ def _is_bucket_of(column: str, declared: str) -> bool:
     return [w for w in words if w not in ignored] == [w for w in _words(declared) if w not in ignored]
 
 
-def _unit_name(node: exp.Expression) -> str:
+def _unit_name(node: exp.Expr) -> str:
     unit = node.args.get("unit")
     text = unit.name if isinstance(unit, exp.Expression) else str(unit or "")
     return text.strip("'\"").lower()
 
 
-def _unit_is_day(node: exp.Expression) -> bool:
+def _unit_is_day(node: exp.Expr) -> bool:
     return _unit_name(node) == "day" and not node.args.get("zone")
 
 
-def _format_text(node: exp.Expression) -> str | None:
+def _format_text(node: exp.Expr) -> str | None:
     fmt = node.args.get("format")
     if fmt is None:
         return None
     return (fmt.name if isinstance(fmt, exp.Expression) else str(fmt)).strip("'\"")
 
 
-def _full_day_format(node: exp.Expression) -> bool:
+def _full_day_format(node: exp.Expr) -> bool:
     """No format, or one that reads year, month and day and no zone (sqlglot normalises
     every dialect's format to strftime: `TO_DATE(x, 'YYYYMMDD')` is `%Y%m%d`)."""
     text = _format_text(node)
@@ -231,17 +231,17 @@ def _full_day_format(node: exp.Expression) -> bool:
         return True
     has = set(re.findall(r"%([A-Za-z])", text))
     year = bool(has & {"Y", "y", "G"})
-    day = bool(has & {"d", "e"}) and bool(has & {"m", "b", "B"}) or "j" in has
+    day = (bool(has & {"d", "e"}) and bool(has & {"m", "b", "B"})) or "j" in has
     return year and day and not has & {"z", "Z"}
 
 
-def _ordered_day_format(node: exp.Expression) -> bool:
+def _ordered_day_format(node: exp.Expr) -> bool:
     """A format whose text sorts as its day does: year, month and day, zero-padded, in that order."""
     text = _format_text(node)
     return text is not None and re.match(r"^%Y[^%]*%m[^%]*%d(?:[^%]*%[HMSf])*[^%]*$", text) is not None
 
 
-def _keeps_the_day(node: exp.Expression) -> bool:
+def _keeps_the_day(node: exp.Expr) -> bool:
     """A wrapper on either side of a date comparison that keeps the day a value falls on."""
     if isinstance(node, exp.Paren):
         return True
@@ -268,7 +268,7 @@ def _keeps_the_day(node: exp.Expression) -> bool:
     return False
 
 
-def _value_side_keeps_the_day(node: exp.Expression) -> bool:
+def _value_side_keeps_the_day(node: exp.Expr) -> bool:
     # COALESCE($p, <fallback>) and CASE WHEN $p IS NULL THEN <fallback> ELSE $p END still
     # compare the picked bound when one is picked; formatting the bound as YYYYMMDD text
     # compares a column that stores days that way.
@@ -283,11 +283,11 @@ def _whole_period(months: int, days: int) -> bool:
     return not months and days != 0 and (days % 7 == 0 or abs(days) in (365, 366))
 
 
-def _shift_of(node: exp.Expression) -> tuple[int, int] | None:
+def _shift_of(node: exp.Expr) -> tuple[int, int] | None:
     """(months, days) when `node` moves its `this` by a fixed amount of time, else None.
     The amount is a literal, so a value that reaches `node` is the one it moves."""
 
-    def amount(value: exp.Expression | None) -> int | None:
+    def amount(value: exp.Expr | None) -> int | None:
         sign = 1
         while isinstance(value, (exp.Neg, exp.Paren)):
             sign = -sign if isinstance(value, exp.Neg) else sign
@@ -468,7 +468,7 @@ class _Occurrence:
     calendar: bool = False
 
 
-def _partner(sentinel: exp.Column) -> tuple[str, exp.Expression | None, exp.Expression | None, list[exp.Expression]]:
+def _partner(sentinel: exp.Column) -> tuple[str, exp.Expr | None, exp.Expr | None, list[exp.Expr]]:
     """(kind, comparison, the other side, the wrappers around the marker) for one marker.
 
     kind is "null_check", "projected", "mode_switch" (the marker decides a CASE branch),
@@ -476,8 +476,8 @@ def _partner(sentinel: exp.Column) -> tuple[str, exp.Expression | None, exp.Expr
     LIMIT $n, a VALUES row) or "compared". A CASE result, a scalar subquery and an
     IN subquery are wrappers on the way to the comparison, not the end of it.
     """
-    chain: list[exp.Expression] = []
-    current: exp.Expression = sentinel
+    chain: list[exp.Expr] = []
+    current: exp.Expr = sentinel
     parent = current.parent
     while parent is not None and not isinstance(parent, _PREDICATES):
         if isinstance(parent, (exp.If, exp.Case)):
@@ -489,9 +489,9 @@ def _partner(sentinel: exp.Column) -> tuple[str, exp.Expression | None, exp.Expr
         projection = parent if isinstance(parent, exp.Alias) else current
         select = projection.parent
         if isinstance(select, exp.Select) and any(e is projection for e in select.expressions):
-            if _is_scalar_subquery(select):
+            if _is_scalar_subquery(select) and select.parent is not None:
                 # `col >= (SELECT $p)`, `col IN (SELECT ... $p ...)`: the comparison is outside.
-                subquery: exp.Expression = select.parent
+                subquery: exp.Expr = select.parent
                 chain.extend(node for node in (parent, select, subquery) if all(node is not c for c in chain))
                 current, parent = subquery, subquery.parent
                 continue
@@ -526,7 +526,7 @@ def _is_scalar_subquery(select: exp.Select) -> bool:
     )
 
 
-def _generator_source(node: exp.Expression) -> exp.Expression | None:
+def _generator_source(node: exp.Expr) -> exp.Expr | None:
     """The FROM or JOIN source a marker sits in when that source is a function (a calendar
     such as `generate_series($p, $p_end)`, `UNNEST(GENERATE_DATE_ARRAY(...))`), else None."""
     source = node.find_ancestor(*_FROM_SOURCES)
@@ -539,7 +539,7 @@ def _generator_source(node: exp.Expression) -> exp.Expression | None:
     return source
 
 
-def _generator_names(source: exp.Expression) -> tuple[str, set[str]]:
+def _generator_names(source: exp.Expr) -> tuple[str, set[str]]:
     """(the generator's alias, the names its value goes by) in lower case."""
     alias = source.args.get("alias")
     name = (alias.name if isinstance(alias, exp.TableAlias) else source.alias_or_name or "").lower()
@@ -553,13 +553,13 @@ def _is_sentinel(column: exp.Column) -> bool:
     return column.name.lower().startswith(_SENTINEL_PREFIX)
 
 
-def _read_columns(body: exp.Expression) -> list[exp.Column]:
+def _read_columns(body: exp.Expr) -> list[exp.Column]:
     """The columns an expression's value is read from: not a window's PARTITION BY or
     ORDER BY, and not a CASE condition, which only picks which branch is read."""
     found = [c for c in body.find_all(exp.Column) if not _is_sentinel(c) and not isinstance(c.this, exp.Star)]
     read: list[exp.Column] = []
     for column in found:
-        node: exp.Expression = column
+        node: exp.Expr = column
         picked_only = False
         while node is not body and node.parent is not None:
             parent = node.parent
@@ -576,8 +576,8 @@ def _read_columns(body: exp.Expression) -> list[exp.Column]:
     return read or [c for c in found if not _within_window_spec(c, body)]
 
 
-def _within_window_spec(column: exp.Column, body: exp.Expression) -> bool:
-    node: exp.Expression = column
+def _within_window_spec(column: exp.Column, body: exp.Expr) -> bool:
+    node: exp.Expr = column
     while node is not body and node.parent is not None:
         if isinstance(node.parent, exp.Window) and node is not node.parent.this:
             return True
@@ -591,14 +591,21 @@ class _Read(NamedTuple):
     (that branch's own column for the field)."""
 
     name: str
-    wrappers: list[exp.Expression]
+    wrappers: list[exp.Expr]
     foreign: bool = False
+
+
+def _set_operation_scopes(scope: Scope) -> list[Scope]:
+    branches = getattr(scope, "set_operation_scopes", None)
+    if branches is None:
+        branches = getattr(scope, "union_scopes", ())
+    return list(branches)
 
 
 class _Resolver:
     """Traces a column to the base columns it reads, through CTEs, derived tables and UNIONs."""
 
-    def __init__(self, statements: list[exp.Expression], lead_table: str):
+    def __init__(self, statements: list[exp.Expr], lead_table: str):
         self.lead = _last_segment(lead_table) if lead_table else ""
         self.scope_of: dict[int, Scope] = {}
         for statement in statements:
@@ -624,7 +631,7 @@ class _Resolver:
             return [_Read(name, [])]
         return self._through(source, name, depth)
 
-    def source(self, scope: Scope | None, column: exp.Column) -> exp.Expression | Scope | None:
+    def source(self, scope: Scope | None, column: exp.Column) -> exp.Expr | Scope | None:
         """The FROM or JOIN source a column is read from, in its scope or an outer one."""
         qualifier = column.table
         while scope is not None:
@@ -650,7 +657,7 @@ class _Resolver:
             scope = scope.parent
         return None
 
-    def projection_reads(self, projection: exp.Expression, depth: int) -> list[_Read]:
+    def projection_reads(self, projection: exp.Expr, depth: int) -> list[_Read]:
         body = projection.this if isinstance(projection, exp.Alias) else projection
         out: list[_Read] = []
         for column in _read_columns(body):
@@ -664,7 +671,7 @@ class _Resolver:
         expression = scope.expression
         if isinstance(expression, exp.SetOperation):
             out: list[_Read] = []
-            for branch in scope.union_scopes:
+            for branch in _set_operation_scopes(scope):
                 foreign = self._reads_other_tables_only(branch)
                 out.extend(
                     _Read(read.name, read.wrappers, read.foreign or foreign)
@@ -674,7 +681,7 @@ class _Resolver:
         if not isinstance(expression, exp.Select):
             return [_Read(name, [])]
         wanted = name.lower()
-        stars: list[exp.Expression] = []
+        stars: list[exp.Expr] = []
         for projection in expression.expressions:
             if isinstance(projection, exp.Star) or (
                 isinstance(projection, exp.Column) and isinstance(projection.this, exp.Star)
@@ -687,7 +694,7 @@ class _Resolver:
             out.extend(self._through_star(scope, projection, name, depth))
         return out or [_Read(name, [])]
 
-    def _through_star(self, scope: Scope, projection: exp.Expression, name: str, depth: int) -> list[_Read]:
+    def _through_star(self, scope: Scope, projection: exp.Expr, name: str, depth: int) -> list[_Read]:
         """What `name` reads through `*` / `t.*`, with REPLACE, RENAME and EXCLUDE applied."""
         star = projection if isinstance(projection, exp.Star) else projection.this
         wanted = name.lower()
@@ -728,7 +735,7 @@ def _base_tables(scope: Scope, depth: int = 0) -> set[str]:
     if depth > 12:
         return tables
     if isinstance(scope.expression, exp.SetOperation):
-        for branch in scope.union_scopes:
+        for branch in _set_operation_scopes(scope):
             tables |= _base_tables(branch, depth + 1)
         return tables
     for _node, source in scope.selected_sources.values():
@@ -769,9 +776,9 @@ def _projects(scope: Scope, name: str) -> bool:
     return False
 
 
-def _wrappers_between(node: exp.Expression, top: exp.Expression) -> list[exp.Expression]:
+def _wrappers_between(node: exp.Expr, top: exp.Expr) -> list[exp.Expr]:
     """The expressions from `node`'s parent up to and including `top`."""
-    wrappers: list[exp.Expression] = []
+    wrappers: list[exp.Expr] = []
     current = node
     while current is not top and current.parent is not None:
         current = current.parent
@@ -779,7 +786,7 @@ def _wrappers_between(node: exp.Expression, top: exp.Expression) -> list[exp.Exp
     return wrappers if current is top else []
 
 
-def _clause_of(predicate: exp.Expression, sentinels: set[str]) -> int | None:
+def _clause_of(predicate: exp.Expr, sentinels: set[str]) -> int | None:
     """The conjunction a comparison is part of: the WHERE, ON, HAVING or WHEN it is ANDed into.
     None when it is ORed with anything but its own filter's null check, or negated."""
     node = predicate
@@ -807,7 +814,7 @@ def _clause_of(predicate: exp.Expression, sentinels: set[str]) -> int | None:
     return id(node)
 
 
-def _grouped_by_bucket(aggregate: exp.Expression, declared: str) -> bool:
+def _grouped_by_bucket(aggregate: exp.Expr, declared: str) -> bool:
     """Whether MIN/MAX (or another one-row pick) of the declared column is taken per bucket
     of it: per `created_month` it is the month's first deal, not a cohort."""
     window = aggregate.parent if isinstance(aggregate.parent, exp.Window) else None
@@ -831,7 +838,7 @@ def _grouped_by_bucket(aggregate: exp.Expression, declared: str) -> bool:
     return False
 
 
-def _moves_the_day(wrapper: exp.Expression, declared: str) -> bool:
+def _moves_the_day(wrapper: exp.Expr, declared: str) -> bool:
     """Whether a function between the declared column and a date comparison moves the day."""
     if _keeps_the_day(wrapper) or isinstance(wrapper, (exp.Window, exp.Case, exp.If, exp.Coalesce)):
         # A CASE or COALESCE returns the column unchanged, through one branch or argument;
@@ -842,7 +849,7 @@ def _moves_the_day(wrapper: exp.Expression, declared: str) -> bool:
     return True
 
 
-def _sentinel_statements(template: str, connector_type: str) -> tuple[list[exp.Expression], dict[str, str]] | None:
+def _sentinel_statements(template: str, connector_type: str) -> tuple[list[exp.Expr], dict[str, str]] | None:
     """The template parsed with every marker replaced by a sentinel column, and each value
     marker's name by its sentinel; None when it does not parse."""
     from dot_apps.params.rewrite import _DIALECT_MAP, _parse_statements, _scan_markers
@@ -871,7 +878,7 @@ def _sentinel_statements(template: str, connector_type: str) -> tuple[list[exp.E
 class _Judge:
     """Judges the guards of one template's filters."""
 
-    def __init__(self, statements: list[exp.Expression], names: dict[str, str], connector_type: str, lead: str):
+    def __init__(self, statements: list[exp.Expr], names: dict[str, str], connector_type: str, lead: str):
         self.statements = statements
         self.dialect = _dialect_name(connector_type)
         self.shown = {sentinel: f"${name}" for sentinel, name in names.items()}
@@ -884,7 +891,7 @@ class _Judge:
             self._resolver = _Resolver(self.statements, self.lead)
         return self._resolver
 
-    def sql(self, node: exp.Expression) -> str:
+    def sql(self, node: exp.Expr) -> str:
         """The expression as SQL, with its markers written back as `$name`."""
         try:
             text = node.sql(dialect=self.dialect)
@@ -898,9 +905,9 @@ class _Judge:
         self,
         marker: str,
         f: _Filter,
-        predicate: exp.Expression,
-        other: exp.Expression,
-        chain: list[exp.Expression],
+        predicate: exp.Expr,
+        other: exp.Expr,
+        chain: list[exp.Expr],
         clause: int | None,
         *,
         calendar: bool = False,
@@ -934,10 +941,10 @@ class _Judge:
         read_names = tuple(sorted(names))
         day_check = f.type in _TEMPORAL and isinstance(predicate, _DAY_PREDICATES)
 
-        moved_column: exp.Expression | None = None
-        moved_bound: exp.Expression | None = None
+        moved_column: exp.Expr | None = None
+        moved_bound: exp.Expr | None = None
         shifts: set[tuple[int, int]] = set()
-        first_shift: exp.Expression | None = None
+        first_shift: exp.Expr | None = None
         if day_check:
             for read in reads:
                 # A column moved forward by a period is the bound moved back by it.
@@ -1042,7 +1049,7 @@ def _sql_occurrences(
         if f is not None:
             sentinels_of.setdefault(f.name, set()).add(sentinel.lower())
     found: dict[str, list[_Occurrence]] = {f.name: [] for f in filters}
-    calendars: dict[int, tuple[exp.Expression, list[tuple[str, _Filter]]]] = {}
+    calendars: dict[int, tuple[exp.Expr, list[tuple[str, _Filter]]]] = {}
     for statement in statements:
         for node in statement.walk():
             if not isinstance(node, exp.Column):
@@ -1075,7 +1082,7 @@ def _sql_occurrences(
     return found
 
 
-def _calendar_joins(source: exp.Expression) -> list[tuple[exp.Expression, exp.Expression, list[exp.Expression]]]:
+def _calendar_joins(source: exp.Expr) -> list[tuple[exp.Expr, exp.Expr, list[exp.Expr]]]:
     """The comparisons that join a FROM generator's values to other rows, as
     (comparison, the other rows' side, the wrappers on the calendar's side). A calendar
     of months joined to `created_month` filters that column, not the declared one."""
@@ -1088,7 +1095,7 @@ def _calendar_joins(source: exp.Expression) -> list[tuple[exp.Expression, exp.Ex
         return column.table.lower() == alias if column.table else column.name.lower() in values
 
     clauses = [select.args.get("where")] + [join.args.get("on") for join in select.args.get("joins") or []]
-    out: list[tuple[exp.Expression, exp.Expression, list[exp.Expression]]] = []
+    out: list[tuple[exp.Expr, exp.Expr, list[exp.Expr]]] = []
     for clause in clauses:
         if clause is None:
             continue
@@ -1137,7 +1144,7 @@ def _bucket_self_joins(occurrences: list[_Occurrence], f: _Filter, judge: _Judge
             if tables[0] is None or tables[0] != tables[1]:
                 continue
             bucket = None
-            for column, side in zip(columns, sides):
+            for column, side in zip(columns, sides, strict=True):
                 name = _last_segment(column.name)
                 if name != declared and _is_bucket_of(name, declared):
                     bucket = column.name
@@ -1150,7 +1157,7 @@ def _bucket_self_joins(occurrences: list[_Occurrence], f: _Filter, judge: _Judge
                     occurrences[index] = replace(occurrence, ok=False, reason="other_column", compared=bucket)
 
 
-def _single_column(side: exp.Expression) -> exp.Column | None:
+def _single_column(side: exp.Expr) -> exp.Column | None:
     columns = [c for c in side.find_all(exp.Column) if not _is_sentinel(c)]
     return columns[0] if len(columns) == 1 and columns[0].table else None
 

@@ -8,7 +8,7 @@ message to the user.
 
 This is the foundation for the 90% first-try success initiative. The
 pipeline stays the same (parse → compile → persist → lint → render); the
-error surface gets typed so phases 2–4 can make decisions from it.
+error surface gets typed so phases 2-4 can make decisions from it.
 """
 
 from __future__ import annotations
@@ -16,7 +16,8 @@ from __future__ import annotations
 import hashlib
 import time
 import uuid
-from typing import Any, Callable, Literal, Optional
+from collections.abc import Callable
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -197,11 +198,11 @@ class CompileError(BaseModel):
     """
 
     kind: CompileErrorKind
-    query_name: Optional[str] = None
-    card_id: Optional[str] = None
+    query_name: str | None = None
+    card_id: str | None = None
     detail: str
     hint: str = ""
-    location: Optional[tuple[int, int]] = None
+    location: tuple[int, int] | None = None
     context: dict[str, Any] = Field(default_factory=dict)
     retry_count: int = 0
     severity: Literal["error", "warning"] = "error"
@@ -491,7 +492,6 @@ def format_build_result_for_agent(result: BuildResult, shown_before: Callable[[s
 
 import re  # noqa: E402 — module-level order kept for readability
 
-
 _COLUMN_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # Postgres: `column "foo" does not exist` or `column foo does not exist`
     (re.compile(r'column\s+"?([^"\s]+)"?\s+does\s*not\s*exist', re.I), "column"),
@@ -531,7 +531,7 @@ _SYNTAX_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 def classify_db_error(
     msg: str,
-    query_name: Optional[str] = None,
+    query_name: str | None = None,
 ) -> CompileError:
     """Map a raw DB driver error message to a structured `CompileError`.
 

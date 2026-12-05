@@ -35,6 +35,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from dot_apps.params.model import (
@@ -78,7 +79,7 @@ _RELATIVE_DATE_TO_CUBE: dict[str, str] = {
 
 def _resolve_identifier(
     name: str,
-    params: dict[str, CanonicalParam],
+    params: Mapping[str, CanonicalParam],
     values: dict[str, Any],
 ) -> str:
     pdef = params.get(name)
@@ -97,7 +98,7 @@ def _resolve_identifier(
 
 def _substitute_identifier_entry(
     ref: Any,
-    params: dict[str, CanonicalParam],
+    params: Mapping[str, CanonicalParam],
     values: dict[str, Any],
 ) -> Any:
     if not isinstance(ref, str):
@@ -108,7 +109,7 @@ def _substitute_identifier_entry(
     return ref
 
 
-def _marker_param(marker: Any, params: dict[str, CanonicalParam]) -> str | None:
+def _marker_param(marker: Any, params: Mapping[str, CanonicalParam]) -> str | None:
     """The declared param a `"$name"` (or `["$name"]`) value stands for, or None for a literal."""
     if isinstance(marker, str) and _JSON_MARKER_RE.match(marker.strip()):
         raise ParamResolutionError("$json(...) markers are not supported in Cube templates.")
@@ -157,7 +158,7 @@ def _render_filter_values(value: Any) -> Any:
 
 def _bind_filters(
     filters: list[Any],
-    params: dict[str, CanonicalParam],
+    params: Mapping[str, CanonicalParam],
     values: dict[str, Any],
     bound: list[Any],
 ) -> list[Any]:
@@ -190,7 +191,7 @@ def _bind_filters(
 
 def _bind(
     template: dict[str, Any],
-    params: dict[str, CanonicalParam],
+    params: Mapping[str, CanonicalParam],
     values: dict[str, Any],
 ) -> tuple[dict[str, Any], list[Any]]:
     result = copy.deepcopy(template)
@@ -232,16 +233,16 @@ def _bind(
     return result, bound
 
 
-def render(text: str, params: dict[str, CanonicalParam], values: dict[str, Any]) -> tuple[str, list[Any]]:
+def render(text: str, params: Mapping[str, CanonicalParam], values: dict[str, Any]) -> tuple[str, list[Any]]:
     """Bind a Cube app template as stored (the writer's JSON text) into the query to run, with the
     values it bound.
 
     The writer's near misses (`{"query": ...}`, `date_range`, a filter's `dimension`) are read
     the way the connector reads them, so a marker under one still binds. Text without a marker
     (a legacy `cube_query(...)` query, an options query) is returned as written."""
-    from app.db_connectors import cube_query
-    from app.db_connectors.cube_client import CubeQueryError
-    from app.extract import cube_query_text
+    from app.db_connectors import cube_query  # ty: ignore[import-not-found]
+    from app.db_connectors.cube_client import CubeQueryError  # ty: ignore[import-not-found]
+    from app.extract import cube_query_text  # ty: ignore[import-not-found]
 
     if not referenced_param_names(text) & set(params):
         return text, []
@@ -289,7 +290,7 @@ def _marker_name(value: Any) -> str | None:
     return m.group(1) if m else None
 
 
-def _bind_identifiers(node: Any, params: dict[str, CanonicalParam], values: dict[str, Any]) -> Any:
+def _bind_identifiers(node: Any, params: Mapping[str, CanonicalParam], values: dict[str, Any]) -> Any:
     if isinstance(node, dict):
         return {key: _bind_identifiers(value, params, values) for key, value in node.items()}
     if isinstance(node, list):

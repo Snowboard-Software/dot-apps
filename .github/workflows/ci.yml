@@ -5,38 +5,83 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  backend:
+  lint-and-typecheck:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Verify uv.lock matches pyproject.toml
+        run: uv lock --check
+      - name: Sync dev environment
+        run: uv sync --frozen --extra dev
+      - name: Lint with Ruff
+        run: uv run ruff check python tests
+      - name: Check formatting with Ruff
+        run: uv run ruff format --check python tests
+      - name: Static typecheck with Astral ty
+        run: uv run ty check python/dot_apps tests
+
+  python-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
       - uses: astral-sh/setup-uv@v5
-      - name: Verify uv.lock matches pyproject.toml
-        run: uv lock --check
       - name: Install malloy-engine dependencies
         working-directory: packages/malloy-engine
         run: npm ci
       - name: Run malloy-engine tests
         working-directory: packages/malloy-engine
         run: npm test
-      - name: Install dot-apps (Python 3.12)
-        run: |
-          uv venv --python 3.12 .venv
-          uv pip install --python .venv/bin/python -e ".[dev]"
-      - name: Run pytest suite
-        run: .venv/bin/pytest -vv
+      - name: Sync dot-apps (Python ${{ matrix.python-version }})
+        run: uv sync --frozen --python ${{ matrix.python-version }} --extra dev
+      - name: Run pytest suite with coverage
+        run: uv run pytest -vv --cov=dot_apps --cov-report=term-missing
       - name: Check workspace health with dot-app doctor
-        run: .venv/bin/dot-app doctor ./examples
-      - name: Validate example apps (SQL EXPLAIN + Malloy compile + Python AST)
-        run: .venv/bin/dot-app validate ./examples
-      - name: Verify sdist-to-wheel build
+        run: uv run dot-app doctor ./examples
+      - name: Validate and execute example apps
+        run: uv run dot-app validate --execute ./examples
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Install, test, and build @getdot/app-components
+        working-directory: packages/components
+        run: |
+          bun install --frozen-lockfile || bun install
+          bun run test:unit
+          bun run build
+          bun run build:static
+          bun run build:lib
+      - name: Verify standalone static viewer artifacts
+        run: |
+          test -s python/dot_apps/static/standalone/static-viewer.js
+          test -s python/dot_apps/static/standalone/static-viewer.css
+
+  packaging-and-docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Build sdist and wheel & verify manifests
         run: |
           uv build --out-dir dist-ci
-          .venv/bin/python - <<'PY'
+          python3 - <<'PY'
           import glob, tarfile, zipfile
+
           sdists = glob.glob("dist-ci/*.tar.gz")
           wheels = glob.glob("dist-ci/*.whl")
           assert len(sdists) == 1 and len(wheels) == 1, (sdists, wheels)
@@ -53,20 +98,28 @@ jobs:
               "dot_apps/static/standalone/static-viewer.css",
           ):
               assert req in whl_names, f"wheel missing {req}"
-          print("Verified sdist-to-wheel build cleanly.")
+          print("Verified sdist and wheel manifests cleanly.")
           PY
-          rm -rf dist-ci
-
-  frontend:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - name: Install & test @getdot/app-components
-        working-directory: packages/components
+      - name: Standalone wheel smoke test outside repo
         run: |
-          bun install --frozen-lockfile || bun install
-          bun run test:unit
-          bun run build
-          bun run build:static
-          bun run build:lib
+          WHEEL_PATH="$(realpath dist-ci/*.whl)"
+          SMOKE_DIR="/tmp/dot-apps-wheel-smoke"
+          rm -rf "$SMOKE_DIR"
+          mkdir -p "$SMOKE_DIR"
+          uv venv --python 3.12 "$SMOKE_DIR/.venv"
+          uv pip install --python "$SMOKE_DIR/.venv/bin/python" "$WHEEL_PATH"
+          (
+            cd "$SMOKE_DIR"
+            .venv/bin/dot-app --version
+            .venv/bin/dot-app examples | tee examples.out
+            grep -q "02_sql_duckdb_analytics" examples.out
+            .venv/bin/dot-app init smoke-ws --template sql
+            .venv/bin/dot-app validate --execute smoke-ws
+            .venv/bin/dot-app export smoke-ws/01_overview.app -o report.html
+            test -s report.html
+          )
+          rm -rf "$SMOKE_DIR" dist-ci
+      - name: Build and smoke-test Docker image
+        run: |
+          docker build -t dot-apps:ci .
+          docker run --rm --entrypoint dot-app dot-apps:ci validate --execute /app/examples

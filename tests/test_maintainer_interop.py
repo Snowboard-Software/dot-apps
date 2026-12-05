@@ -20,7 +20,9 @@ EXAMPLES_DIR = REPO_ROOT / "examples"
 CLI_BIN = Path(sys.executable).parent / "dot-app"
 
 
-def _run_cli(*args: str, cwd: Path | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def _run_cli(
+    *args: str, cwd: Path | None = None, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     merged = {**os.environ, **(env or {})}
     return subprocess.run(
         [str(CLI_BIN), *args],

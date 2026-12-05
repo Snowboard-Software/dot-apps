@@ -8,6 +8,7 @@ copies pre-rendered `*.chart.json` artifacts into `{app_stem}.assets/` for offli
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import html
 import json
@@ -16,7 +17,7 @@ import shutil
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from bs4 import BeautifulSoup
 
@@ -91,12 +92,10 @@ class MigrationResult:
     validation_warnings: list[ValidationIssue] = field(default_factory=list)
 
 
-def _is_numeric_value(val: Any) -> bool:
+def _is_numeric_value(val: Any) -> TypeGuard[int | float]:
     if isinstance(val, bool) or val is None:
         return False
-    if isinstance(val, (int, float)):
-        return True
-    return False
+    return isinstance(val, (int, float))
 
 
 def _classify_columns(
@@ -146,7 +145,9 @@ def _mentioned_columns(request_text: str, columns: list[str]) -> list[str]:
 def _pick_time_col(cols: list[str]) -> str | None:
     for col in cols:
         low = col.lower()
-        if any(tok == low or low.endswith(f"_{tok}") or low.startswith(f"{tok}_") or tok in low for tok in _TIME_COL_HINTS):
+        if any(
+            tok == low or low.endswith(f"_{tok}") or low.startswith(f"{tok}_") or tok in low for tok in _TIME_COL_HINTS
+        ):
             return col
     return None
 
@@ -209,9 +210,7 @@ def infer_native_chart_attrs(
 
     # Determine target chart type
     target_type = raw_type or "bar"
-    if "donut" in req_lower:
-        target_type = "pie"
-    elif "pie" in req_lower and raw_type in {"", "pie"}:
+    if "donut" in req_lower or ("pie" in req_lower and raw_type in {"", "pie"}):
         target_type = "pie"
     elif "treemap" in req_lower:
         target_type = "treemap"
@@ -239,7 +238,7 @@ def infer_native_chart_attrs(
 
     # 1. Gauge / KPI
     if target_type in {"gauge", "kpi"}:
-        col = (mentioned_nums[0] if mentioned_nums else (num_cols[0] if num_cols else columns[0]))
+        col = mentioned_nums[0] if mentioned_nums else (num_cols[0] if num_cols else columns[0])
         added["col"] = col
         return target_type, added
 
@@ -263,14 +262,21 @@ def infer_native_chart_attrs(
     # 4. Pie / Donut
     if target_type == "pie":
         x_col = mentioned_cats[0] if mentioned_cats else (cat_cols[0] if cat_cols else columns[0])
-        y_col = mentioned_nums[0] if mentioned_nums else (num_cols[0] if num_cols else (columns[1] if len(columns) > 1 else ""))
+        y_col = (
+            mentioned_nums[0]
+            if mentioned_nums
+            else (num_cols[0] if num_cols else (columns[1] if len(columns) > 1 else ""))
+        )
         if not x_col or not y_col:
             return None
         added["x"] = x_col
         added["y"] = y_col
         if "donut" in req_lower and "donut" not in existing_attrs:
             added["donut"] = "true"
-        if any(k in req_lower for k in ("percent", "%", "show value", "show label")) and "show-values" not in existing_attrs:
+        if (
+            any(k in req_lower for k in ("percent", "%", "show value", "show label"))
+            and "show-values" not in existing_attrs
+        ):
             added["show-values"] = "true"
         return target_type, added
 
@@ -366,9 +372,12 @@ def infer_native_chart_attrs(
             added["fmt"] = "percent-ratio" if (max_val is not None and max_val <= 1.5) else "percent-unit"
 
     # Value labels cue
-    if "show-values" in allowed_attrs and "show-values" not in existing_attrs:
-        if any(k in req_lower for k in ("show values", "data labels", "show numbers")):
-            added["show-values"] = "true"
+    if (
+        "show-values" in allowed_attrs
+        and "show-values" not in existing_attrs
+        and any(k in req_lower for k in ("show values", "data labels", "show numbers"))
+    ):
+        added["show-values"] = "true"
 
     return target_type, added
 
@@ -585,7 +594,12 @@ def _inspect_query_schemas(
                     return qobj.body or ""
                 if qobj.kind == "sql_request" and loaded.lock is not None:
                     ent = loaded.lock.by_name().get(qobj.name)
-                    if ent is not None and ent.compiled and ent.connector_type != "malloy" and ent.declared_query_type != "malloy":
+                    if (
+                        ent is not None
+                        and ent.compiled
+                        and ent.connector_type != "malloy"
+                        and ent.declared_query_type != "malloy"
+                    ):
                         return str(ent.compiled)
                 return None
 
@@ -690,10 +704,8 @@ def _inspect_query_schemas(
             for qname in needed_queries:
                 diagnostics.setdefault(qname, str(exc))
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 engine.malloy_engine.stop()
-            except Exception:
-                pass
     return schemas, diagnostics
 
 
@@ -937,11 +949,7 @@ def migrate_app_file(
         src_name = attrs_dict.get("source", "").strip()
         # Match DashboardRenderer.vue: `node.attrs?.id || node.attrs?.source`
         renderer_card_id = explicit_id or src_name
-        card_id = (
-            renderer_card_id
-            or (chart_card_ids[idx] if idx < len(chart_card_ids) else "")
-            or f"chart-{idx + 1}"
-        )
+        card_id = renderer_card_id or (chart_card_ids[idx] if idx < len(chart_card_ids) else "") or f"chart-{idx + 1}"
 
         # Case A: Sibling artifact already exists or can be copied from --artifacts-dir
         art_src = _find_artifact_in_dir(artifacts_dir, card_id, src_name, resolved.stem)
@@ -1001,7 +1009,11 @@ def migrate_app_file(
                 )
                 continue
 
-            if cand_root is None or not cand_resolved.is_relative_to(cand_root) or not dest_path.is_relative_to(assets_root):
+            if (
+                cand_root is None
+                or not cand_resolved.is_relative_to(cand_root)
+                or not dest_path.is_relative_to(assets_root)
+            ):
                 result.migrated_charts.append(
                     ChartMigration(
                         card_id=card_id,
@@ -1132,16 +1144,16 @@ def migrate_app_file(
                     f"Artifact copy preflight failed: destination '{raw_assets_dir}' resolves outside '{ws_root}'."
                 )
             if assets_root.exists() and not assets_root.is_dir():
-                raise ValueError(
-                    f"Cannot write chart artifacts: '{assets_root}' exists and is not a directory."
-                )
+                raise ValueError(f"Cannot write chart artifacts: '{assets_root}' exists and is not a directory.")
             for src_art, dst_art, _rel, src_root in planned_artifact_copies:
                 src_res = src_art.resolve()
                 dst_res = dst_art.resolve()
                 if not src_res.is_relative_to(src_root) or not src_res.is_file():
                     raise ValueError(f"Artifact copy preflight failed: source '{src_art}' escapes '{src_root}'.")
                 if not dst_res.is_relative_to(assets_root):
-                    raise ValueError(f"Artifact copy preflight failed: destination '{dst_art}' escapes '{assets_root}'.")
+                    raise ValueError(
+                        f"Artifact copy preflight failed: destination '{dst_art}' escapes '{assets_root}'."
+                    )
                 if dst_art.exists() and dst_art.is_dir():
                     raise ValueError(f"Artifact copy preflight failed: destination '{dst_art}' is a directory.")
 
@@ -1165,9 +1177,7 @@ def migrate_app_file(
                 result.validation_errors = [i for i in issues if i.severity == "error"]
                 result.validation_warnings = [i for i in issues if i.severity != "error"]
             finally:
-                try:
+                with contextlib.suppress(Exception):
                     engine.malloy_engine.stop()
-                except Exception:
-                    pass
 
     return result

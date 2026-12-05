@@ -9,7 +9,6 @@ from typing import Any
 
 from dot_apps.params.model import ParamResolutionError
 
-
 _NUMBER_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
 _TOGGLES = {
     "true": True,

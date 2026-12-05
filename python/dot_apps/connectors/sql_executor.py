@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import contextlib
 import itertools
 import numbers
 import re
@@ -47,10 +48,8 @@ class _DuckDBPool:
             with self._lock:
                 stale = self._ro_conns.pop(db_path, None)
             if stale is not None:
-                try:
+                with contextlib.suppress(Exception):
                     stale.close()
-                except Exception:
-                    pass
             return duckdb.connect(database=db_path, read_only=False)
         with self._lock:
             root = self._ro_conns.get(db_path)
@@ -64,10 +63,8 @@ class _DuckDBPool:
             conns = list(self._ro_conns.values())
             self._ro_conns.clear()
         for con in conns:
-            try:
+            with contextlib.suppress(Exception):
                 con.close()
-            except Exception:
-                pass
 
 
 _DUCKDB_POOL = _DuckDBPool()
@@ -90,144 +87,150 @@ def infer_column_type(value: Any) -> str:
     return "text"
 
 
-_NUMERIC_SQL_TYPES = frozenset({
-    "INT",
-    "INT2",
-    "INT4",
-    "INT8",
-    "INT16",
-    "INT32",
-    "INT64",
-    "INT128",
-    "INT256",
-    "INTEGER",
-    "TINYINT",
-    "SMALLINT",
-    "MEDIUMINT",
-    "BIGINT",
-    "HUGEINT",
-    "UTINYINT",
-    "USMALLINT",
-    "UINTEGER",
-    "UBIGINT",
-    "UHUGEINT",
-    "UINT8",
-    "UINT16",
-    "UINT32",
-    "UINT64",
-    "UINT128",
-    "UINT256",
-    "SIGNED",
-    "UNSIGNED",
-    "FLOAT",
-    "FLOAT4",
-    "FLOAT8",
-    "FLOAT32",
-    "FLOAT64",
-    "DOUBLE",
-    "REAL",
-    "DECIMAL",
-    "DECIMAL32",
-    "DECIMAL64",
-    "DECIMAL128",
-    "DECIMAL256",
-    "NUMERIC",
-    "BIGNUMERIC",
-    "DEC",
-    "FIXED",
-    "NUMBER",
-    "MONEY",
-    "SMALLSERIAL",
-    "SERIAL",
-    "BIGSERIAL",
-})
+_NUMERIC_SQL_TYPES = frozenset(
+    {
+        "INT",
+        "INT2",
+        "INT4",
+        "INT8",
+        "INT16",
+        "INT32",
+        "INT64",
+        "INT128",
+        "INT256",
+        "INTEGER",
+        "TINYINT",
+        "SMALLINT",
+        "MEDIUMINT",
+        "BIGINT",
+        "HUGEINT",
+        "UTINYINT",
+        "USMALLINT",
+        "UINTEGER",
+        "UBIGINT",
+        "UHUGEINT",
+        "UINT8",
+        "UINT16",
+        "UINT32",
+        "UINT64",
+        "UINT128",
+        "UINT256",
+        "SIGNED",
+        "UNSIGNED",
+        "FLOAT",
+        "FLOAT4",
+        "FLOAT8",
+        "FLOAT32",
+        "FLOAT64",
+        "DOUBLE",
+        "REAL",
+        "DECIMAL",
+        "DECIMAL32",
+        "DECIMAL64",
+        "DECIMAL128",
+        "DECIMAL256",
+        "NUMERIC",
+        "BIGNUMERIC",
+        "DEC",
+        "FIXED",
+        "NUMBER",
+        "MONEY",
+        "SMALLSERIAL",
+        "SERIAL",
+        "BIGSERIAL",
+    }
+)
 
 _BOOLEAN_SQL_TYPES = frozenset({"BOOL", "BOOLEAN"})
 
-_DATE_SQL_TYPES = frozenset({
-    "DATE",
-    "DATE32",
-    "TIME",
-    "TIMETZ",
-    "TIME_NS",
-    "TIMESTAMP",
-    "TIMESTAMPTZ",
-    "TIMESTAMP_S",
-    "TIMESTAMP_MS",
-    "TIMESTAMP_NS",
-    "TIMESTAMP_LTZ",
-    "TIMESTAMP_NTZ",
-    "TIMESTAMP_TZ",
-    "DATETIME",
-    "DATETIME64",
-    "SMALLDATETIME",
-})
+_DATE_SQL_TYPES = frozenset(
+    {
+        "DATE",
+        "DATE32",
+        "TIME",
+        "TIMETZ",
+        "TIME_NS",
+        "TIMESTAMP",
+        "TIMESTAMPTZ",
+        "TIMESTAMP_S",
+        "TIMESTAMP_MS",
+        "TIMESTAMP_NS",
+        "TIMESTAMP_LTZ",
+        "TIMESTAMP_NTZ",
+        "TIMESTAMP_TZ",
+        "DATETIME",
+        "DATETIME64",
+        "SMALLDATETIME",
+    }
+)
 
-_TEXT_SQL_TYPES = frozenset({
-    "CHAR",
-    "CHARACTER",
-    "NCHAR",
-    "VARCHAR",
-    "NVARCHAR",
-    "TEXT",
-    "STRING",
-    "CLOB",
-    "UUID",
-    "ENUM",
-    "INTERVAL",
-    "STRUCT",
-    "MAP",
-    "LIST",
-    "ARRAY",
-    "JSON",
-    "JSONB",
-    "VARIANT",
-    "OBJECT",
-    "UNION",
-    "BLOB",
-    "BYTEA",
-    "BINARY",
-    "VARBINARY",
-    "BIT",
-})
+_TEXT_SQL_TYPES = frozenset(
+    {
+        "CHAR",
+        "CHARACTER",
+        "NCHAR",
+        "VARCHAR",
+        "NVARCHAR",
+        "TEXT",
+        "STRING",
+        "CLOB",
+        "UUID",
+        "ENUM",
+        "INTERVAL",
+        "STRUCT",
+        "MAP",
+        "LIST",
+        "ARRAY",
+        "JSON",
+        "JSONB",
+        "VARIANT",
+        "OBJECT",
+        "UNION",
+        "BLOB",
+        "BYTEA",
+        "BINARY",
+        "VARBINARY",
+        "BIT",
+    }
+)
 
 _PG_OID_TO_COL_TYPE: dict[int, str] = {
     16: "boolean",
-    20: "number",    # int8
-    21: "number",    # int2
-    23: "number",    # int4
-    700: "number",   # float4
-    701: "number",   # float8
+    20: "number",  # int8
+    21: "number",  # int2
+    23: "number",  # int4
+    700: "number",  # float4
+    701: "number",  # float8
     1700: "number",  # numeric
-    1082: "date",    # date
-    1083: "date",    # time
-    1114: "date",    # timestamp
-    1184: "date",    # timestamptz
-    1266: "date",    # timetz
-    25: "text",      # text
-    1042: "text",    # bpchar
-    1043: "text",    # varchar
-    1186: "text",    # interval
-    2950: "text",    # uuid
-    114: "text",     # json
-    3802: "text",    # jsonb
+    1082: "date",  # date
+    1083: "date",  # time
+    1114: "date",  # timestamp
+    1184: "date",  # timestamptz
+    1266: "date",  # timetz
+    25: "text",  # text
+    1042: "text",  # bpchar
+    1043: "text",  # varchar
+    1186: "text",  # interval
+    2950: "text",  # uuid
+    114: "text",  # json
+    3802: "text",  # jsonb
 }
 
 _SNOWFLAKE_TYPE_CODE_TO_COL_TYPE: dict[int, str] = {
-    0: "number",     # FIXED
-    1: "number",     # REAL
-    5: "number",     # VARIANT/FLOAT numeric
-    3: "date",       # DATE
-    4: "date",       # TIMESTAMP
-    6: "date",       # TIMESTAMP_LTZ
-    7: "date",       # TIMESTAMP_TZ
-    8: "date",       # TIMESTAMP_NTZ
-    12: "date",      # TIME
-    13: "boolean",   # BOOLEAN
-    2: "text",       # TEXT
-    9: "text",       # OBJECT
-    10: "text",      # ARRAY
-    11: "text",      # BINARY
+    0: "number",  # FIXED
+    1: "number",  # REAL
+    5: "number",  # VARIANT/FLOAT numeric
+    3: "date",  # DATE
+    4: "date",  # TIMESTAMP
+    6: "date",  # TIMESTAMP_LTZ
+    7: "date",  # TIMESTAMP_TZ
+    8: "date",  # TIMESTAMP_NTZ
+    12: "date",  # TIME
+    13: "boolean",  # BOOLEAN
+    2: "text",  # TEXT
+    9: "text",  # OBJECT
+    10: "text",  # ARRAY
+    11: "text",  # BINARY
 }
 
 
@@ -458,7 +461,7 @@ def _execute_postgres(
     read_only: bool = False,
 ) -> tuple[list[ColumnDef], list[dict[str, Any]], int, bool]:
     try:
-        import psycopg
+        import psycopg  # ty: ignore[import-not-found]
     except ImportError as exc:
         raise RuntimeError("Install postgres support: `pip install dot-apps[postgres]`") from exc
 
@@ -472,48 +475,43 @@ def _execute_postgres(
             "user": conn.user or "postgres",
             "password": conn.password or "",
         }
-    with psycopg.connect(dsn, **kwargs) if dsn else psycopg.connect(**kwargs) as pg:
-        with pg.cursor() as cur:
-            if explain_only:
-                try:
-                    cur.execute("SET standard_conforming_strings = on")
-                    cur.execute(f"EXPLAIN {sql}")
-                except Exception as exc:
-                    raise _clean_explain_error(exc) from exc
-                return [], [], 0, False
-            if read_only:
-                if hasattr(pg, "set_session"):
-                    pg.set_session(readonly=True)
-                else:
-                    if hasattr(pg, "autocommit"):
-                        try:
-                            pg.autocommit = True
-                        except Exception:
-                            pass
-                    cur.execute("BEGIN TRANSACTION READ ONLY")
+    with psycopg.connect(dsn, **kwargs) if dsn else psycopg.connect(**kwargs) as pg, pg.cursor() as cur:
+        if explain_only:
             try:
                 cur.execute("SET standard_conforming_strings = on")
-                cur.execute(sql)
-                if cur.description is None:
-                    return [], [], 0, False
-                col_names = [d.name if hasattr(d, "name") else d[0] for d in cur.description]
-                col_types = [
-                    _pg_type_code_to_col_type(
-                        d.type_code if hasattr(d, "type_code") else (d[1] if len(d) > 1 else None)
-                    )
-                    for d in cur.description
-                ]
-                raw_rows = cur.fetchmany(row_limit + 1)
-                return rows_from_cursor_result(col_names, raw_rows, row_limit=row_limit, col_types=col_types)
-            finally:
-                if read_only:
-                    try:
-                        if hasattr(pg, "rollback"):
-                            pg.rollback()
-                        else:
-                            cur.execute("ROLLBACK")
-                    except Exception:
-                        pass
+                cur.execute(f"EXPLAIN {sql}")
+            except Exception as exc:
+                raise _clean_explain_error(exc) from exc
+            return [], [], 0, False
+        if read_only:
+            if hasattr(pg, "set_session"):
+                pg.set_session(readonly=True)
+            else:
+                if hasattr(pg, "autocommit"):
+                    with contextlib.suppress(Exception):
+                        pg.autocommit = True
+                cur.execute("BEGIN TRANSACTION READ ONLY")
+        try:
+            cur.execute("SET standard_conforming_strings = on")
+            cur.execute(sql)
+            if cur.description is None:
+                return [], [], 0, False
+            col_names = [d.name if hasattr(d, "name") else d[0] for d in cur.description]
+            col_types = [
+                _pg_type_code_to_col_type(d.type_code if hasattr(d, "type_code") else (d[1] if len(d) > 1 else None))
+                for d in cur.description
+            ]
+            raw_rows = cur.fetchmany(row_limit + 1)
+            return rows_from_cursor_result(col_names, raw_rows, row_limit=row_limit, col_types=col_types)
+        finally:
+            if read_only:
+                try:
+                    if hasattr(pg, "rollback"):
+                        pg.rollback()
+                    else:
+                        cur.execute("ROLLBACK")
+                except Exception:
+                    pass
 
 
 def _execute_bigquery(
@@ -524,7 +522,7 @@ def _execute_bigquery(
     explain_only: bool,
 ) -> tuple[list[ColumnDef], list[dict[str, Any]], int, bool]:
     try:
-        from google.cloud import bigquery
+        from google.cloud import bigquery  # ty: ignore[import-not-found]
     except ImportError as exc:
         raise RuntimeError("Install BigQuery support: `pip install dot-apps[bigquery]`") from exc
 
@@ -560,7 +558,7 @@ def _execute_snowflake(
     explain_only: bool,
 ) -> tuple[list[ColumnDef], list[dict[str, Any]], int, bool]:
     try:
-        import snowflake.connector
+        import snowflake.connector  # ty: ignore[import-not-found]
     except ImportError as exc:
         raise RuntimeError("Install Snowflake support: `pip install dot-apps[snowflake]`") from exc
 
@@ -586,9 +584,7 @@ def _execute_snowflake(
             return [], [], 0, False
         col_names = [d.name if hasattr(d, "name") else d[0] for d in cur.description]
         col_types = [
-            _snowflake_type_code_to_col_type(
-                d.type_code if hasattr(d, "type_code") else (d[1] if len(d) > 1 else None)
-            )
+            _snowflake_type_code_to_col_type(d.type_code if hasattr(d, "type_code") else (d[1] if len(d) > 1 else None))
             for d in cur.description
         ]
         raw_rows = cur.fetchmany(row_limit + 1)
@@ -605,7 +601,7 @@ def _execute_clickhouse(
     explain_only: bool,
 ) -> tuple[list[ColumnDef], list[dict[str, Any]], int, bool]:
     try:
-        import clickhouse_connect
+        import clickhouse_connect  # ty: ignore[import-not-found]
     except ImportError as exc:
         raise RuntimeError("Install ClickHouse support: `pip install dot-apps[clickhouse]`") from exc
 

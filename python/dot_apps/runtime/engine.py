@@ -12,20 +12,21 @@ import threading
 import time
 from collections import defaultdict, deque
 from collections.abc import Iterator
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait as wait_futures
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor
+from concurrent.futures import wait as wait_futures
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from difflib import get_close_matches
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 import pandas as pd
 from loguru import logger
 
 from dot_apps.auth import viewer_owner_key
 from dot_apps.connectors import (
-    ConnectionsRegistry,
     DEFAULT_MAX_ROWS,
+    ConnectionsRegistry,
     MalloyEngineManager,
     dialect_for_connection,
     execute_malloy,
@@ -37,10 +38,8 @@ from dot_apps.connectors.sql_executor import infer_column_type
 from dot_apps.lock import (
     AppLock,
     inspect_lock_entry,
-    load_app_lock,
     load_app_lock_detailed,
     resolve_locked_connection,
-    verify_lock_entry,
 )
 from dot_apps.params.adapters.malloy import insert_params as insert_malloy_params
 from dot_apps.params.model import is_valid_identifier
@@ -116,8 +115,7 @@ def resolve_query_src_path(app_path: Path, workspace_root: Path, src_raw: str) -
 
     if raw_path.is_absolute():
         return None, (
-            f"Path traversal blocked: external query `src=\"{src_raw}\"` must be a relative path "
-            "inside the workspace."
+            f'Path traversal blocked: external query `src="{src_raw}"` must be a relative path inside the workspace.'
         )
 
     def _is_contained(p: Path) -> bool:
@@ -125,23 +123,18 @@ def resolve_query_src_path(app_path: Path, workspace_root: Path, src_raw: str) -
 
     cand_app = (app_dir / raw_path).resolve()
     if not _is_contained(cand_app):
-        return None, (
-            f"Path traversal blocked: external query `src=\"{src_raw}\"` resolves outside the workspace."
-        )
+        return None, (f'Path traversal blocked: external query `src="{src_raw}"` resolves outside the workspace.')
     if cand_app.is_file():
         return cand_app, None
 
     cand_ws = (ws_root / raw_path).resolve()
     if not _is_contained(cand_ws):
-        return None, (
-            f"Path traversal blocked: external query `src=\"{src_raw}\"` resolves outside the workspace."
-        )
+        return None, (f'Path traversal blocked: external query `src="{src_raw}"` resolves outside the workspace.')
     if cand_ws.is_file():
         return cand_ws, None
 
     return None, (
-        f"External query file not found: '{src_raw}' "
-        f"(searched relative to '{app_dir.name}/' and workspace root)."
+        f"External query file not found: '{src_raw}' (searched relative to '{app_dir.name}/' and workspace root)."
     )
 
 
@@ -182,7 +175,31 @@ def _infer_app_category(query_kinds: list[str], has_lock: bool) -> str:
     return "SQL & Exploration"
 
 
-def _extract_gallery_meta(doc: DotDocument, has_lock: bool) -> dict[str, Any]:
+class _GalleryMeta(TypedDict):
+    description: str
+    category: str
+    theme_color: str | None
+    query_kinds: list[str]
+    has_plotly: bool
+    has_markdown: bool
+    query_count: int
+    chart_count: int
+
+
+def _default_gallery_meta(has_lock: bool) -> _GalleryMeta:
+    return {
+        "description": "",
+        "category": "Dot Cloud Lockfile" if has_lock else "SQL & Exploration",
+        "theme_color": None,
+        "query_kinds": [],
+        "has_plotly": False,
+        "has_markdown": False,
+        "query_count": 0,
+        "chart_count": 0,
+    }
+
+
+def _extract_gallery_meta(doc: DotDocument, has_lock: bool) -> _GalleryMeta:
     user_queries = [q for q in doc.queries if not q.name.startswith(_OPTS_PREFIX)]
     query_kinds = sorted({_display_query_kind(q.kind) for q in user_queries if q.kind})
     nodes = _collect_nodes(doc.body)
@@ -366,7 +383,11 @@ def validate_chart_artifact_file(fp: Path, *, card_id: str | None = None) -> tup
             ),
             None,
         )
-    return None, fig_err or "Chart artifact JSON must contain a valid Plotly figure (`data` list of trace objects and `layout` object)."
+    return (
+        None,
+        fig_err
+        or "Chart artifact JSON must contain a valid Plotly figure (`data` list of trace objects and `layout` object).",
+    )
 
 
 def _load_sibling_chart_artifacts_detailed(
@@ -379,7 +400,9 @@ def _load_sibling_chart_artifacts_detailed(
     errors: list[tuple[Path, str]] = []
     ws_root = workspace_root if workspace_root is not None else app_path.resolve().parent
     raw_assets_dir = app_path.parent / f"{app_path.stem}.assets"
-    if (raw_assets_dir.exists() or raw_assets_dir.is_symlink()) and resolve_confined_asset_root(raw_assets_dir, ws_root) is None:
+    if (raw_assets_dir.exists() or raw_assets_dir.is_symlink()) and resolve_confined_asset_root(
+        raw_assets_dir, ws_root
+    ) is None:
         errors.append((raw_assets_dir, "Sibling assets directory resolves outside the trusted app workspace."))
         return results, errors
     for card_id, fp in _sibling_chart_artifact_paths(app_path, workspace_root=ws_root).items():
@@ -423,9 +446,10 @@ class ValidationIssue:
     fix: str | None = None
 
 
-def _is_ignored(path: Path) -> bool:
+def _is_ignored(path: Path, *, root: Path | None = None) -> bool:
     ignored = {"node_modules", ".venv", ".git", "__pycache__", ".dot-apps-cache", "dist", "dist-lib"}
-    return any(part in ignored for part in path.parts)
+    rel = path.relative_to(root) if root is not None and path.is_relative_to(root) else path
+    return any(part in ignored for part in rel.parts)
 
 
 def discover_apps(apps_root: Path) -> list[AppEntry]:
@@ -437,7 +461,7 @@ def discover_apps(apps_root: Path) -> list[AppEntry]:
     else:
         base = root
         for fp in sorted(root.rglob("*.app")):
-            if not _is_ignored(fp):
+            if not _is_ignored(fp, root=base):
                 files.append(fp)
 
     entries: list[AppEntry] = []
@@ -460,16 +484,7 @@ def discover_apps(apps_root: Path) -> list[AppEntry]:
             owner = ""
             refresh = ""
             errs = [CompilationError(element="app", message=str(exc))]
-            gmeta = {
-                "description": "",
-                "category": "Dot Cloud Lockfile" if has_lock else "SQL & Exploration",
-                "theme_color": None,
-                "query_kinds": [],
-                "has_plotly": False,
-                "has_markdown": False,
-                "query_count": 0,
-                "chart_count": 0,
-            }
+            gmeta = _default_gallery_meta(has_lock)
         entries.append(
             AppEntry(
                 app_id=app_id,
@@ -597,9 +612,7 @@ def _synthesize_filter_options(doc: DotDocument) -> DotDocument:
                 ep_table = ep.table or ep.lead_table or doc.default_lead_table
                 if ep_table and ep_table != table:
                     continue
-                ep_col = ep.column or (
-                    ep_name if (ep.table or ep.lead_table or ep_name == col) else None
-                )
+                ep_col = ep.column or (ep_name if (ep.table or ep.lead_table or ep_name == col) else None)
                 if ep_col and is_valid_identifier(ep_col):
                     if ep.type in {"multi_select", "searchable_multi_select"}:
                         sql_where_parts.append(f"(${ep_name} IS NULL OR {ep_col} IN ${ep_name})")
@@ -730,13 +743,15 @@ def _resolve_cache_dir(base_dir: Path, explicit: Path | None) -> Path:
 def _viewer_cache_key(viewer: dict[str, Any] | None) -> str:
     if not viewer:
         return ""
-    return make_cache_key({
-        "iss": str(viewer.get("iss") or "").strip().rstrip("/"),
-        "sub": str(viewer.get("sub") or "").strip(),
-        "email": str(viewer.get("email") or "").strip().lower(),
-        "groups": sorted(str(g) for g in (viewer.get("groups") or [])),
-        "attributes": viewer.get("attributes") or {},
-    })
+    return make_cache_key(
+        {
+            "iss": str(viewer.get("iss") or "").strip().rstrip("/"),
+            "sub": str(viewer.get("sub") or "").strip(),
+            "email": str(viewer.get("email") or "").strip().lower(),
+            "groups": sorted(str(g) for g in (viewer.get("groups") or [])),
+            "attributes": viewer.get("attributes") or {},
+        }
+    )
 
 
 class AppRuntimeEngine:
@@ -906,16 +921,7 @@ class AppRuntimeEngine:
             owner = ""
             refresh = ""
             errs = [CompilationError(element="app", message=str(exc))]
-            gmeta = {
-                "description": "",
-                "category": "Dot Cloud Lockfile" if has_lock else "SQL & Exploration",
-                "theme_color": None,
-                "query_kinds": [],
-                "has_plotly": False,
-                "has_markdown": False,
-                "query_count": 0,
-                "chart_count": 0,
-            }
+            gmeta = _default_gallery_meta(has_lock)
         entry = AppEntry(
             app_id=app_id,
             path=resolved,
@@ -952,7 +958,11 @@ class AppRuntimeEngine:
                 return self.apps_root
             raise FileNotFoundError(f"App '{app_id}' not found")
         candidate = (self.base_dir / f"{cleaned}.app").resolve()
-        if not candidate.is_relative_to(self.base_dir) or _is_ignored(candidate) or not candidate.is_file():
+        if (
+            not candidate.is_relative_to(self.base_dir)
+            or _is_ignored(candidate, root=self.base_dir)
+            or not candidate.is_file()
+        ):
             raise FileNotFoundError(f"App '{app_id}' not found")
         return candidate
 
@@ -961,7 +971,7 @@ class AppRuntimeEngine:
         if self.apps_root.is_file() and self.apps_root.suffix == ".app":
             files = [self.apps_root]
         else:
-            files = [fp for fp in sorted(self.base_dir.rglob("*.app")) if not _is_ignored(fp)]
+            files = [fp for fp in sorted(self.base_dir.rglob("*.app")) if not _is_ignored(fp, root=self.base_dir)]
         return [self._parse_file_cached(fp).entry for fp in files]
 
     def load_app(self, app_id: str, viewer: dict[str, Any] | None = None) -> LoadedApp:
@@ -1002,9 +1012,7 @@ class AppRuntimeEngine:
             qualified = f"{pdef.section}.{name}" if pdef.section else name
             if qualified in raw:
                 effective[name] = raw[qualified]
-            elif not pdef.section and name in raw:
-                effective[name] = raw[name]
-            elif pdef.section and name not in file_level_names and name in raw:
+            elif (not pdef.section and name in raw) or (pdef.section and name not in file_level_names and name in raw):
                 effective[name] = raw[name]
             else:
                 effective[name] = pdef.default
@@ -1130,11 +1138,7 @@ class AppRuntimeEngine:
         ]
         if not enforced_params:
             return
-        missing = [
-            pname
-            for pname, _pdef in enforced_params
-            if not re.search(rf"\${re.escape(pname)}\b", query_body)
-        ]
+        missing = [pname for pname, _pdef in enforced_params if not re.search(rf"\${re.escape(pname)}\b", query_body)]
         if missing:
             names = ", ".join(missing)
             target = query.lead_table or query.source or "target source"
@@ -1274,14 +1278,16 @@ class AppRuntimeEngine:
                     connector_type=dialect,
                     allow_unset_enforced=explain_only,
                 )
-                cache_key = make_cache_key({
-                    "app": loaded.entry.app_id,
-                    "q": query.name,
-                    "kind": "sql",
-                    "conn": conn.name,
-                    "sql": rendered_sql,
-                    "viewer": viewer_key,
-                })
+                cache_key = make_cache_key(
+                    {
+                        "app": loaded.entry.app_id,
+                        "q": query.name,
+                        "kind": "sql",
+                        "conn": conn.name,
+                        "sql": rendered_sql,
+                        "viewer": viewer_key,
+                    }
+                )
                 use_ttl = 0 if query.trigger == "action" else ttl_s
                 if not explain_only and use_ttl > 0 and not bypass_cache_read:
                     cached = self.memo.get(cache_key, use_ttl)
@@ -1307,7 +1313,7 @@ class AppRuntimeEngine:
                     truncated=truncated,
                     compiled_query=rendered_sql,
                     query_language="sql",
-                    computed_at=datetime.now(timezone.utc).isoformat(),
+                    computed_at=datetime.now(UTC).isoformat(),
                     served_from="executed",
                     execution_time_ms=int((time.monotonic() - start) * 1000),
                 )
@@ -1356,15 +1362,17 @@ class AppRuntimeEngine:
                     if (not explain_only and use_ttl > 0)
                     else (model_path_eff or "")
                 )
-                cache_key = make_cache_key({
-                    "app": loaded.entry.app_id,
-                    "q": query.name,
-                    "kind": "malloy",
-                    "model": model_path_eff or "",
-                    "model_fp": model_fp,
-                    "query": rendered_malloy,
-                    "viewer": viewer_key,
-                })
+                cache_key = make_cache_key(
+                    {
+                        "app": loaded.entry.app_id,
+                        "q": query.name,
+                        "kind": "malloy",
+                        "model": model_path_eff or "",
+                        "model_fp": model_fp,
+                        "query": rendered_malloy,
+                        "viewer": viewer_key,
+                    }
+                )
                 if not explain_only and use_ttl > 0 and not bypass_cache_read:
                     cached = self.memo.get(cache_key, use_ttl)
                     if cached is not None:
@@ -1391,7 +1399,7 @@ class AppRuntimeEngine:
                     compiled_query=rendered_malloy,
                     warehouse_sql=warehouse_sql,
                     query_language="malloy",
-                    computed_at=datetime.now(timezone.utc).isoformat(),
+                    computed_at=datetime.now(UTC).isoformat(),
                     served_from="executed",
                     execution_time_ms=int((time.monotonic() - start) * 1000),
                 )
@@ -1524,16 +1532,18 @@ class AppRuntimeEngine:
                     execution_time_ms=int((time.monotonic() - start) * 1000),
                 )
 
-            cache_key = make_cache_key({
-                "app": loaded.entry.app_id,
-                "q": query.name,
-                "kind": "python",
-                "code": query.body,
-                "params": py_params,
-                "uploads": {k: v["upload_id"] for k, v in upload_map.items()},
-                "inputs": input_hashes,
-                "viewer": viewer_key,
-            })
+            cache_key = make_cache_key(
+                {
+                    "app": loaded.entry.app_id,
+                    "q": query.name,
+                    "kind": "python",
+                    "code": query.body,
+                    "params": py_params,
+                    "uploads": {k: v["upload_id"] for k, v in upload_map.items()},
+                    "inputs": input_hashes,
+                    "viewer": viewer_key,
+                }
+            )
             # Never cache action-triggered queries
             use_ttl = 0 if query.trigger == "action" else ttl_s
             if use_ttl > 0 and not bypass_cache_read:
@@ -1558,7 +1568,9 @@ class AppRuntimeEngine:
                 for line in run_res.stdout.rstrip("\n").splitlines():
                     logger.info(f"[{loaded.entry.app_id}:{query.name}] {line}")
             elapsed_ms = int((time.monotonic() - start) * 1000)
-            py_stdout = run_res.stdout[:16000] if (self.dev_mode and run_res.stdout and run_res.stdout.strip()) else None
+            py_stdout = (
+                run_res.stdout[:16000] if (self.dev_mode and run_res.stdout and run_res.stdout.strip()) else None
+            )
             if not run_res.ok:
                 return DatasetResult(
                     query_name=query.name,
@@ -1590,10 +1602,7 @@ class AppRuntimeEngine:
                     )
                 truncated = truncated or (len(df) > DEFAULT_MAX_ROWS)
                 sliced_df = df.iloc[:DEFAULT_MAX_ROWS]
-                rows = [
-                    {str(k): to_jsonable(v) for k, v in rec.items()}
-                    for rec in sliced_df.to_dict("records")
-                ]
+                rows = [{str(k): to_jsonable(v) for k, v in rec.items()} for rec in sliced_df.to_dict("records")]
                 columns = [
                     ColumnDef(
                         name=str(c),
@@ -1631,7 +1640,7 @@ class AppRuntimeEngine:
                 figure=figure_payload,
                 message=run_res.message,
                 stdout=py_stdout,
-                computed_at=datetime.now(timezone.utc).isoformat(),
+                computed_at=datetime.now(UTC).isoformat(),
                 served_from="executed",
                 execution_time_ms=elapsed_ms,
             )
@@ -1715,9 +1724,7 @@ class AppRuntimeEngine:
         # Compute FULL transitive blocked-by-action closure across the complete query graph
         # BEFORE removing any nodes so multi-hop chains (action -> q2 -> q3 -> q4) all fail cleanly.
         blocked_by_action: dict[str, str] = {
-            q.name: q.name
-            for q in doc.queries
-            if q.trigger == "action" and q.name not in allowed_actions
+            q.name: q.name for q in doc.queries if q.trigger == "action" and q.name not in allowed_actions
         }
         changed = True
         while changed:
@@ -1764,6 +1771,7 @@ class AppRuntimeEngine:
             pool = ThreadPoolExecutor(max_workers=max_workers)
             pending: dict[Future[DatasetResult], str] = {}
             try:
+
                 def _submit(qname: str) -> int:
                     offset_ms = int((time.monotonic() - run_start) * 1000)
                     start_offsets[qname] = offset_ms
@@ -1845,7 +1853,7 @@ class AppRuntimeEngine:
 
         yield {
             "type": "done",
-            "data_computed_at": datetime.now(timezone.utc).isoformat(),
+            "data_computed_at": datetime.now(UTC).isoformat(),
             "datasets_count": len(datasets),
             "failed_count": sum(1 for d in datasets.values() if d.status == "failed"),
         }
@@ -1976,7 +1984,7 @@ class AppRuntimeEngine:
                                     query=q.name,
                                     message=(
                                         f"Non-action query '{q.name}' depends on action query '{dep_name}' via `inputs=`. "
-                                        "Action queries (`trigger=\"action\"`) cannot run automatically."
+                                        'Action queries (`trigger="action"`) cannot run automatically.'
                                     ),
                                     fix=(
                                         f'Remove "{dep_name}" from inputs= on <query name="{q.name}">, '
@@ -2025,24 +2033,23 @@ class AppRuntimeEngine:
                                 ),
                                 line=q.start_line,
                                 query=q.name,
-                                fix=f"Guard with `(${pname} IS NULL OR col = ${pname})` or add default= on <filter name=\"{pname}\">.",
+                                fix=f'Guard with `(${pname} IS NULL OR col = ${pname})` or add default= on <filter name="{pname}">.',
                             )
                         )
-                elif q.kind == "python":
-                    if not _python_emits_output(q.body):
-                        issues.append(
-                            ValidationIssue(
-                                app_id=entry.app_id,
-                                path=entry.rel_path,
-                                severity="warning",
-                                message=(
-                                    f"Python query '{q.name}' never calls save_df(), save_figure(), or set_message()."
-                                ),
-                                line=q.start_line,
-                                query=q.name,
-                                fix="Call save_df(df), save_figure(fig), or set_message(...) at the end of the Python query.",
-                            )
+                elif q.kind == "python" and not _python_emits_output(q.body):
+                    issues.append(
+                        ValidationIssue(
+                            app_id=entry.app_id,
+                            path=entry.rel_path,
+                            severity="warning",
+                            message=(
+                                f"Python query '{q.name}' never calls save_df(), save_figure(), or set_message()."
+                            ),
+                            line=q.start_line,
+                            query=q.name,
+                            fix="Call save_df(df), save_figure(fig), or set_message(...) at the end of the Python query.",
                         )
+                    )
 
             if execute:
                 # Execute full non-action DAG (including Python!) to catch runtime errors and validate schemas + data quality
@@ -2207,7 +2214,7 @@ class AppRuntimeEngine:
                     line=node.start_line,
                     query=src or None,
                     message=(
-                        f"<chart source=\"{src}\"> uses legacy `request=` prose without native encoding "
+                        f'<chart source="{src}"> uses legacy `request=` prose without native encoding '
                         "attributes (`x`, `y`, `path`, `col`, `value`) or a sibling `.assets/<id>.chart.json` artifact."
                     ),
                     fix=(
@@ -2236,7 +2243,7 @@ class AppRuntimeEngine:
         issues: list[ValidationIssue],
     ) -> None:
         query_names = set(by_name)
-        formatter_candidates = sorted(VALID_PIPE_FORMATTERS) + ["decimal:2"]
+        formatter_candidates = [*sorted(VALID_PIPE_FORMATTERS), "decimal:2"]
         for node in nodes:
             if node.tag == "button":
                 action = (node.attrs.get("action") or "").strip()
@@ -2270,7 +2277,7 @@ class AppRuntimeEngine:
                                 severity="warning",
                                 message=(
                                     f"<button action=\"{action}\"> points to query '{action}' which does not set "
-                                    "`trigger=\"action\"` (it will also run automatically on every page load)."
+                                    '`trigger="action"` (it will also run automatically on every page load).'
                                 ),
                                 line=node.start_line,
                                 query=action,
@@ -2379,7 +2386,7 @@ class AppRuntimeEngine:
                             app_id=entry.app_id,
                             path=entry.rel_path,
                             severity="error",
-                            message=f"<{node.tag} click-filter=\"\"> needs a filter name (e.g. click-filter=\"region\").",
+                            message=f'<{node.tag} click-filter=""> needs a filter name (e.g. click-filter="region").',
                             line=node.start_line,
                             code="ERR-FILTER-REF",
                             fix="Set click-filter to the name of a declared <filter>.",
@@ -2424,7 +2431,7 @@ class AppRuntimeEngine:
                                     path=entry.rel_path,
                                     severity="error",
                                     message=(
-                                        f"<{node.tag} click-filter=\"{raw}\"> references missing column '{target_col}' on source=\"{src}\".{did_you_mean} "
+                                        f'<{node.tag} click-filter="{raw}"> references missing column \'{target_col}\' on source="{src}".{did_you_mean} '
                                         f"Query returns: {shown}."
                                     ),
                                     line=node.start_line,
@@ -2459,8 +2466,8 @@ class AppRuntimeEngine:
                     path=entry.rel_path,
                     severity="warning",
                     message=(
-                        "[dot-cloud] `<meta name=\"connection\">` is standalone-only; Dot Cloud requires "
-                        "`connection=` or `lead-table=` directly on each `<query type=\"raw-sql\">`."
+                        '[dot-cloud] `<meta name="connection">` is standalone-only; Dot Cloud requires '
+                        '`connection=` or `lead-table=` directly on each `<query type="raw-sql">`.'
                     ),
                 )
             )
@@ -2471,7 +2478,7 @@ class AppRuntimeEngine:
                     path=entry.rel_path,
                     severity="warning",
                     message=(
-                        "[dot-cloud] `<meta name=\"model\">` is standalone-only; Dot Cloud binds Malloy sources via "
+                        '[dot-cloud] `<meta name="model">` is standalone-only; Dot Cloud binds Malloy sources via '
                         "`lead-table=` + `.app.lock`."
                     ),
                 )
@@ -2483,7 +2490,7 @@ class AppRuntimeEngine:
                     path=entry.rel_path,
                     severity="warning",
                     message=(
-                        f"[dot-cloud] `<theme preset=\"{doc.config.theme.preset}\">` named theme presets are standalone-only; "
+                        f'[dot-cloud] `<theme preset="{doc.config.theme.preset}">` named theme presets are standalone-only; '
                         "expand explicit `color=`, `base=`, `space=`, `radius=` attributes for Dot Cloud."
                     ),
                 )
@@ -2495,7 +2502,7 @@ class AppRuntimeEngine:
                         app_id=entry.app_id,
                         path=entry.rel_path,
                         severity="warning",
-                        message=f"[dot-cloud] `<filter name=\"{key}\" type=\"file\">` is standalone-only (not supported in Dot Cloud).",
+                        message=f'[dot-cloud] `<filter name="{key}" type="file">` is standalone-only (not supported in Dot Cloud).',
                     )
                 )
             if pdef.table and not pdef.lead_table:
@@ -2505,7 +2512,7 @@ class AppRuntimeEngine:
                         path=entry.rel_path,
                         severity="warning",
                         message=(
-                            f"[dot-cloud] `<filter name=\"{key}\" table=\"{pdef.table}\">`: use `lead-table=\"{pdef.table}\"` "
+                            f'[dot-cloud] `<filter name="{key}" table="{pdef.table}">`: use `lead-table="{pdef.table}"` '
                             "for Dot Cloud compatibility."
                         ),
                     )
@@ -2520,7 +2527,7 @@ class AppRuntimeEngine:
                         path=entry.rel_path,
                         severity="warning",
                         message=(
-                            f"[dot-cloud] `<query name=\"{q.name}\" src=\"{q.src}\">` external query files are standalone-only; "
+                            f'[dot-cloud] `<query name="{q.name}" src="{q.src}">` external query files are standalone-only; '
                             "inline the query body before pushing to Dot Cloud."
                         ),
                         line=q.start_line,
@@ -2534,8 +2541,8 @@ class AppRuntimeEngine:
                         path=entry.rel_path,
                         severity="warning",
                         message=(
-                            f"[dot-cloud] `<query name=\"{q.name}\" type=\"raw-malloy\">` is standalone-only; "
-                            "Dot Cloud expects `type=\"malloy\"` with `lead-table=` + `.app.lock`."
+                            f'[dot-cloud] `<query name="{q.name}" type="raw-malloy">` is standalone-only; '
+                            'Dot Cloud expects `type="malloy"` with `lead-table=` + `.app.lock`.'
                         ),
                         line=q.start_line,
                         query=q.name,
@@ -2549,7 +2556,7 @@ class AppRuntimeEngine:
                         severity="warning",
                         message=(
                             f"[dot-cloud] Literal Malloy query '{q.name}' (`run: ...` / `model=`) is standalone-only; "
-                            "Dot Cloud expects NL `type=\"malloy\"` with `lead-table=` + `.app.lock`."
+                            'Dot Cloud expects NL `type="malloy"` with `lead-table=` + `.app.lock`.'
                         ),
                         line=q.start_line,
                         query=q.name,
@@ -2562,7 +2569,7 @@ class AppRuntimeEngine:
                         path=entry.rel_path,
                         severity="warning",
                         message=(
-                            f"[dot-cloud] `<query name=\"{q.name}\" type=\"raw-sql\">` needs `connection=` or `lead-table=` "
+                            f'[dot-cloud] `<query name="{q.name}" type="raw-sql">` needs `connection=` or `lead-table=` '
                             "on the tag for Dot Cloud."
                         ),
                         line=q.start_line,
@@ -2577,7 +2584,7 @@ class AppRuntimeEngine:
                             path=entry.rel_path,
                             severity="warning",
                             message=(
-                                f"[dot-cloud] `<query name=\"{q.name}\" trigger=\"action\">` is standalone-only "
+                                f'[dot-cloud] `<query name="{q.name}" trigger="action">` is standalone-only '
                                 "(Dot Cloud executes non-on-demand queries on page load)."
                             ),
                             line=q.start_line,
@@ -2633,7 +2640,7 @@ class AppRuntimeEngine:
                                 severity="warning",
                                 message=(
                                     f"[dot-cloud] Python query '{q.name}' calls 1-arg `save_df(df)`; pass 2-arg "
-                                    f"`save_df(df, \"{q.name}\")` for Dot Cloud parity."
+                                    f'`save_df(df, "{q.name}")` for Dot Cloud parity.'
                                 ),
                                 line=q.start_line,
                                 query=q.name,
@@ -2688,7 +2695,7 @@ class AppRuntimeEngine:
                         app_id=entry.app_id,
                         path=entry.rel_path,
                         severity="warning",
-                        message="[dot-cloud] `<chart type=\"plotly\">` (deterministic Python Plotly) is standalone-only.",
+                        message='[dot-cloud] `<chart type="plotly">` (deterministic Python Plotly) is standalone-only.',
                         line=node.start_line,
                     )
                 )
@@ -2698,7 +2705,7 @@ class AppRuntimeEngine:
                         app_id=entry.app_id,
                         path=entry.rel_path,
                         severity="warning",
-                        message=f"[dot-cloud] `<button action=\"{node.attrs['action']}\">` is standalone-only.",
+                        message=f'[dot-cloud] `<button action="{node.attrs["action"]}">` is standalone-only.',
                         line=node.start_line,
                     )
                 )
@@ -2719,7 +2726,7 @@ class AppRuntimeEngine:
                         path=entry.rel_path,
                         severity="warning",
                         message=(
-                            f"[dot-cloud] `<{node.tag} click-filter=\"{node.attrs['click-filter']}\">` is standalone-only."
+                            f'[dot-cloud] `<{node.tag} click-filter="{node.attrs["click-filter"]}">` is standalone-only.'
                         ),
                         line=node.start_line,
                     )
@@ -2774,11 +2781,7 @@ class AppRuntimeEngine:
                     query=src,
                     code="ERR-COLUMN-NOT-FOUND",
                     suggestion=suggestion,
-                    fix=(
-                        f"Replace '{missing_col}' with '{suggestion}'."
-                        if suggestion
-                        else f"Use one of: {shown}."
-                    ),
+                    fix=(f"Replace '{missing_col}' with '{suggestion}'." if suggestion else f"Use one of: {shown}."),
                 )
             )
 
@@ -2794,7 +2797,7 @@ class AppRuntimeEngine:
                     continue
                 if cname and cname.lower() not in cols_lower:
                     _append_missing_col(
-                        desc=f"<{kpi_node.tag} {attr}=\"{cname}\"> on source=\"{src}\"",
+                        desc=f'<{kpi_node.tag} {attr}="{cname}"> on source="{src}"',
                         missing_col=cname,
                         src=src,
                         cols=cols,
@@ -2807,7 +2810,7 @@ class AppRuntimeEngine:
                     scols = query_columns[spark_src]
                     if spark_col.lower() not in {c.lower() for c in scols}:
                         _append_missing_col(
-                            desc=f"<{kpi_node.tag} {spark_attr}=\"{spark_col}\"> on spark-source=\"{spark_src}\"",
+                            desc=f'<{kpi_node.tag} {spark_attr}="{spark_col}"> on spark-source="{spark_src}"',
                             missing_col=spark_col,
                             src=spark_src,
                             cols=scols,
@@ -2862,9 +2865,7 @@ class AppRuntimeEngine:
                     continue
                 cols_lower = {c.lower() for c in cols}
                 expected = [
-                    node.attrs[a].strip()
-                    for a in ("x", "label", "kind", "until")
-                    if (node.attrs.get(a) or "").strip()
+                    node.attrs[a].strip() for a in ("x", "label", "kind", "until") if (node.attrs.get(a) or "").strip()
                 ]
                 for miss in [c for c in expected if c.lower() not in cols_lower]:
                     _append_missing_col(
@@ -2899,7 +2900,7 @@ class AppRuntimeEngine:
                             app_id=entry.app_id,
                             path=entry.rel_path,
                             severity="error",
-                            message=f"<data-table source=\"{src}\">: {prob}{did_you_mean}",
+                            message=f'<data-table source="{src}">: {prob}{did_you_mean}',
                             line=node.start_line,
                             query=src,
                             code="ERR-COLUMN-NOT-FOUND",
@@ -2918,7 +2919,7 @@ class AppRuntimeEngine:
                             cname = (cdef.attrs.get("name") or "").strip()
                             if cname and cname.lower() not in cols_lower:
                                 _append_missing_col(
-                                    desc=f"<data-table source=\"{src}\"> <column name=\"{cname}\">",
+                                    desc=f'<data-table source="{src}"> <column name="{cname}">',
                                     missing_col=cname,
                                     src=src,
                                     cols=cols,
@@ -3030,11 +3031,11 @@ class AppRuntimeEngine:
                 # Check all-NULL on y / value / col
                 y_cols = [p.strip() for p in (node.attrs.get("y") or "").split(",") if p.strip()]
                 for c in y_cols:
-                    _check_all_null(src, c, f"<chart type=\"{chart_type or 'chart'}\">", node.start_line)
+                    _check_all_null(src, c, f'<chart type="{chart_type or "chart"}">', node.start_line)
                 for attr in ("value", "col"):
                     c = (node.attrs.get(attr) or "").strip()
                     if c:
-                        _check_all_null(src, c, f"<chart type=\"{chart_type or 'chart'}\">", node.start_line)
+                        _check_all_null(src, c, f'<chart type="{chart_type or "chart"}">', node.start_line)
 
                 # Check single-value x axis on line / area charts
                 if chart_type in {"line", "area"}:
@@ -3053,14 +3054,14 @@ class AppRuntimeEngine:
                                         path=entry.rel_path,
                                         severity="warning",
                                         message=(
-                                            f"<chart type=\"{chart_type}\" source=\"{src}\"> has only 1 distinct '{x_col}' value ({only_val!r}); "
+                                            f'<chart type="{chart_type}" source="{src}"> has only 1 distinct \'{x_col}\' value ({only_val!r}); '
                                             f"a {chart_type} chart renders as a single point."
                                         ),
                                         line=node.start_line,
                                         query=src,
                                         code="WARN-SINGLE-VALUE-AXIS",
                                         suggestion="bar",
-                                        fix="Widen the date range/group-by, or use type=\"bar\" or <kpi> for a single reading.",
+                                        fix='Widen the date range/group-by, or use type="bar" or <kpi> for a single reading.',
                                     )
                                 )
 
@@ -3097,7 +3098,7 @@ class AppRuntimeEngine:
             elif q.kind in {"sql_request", "dbt_sl_request"} and q.name not in lock_by_name:
                 has_open_param_consumer = True
         for node in nodes:
-            for attr in CHART_VIEW_BINDING_ATTRS + ("view-columns", "when", "condition"):
+            for attr in (*CHART_VIEW_BINDING_ATTRS, "view-columns", "when", "condition"):
                 val = (node.attrs.get(attr) or "").strip()
                 if val:
                     for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", val):

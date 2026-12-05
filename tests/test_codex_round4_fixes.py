@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import sqlite3
 import subprocess
 import sys
@@ -66,7 +65,9 @@ def test_r4_01_mandatory_rls_preserves_literal_all_and_fails_closed(tmp_path: Pa
         "SELECT * FROM t WHERE ($region IS NULL OR region = $region) "
         "AND ($tier IS NULL OR tier = $tier) AND ($opt IS NULL OR opt = $opt)"
     )
-    rendered, binds = rewrite_params(sql, {"region": "EMEA", "tier": "All", "opt": "All"}, defs, connector_type="duckdb")
+    rendered, binds = rewrite_params(
+        sql, {"region": "EMEA", "tier": "All", "opt": "All"}, defs, connector_type="duckdb"
+    )
     assert binds == ["EMEA", "All"]
     assert "'All'" in rendered
     assert "tier = 'All'" in rendered
@@ -85,7 +86,8 @@ def test_r4_01_mandatory_rls_preserves_literal_all_and_fails_closed(tmp_path: Pa
     )
     assert "'All'" in rendered_m
     assert "'all'" in rendered_m
-    assert "All" in binds_m and "all" in binds_m
+    assert "All" in binds_m
+    assert "all" in binds_m
 
     # Direct Malloy binder: enforced "All" evaluates ($tier is null) -> false and binds 'All'
     malloy_tpl = "run: t -> { where: ($region is null or region ? $region) and ($tier is null or tier ? $tier) and ($opt is null or opt ? $opt) }"
@@ -97,9 +99,13 @@ def test_r4_01_mandatory_rls_preserves_literal_all_and_fails_closed(tmp_path: Pa
 
     # Enforced param normalizing to None / empty MUST fail closed in both SQL & Malloy binders
     with pytest.raises(ParamResolutionError, match="ERR-RLS-SCOPE"):
-        rewrite_params("SELECT * FROM t WHERE ($tier IS NULL OR tier = $tier)", {"tier": ""}, defs, connector_type="duckdb")
+        rewrite_params(
+            "SELECT * FROM t WHERE ($tier IS NULL OR tier = $tier)", {"tier": ""}, defs, connector_type="duckdb"
+        )
     with pytest.raises(ParamResolutionError, match="ERR-RLS-SCOPE"):
-        rewrite_params("SELECT * FROM t WHERE ($tier IS NULL OR tier = $tier)", {"tier": None}, defs, connector_type="duckdb")
+        rewrite_params(
+            "SELECT * FROM t WHERE ($tier IS NULL OR tier = $tier)", {"tier": None}, defs, connector_type="duckdb"
+        )
     with pytest.raises(ParamResolutionError, match="ERR-RLS-SCOPE"):
         insert_malloy_params("run: t -> { where: ($tier is null or tier ? $tier) }", defs, {"tier": ""})
 
@@ -154,14 +160,14 @@ def _install_fake_oidc_oauth(monkeypatch: pytest.MonkeyPatch, token_queue: list[
     # Provide a minimal HMAC-backed `itsdangerous` when optional [oidc] extra is not installed
     if "itsdangerous" not in sys.modules:
         try:
-            import itsdangerous  # noqa: F401
+            import itsdangerous  # noqa: F401  # ty: ignore[import-not-found]
         except ImportError:
             fake_exc = types.ModuleType("itsdangerous.exc")
 
             class BadSignature(Exception):
                 pass
 
-            fake_exc.BadSignature = BadSignature  # type: ignore[attr-defined]
+            fake_exc.__dict__["BadSignature"] = BadSignature
 
             class _TimestampSigner:
                 def __init__(self, secret_key: str) -> None:
@@ -182,8 +188,7 @@ def _install_fake_oidc_oauth(monkeypatch: pytest.MonkeyPatch, token_queue: list[
                     return val
 
             fake_its = types.ModuleType("itsdangerous")
-            fake_its.TimestampSigner = _TimestampSigner  # type: ignore[attr-defined]
-            fake_its.exc = fake_exc  # type: ignore[attr-defined]
+            fake_its.__dict__.update(TimestampSigner=_TimestampSigner, exc=fake_exc)
             monkeypatch.setitem(sys.modules, "itsdangerous", fake_its)
             monkeypatch.setitem(sys.modules, "itsdangerous.exc", fake_exc)
 
@@ -203,11 +208,11 @@ def _install_fake_oidc_oauth(monkeypatch: pytest.MonkeyPatch, token_queue: list[
             return client
 
     fake_starlette_client = types.ModuleType("authlib.integrations.starlette_client")
-    fake_starlette_client.OAuth = _FakeOAuth  # type: ignore[attr-defined]
+    fake_starlette_client.__dict__["OAuth"] = _FakeOAuth
     fake_integrations = types.ModuleType("authlib.integrations")
-    fake_integrations.starlette_client = fake_starlette_client  # type: ignore[attr-defined]
+    fake_integrations.__dict__["starlette_client"] = fake_starlette_client
     fake_authlib = types.ModuleType("authlib")
-    fake_authlib.integrations = fake_integrations  # type: ignore[attr-defined]
+    fake_authlib.__dict__["integrations"] = fake_integrations
     monkeypatch.setitem(sys.modules, "authlib", fake_authlib)
     monkeypatch.setitem(sys.modules, "authlib.integrations", fake_integrations)
     monkeypatch.setitem(sys.modules, "authlib.integrations.starlette_client", fake_starlette_client)
@@ -221,11 +226,14 @@ def test_r4_02a_oidc_identity_isolation_and_stable_principal(tmp_path: Path, mon
     k1 = viewer_owner_key(v1)
     k2 = viewer_owner_key(v2)
     k3 = viewer_owner_key(v3)
-    assert k1 != "anonymous" and k2 != "anonymous"
+    assert k1 != "anonymous"
+    assert k2 != "anonymous"
     assert k1 != k2
     assert k1 != k3
-    assert "https://idp.example.com/" in k1 and "sub-alpha" in k1
-    assert "https://idp.example.com" in k2 and "sub-beta" in k2
+    assert "https://idp.example.com/" in k1
+    assert "sub-alpha" in k1
+    assert "https://idp.example.com" in k2
+    assert "sub-beta" in k2
     assert _viewer_isolation_key(v1) == k1
     assert _viewer_isolation_key(v2) == k2
     assert viewer_owner_key({"email": "Alice@Acme.com"}) == "user:alice@acme.com"
@@ -269,7 +277,10 @@ save_df(df)
     r_cb1 = c1.get("/auth/callback", follow_redirects=False)
     assert r_cb1.status_code in {302, 307}
     assert c1.get("/api/apps").status_code == 200
-    assert c1.post("/api/apps/sim/state", json={"key": "secret", "value": "only-sub-1"}, headers=same_origin).status_code == 200
+    assert (
+        c1.post("/api/apps/sim/state", json={"key": "secret", "value": "only-sub-1"}, headers=same_origin).status_code
+        == 200
+    )
     up1 = c1.post(
         "/api/apps/sim/uploads",
         files={"file": ("plan.csv", b"a,b\n1,2\n", "text/csv")},
@@ -335,7 +346,10 @@ def test_r4_02b_oidc_secure_cookies_logout_post_csrf_and_dev_ws_origin(tmp_path:
     assert c_https.get("/api/apps").status_code == 200
 
     # 3. Cross-origin / headerless POST to logout or state mutation -> 403 CSRF
-    assert c_https.post("/auth/logout", headers={"Origin": "https://evil.example"}, follow_redirects=False).status_code == 403
+    assert (
+        c_https.post("/auth/logout", headers={"Origin": "https://evil.example"}, follow_redirects=False).status_code
+        == 403
+    )
     assert c_https.post("/auth/logout", follow_redirects=False).status_code == 403
     assert (
         c_https.post(
@@ -368,12 +382,13 @@ def test_r4_02b_oidc_secure_cookies_logout_post_csrf_and_dev_ws_origin(tmp_path:
     engine_dev = AppRuntimeEngine(tmp_path, dev_mode=True)
     app_dev = create_app(engine_dev, auth_config=AuthConfig(mode="none"))
     c_dev = TestClient(app_dev)
-    with pytest.raises(WebSocketDisconnect):
-        with c_dev.websocket_connect("/ws/reload", headers={"Origin": "https://evil.example"}):
-            pass
-    with pytest.raises(WebSocketDisconnect):
-        with c_dev.websocket_connect("/ws/reload", headers={"Origin": "null"}):
-            pass
+    with (
+        pytest.raises(WebSocketDisconnect),
+        c_dev.websocket_connect("/ws/reload", headers={"Origin": "https://evil.example"}),
+    ):
+        pass
+    with pytest.raises(WebSocketDisconnect), c_dev.websocket_connect("/ws/reload", headers={"Origin": "null"}):
+        pass
     # Loopback & same-origin connect cleanly
     with c_dev.websocket_connect("/ws/reload", headers={"Origin": "http://localhost:5173"}):
         pass
@@ -402,11 +417,26 @@ def test_r4_03_shared_multi_worker_uploads_and_missing_upload_error(tmp_path: Pa
     rec = worker_a.uploads.save("plan.csv", csv_bytes, owner_key=alice_key, content_type="text/csv")
 
     # Worker B resolves Worker A's upload consistently via shared uploads.db
-    ds_a, _ = worker_a.execute_named_query("03_interactive_python_simulator", "forecast_table", param_values={"uploaded_plan": rec.upload_id}, viewer=alice, refresh=True)
-    ds_b, _ = worker_b.execute_named_query("03_interactive_python_simulator", "forecast_table", param_values={"uploaded_plan": rec.upload_id}, viewer=alice, refresh=True)
-    assert ds_a.status == "completed" and ds_b.status == "completed"
-    assert len(ds_a.rows) == 2 and len(ds_b.rows) == 2
-    assert ds_a.rows[0]["arr"] == 1200000 and ds_b.rows[0]["arr"] == 1200000
+    ds_a, _ = worker_a.execute_named_query(
+        "03_interactive_python_simulator",
+        "forecast_table",
+        param_values={"uploaded_plan": rec.upload_id},
+        viewer=alice,
+        refresh=True,
+    )
+    ds_b, _ = worker_b.execute_named_query(
+        "03_interactive_python_simulator",
+        "forecast_table",
+        param_values={"uploaded_plan": rec.upload_id},
+        viewer=alice,
+        refresh=True,
+    )
+    assert ds_a.status == "completed"
+    assert ds_b.status == "completed"
+    assert len(ds_a.rows) == 2
+    assert len(ds_b.rows) == 2
+    assert ds_a.rows[0]["arr"] == 1200000
+    assert ds_b.rows[0]["arr"] == 1200000
 
     # Unknown upload ID MUST fail explicitly with ERR-UPLOAD-NOT-FOUND (never fall back to 24 default rows!)
     ds_missing, _ = worker_b.execute_named_query(
@@ -468,7 +498,8 @@ def test_r4_04_strict_chart_artifact_trace_validation(tmp_path: Path):
         fp = assets_dir / "chart-panel.chart.json"
         fp.write_text(json.dumps(bad), encoding="utf-8")
         art, err = validate_chart_artifact_file(fp, card_id="chart-panel")
-        assert art is None and err is not None, f"Should have rejected {bad}"
+        assert art is None, f"Should have rejected {bad}"
+        assert err is not None, f"Should have rejected {bad}"
 
     # Specifically verify the Round 4 repro `{"data": [null], "layout": {}}` across migrate, validate, and export
     (assets_dir / "chart-panel.chart.json").write_text('{"data":[null],"layout":{}}', encoding="utf-8")
@@ -502,7 +533,8 @@ def test_r4_04_strict_chart_artifact_trace_validation(tmp_path: Path):
     valid_fig = {"data": [{"type": "choropleth", "locations": ["DEU"], "z": [10]}], "layout": {}}
     (assets_dir / "chart-panel.chart.json").write_text(json.dumps(valid_fig), encoding="utf-8")
     art_ok, err_ok = validate_chart_artifact_file(assets_dir / "chart-panel.chart.json", card_id="chart-panel")
-    assert art_ok is not None and err_ok is None
+    assert art_ok is not None
+    assert err_ok is None
 
 
 # ---------------------------------------------------------------------------
@@ -653,11 +685,11 @@ def test_r4_07_uv_lock_duckdb_constraint_and_ci_check():
 
 def test_r4_08_sql_comment_boundary_same_line_next_query(tmp_path: Path):
     src = (
-        '<!doctype html><html><head><title>Comment Boundary</title>\n'
+        "<!doctype html><html><head><title>Comment Boundary</title>\n"
         '<query name="a" type="raw-sql" connection="duckdb">SELECT 1 AS a -- daily note</query>'
         '<query name="b" type="raw-sql" connection="duckdb">\n'
-        'SELECT 2 AS b\n'
-        '</query>\n'
+        "SELECT 2 AS b\n"
+        "</query>\n"
         '<query name="c" type="raw-sql" connection="duckdb">SELECT 3 AS c -- inline 1</query>'
         '<query name="d" type="raw-sql" connection="duckdb">SELECT 4 AS d -- inline 2</query>\n'
         '<query name="py_a" type="python">from dot import set_message; set_message("hi") # py note</query>'
@@ -682,8 +714,10 @@ def test_r4_08_sql_comment_boundary_same_line_next_query(tmp_path: Path):
     engine = AppRuntimeEngine(app_p, dev_mode=True)
     ds_a, _ = engine.execute_named_query("comment_chain", "a")
     ds_b, _ = engine.execute_named_query("comment_chain", "b")
-    assert ds_a.status == "completed" and ds_a.rows == [{"a": 1}]
-    assert ds_b.status == "completed" and ds_b.rows == [{"b": 2}]
+    assert ds_a.status == "completed"
+    assert ds_a.rows == [{"a": 1}]
+    assert ds_b.status == "completed"
+    assert ds_b.rows == [{"b": 2}]
 
 
 # ---------------------------------------------------------------------------
@@ -717,25 +751,34 @@ def test_r4_09_cross_worker_sqlite_memo_coherence_and_migration(tmp_path: Path):
     assert "row_rev" in cols
 
     k = make_cache_key({"q": "rev"})
-    ds1 = DatasetResult(query_name="rev", status="completed", columns=[ColumnDef(name="v", type="number")], rows=[{"v": 1}], row_count=1)
-    ds2 = DatasetResult(query_name="rev", status="completed", columns=[ColumnDef(name="v", type="number")], rows=[{"v": 2}], row_count=1)
-    ds3 = DatasetResult(query_name="rev", status="completed", columns=[ColumnDef(name="v", type="number")], rows=[{"v": 3}], row_count=1)
+    ds1 = DatasetResult(
+        query_name="rev", status="completed", columns=[ColumnDef(name="v", type="number")], rows=[{"v": 1}], row_count=1
+    )
+    ds2 = DatasetResult(
+        query_name="rev", status="completed", columns=[ColumnDef(name="v", type="number")], rows=[{"v": 2}], row_count=1
+    )
+    ds3 = DatasetResult(
+        query_name="rev", status="completed", columns=[ColumnDef(name="v", type="number")], rows=[{"v": 3}], row_count=1
+    )
 
     # Worker A writes v1; Worker B warms L1 with v1
     cache_a.put(k, ds1, app_id="app1")
     hit_b1 = cache_b.get(k, ttl_s=300)
-    assert hit_b1 is not None and hit_b1.rows == [{"v": 1}]
+    assert hit_b1 is not None
+    assert hit_b1.rows == [{"v": 1}]
 
     # Worker A refreshes (replaces key WITHOUT clear) -> row_rev bumps 1 -> 2 -> Worker B sees v2 immediately!
     cache_a.put(k, ds2, app_id="app1")
     hit_b2 = cache_b.get(k, ttl_s=300)
-    assert hit_b2 is not None and hit_b2.rows == [{"v": 2}]
+    assert hit_b2 is not None
+    assert hit_b2.rows == [{"v": 2}]
 
     # Worker A clears & replaces with v3 -> Worker B sees v3 immediately!
     cache_a.clear("app1")
     cache_a.put(k, ds3, app_id="app1")
     hit_b3 = cache_b.get(k, ttl_s=300)
-    assert hit_b3 is not None and hit_b3.rows == [{"v": 3}]
+    assert hit_b3 is not None
+    assert hit_b3.rows == [{"v": 3}]
 
 
 # ---------------------------------------------------------------------------
@@ -802,7 +845,7 @@ def test_r4_11_postgres_enforces_standard_conforming_strings_on(tmp_path: Path, 
     executed: list[str] = []
 
     class _FakeCursor:
-        description = [("v", 25)]
+        description = (("v", 25),)
 
         def __enter__(self):
             return self
@@ -830,7 +873,7 @@ def test_r4_11_postgres_enforces_standard_conforming_strings_on(tmp_path: Path, 
             pass
 
     fake_psycopg = types.ModuleType("psycopg")
-    fake_psycopg.connect = lambda *a, **kw: _FakePGConn()  # type: ignore[attr-defined]
+    fake_psycopg.__dict__["connect"] = lambda *a, **kw: _FakePGConn()
     monkeypatch.setitem(sys.modules, "psycopg", fake_psycopg)
 
     reg = ConnectionsRegistry(connections={}, config_dir=tmp_path, workspace_root=tmp_path)
@@ -902,15 +945,14 @@ def test_r4_12_upload_auth_before_parsing_and_streaming_size_limit(tmp_path: Pat
     # Chunked streaming request WITHOUT Content-Length header exceeding cap -> HTTP 413
     boundary = "----dot-test-boundary"
     chunked_parts = [
-        f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"stream.csv\"\r\nContent-Type: text/csv\r\n\r\n".encode(),
+        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="stream.csv"\r\nContent-Type: text/csv\r\n\r\n'.encode(),
         b"0123456789",
         b"abcdefghij",  # pushes total to 20 > 16
         f"\r\n--{boundary}--\r\n".encode(),
     ]
 
     def _chunk_gen():
-        for part in chunked_parts:
-            yield part
+        yield from chunked_parts
 
     r_chunked = client.post(
         "/api/apps/up/uploads",

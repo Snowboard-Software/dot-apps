@@ -7,7 +7,7 @@ import html
 import json
 import mimetypes
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -192,12 +192,12 @@ def _inline_markdown_reference_assets(
     while idx < total:
         line = lines[idx]
         stripped = line.rstrip("\r\n")
-        line_ending = line[len(stripped):]
+        line_ending = line[len(stripped) :]
 
         m_bq = _MD_BQ_PREFIX_RE.match(stripped)
         bq_prefix = m_bq.group("bq") if m_bq else ""
         bq_depth = bq_prefix.count(">")
-        after_bq = stripped[len(bq_prefix):]
+        after_bq = stripped[len(bq_prefix) :]
 
         if fence_char is not None and bq_depth < fence_bq_depth:
             fence_char = None
@@ -211,7 +211,7 @@ def _inline_markdown_reference_assets(
                 fence_char = marker[0]
                 fence_len = len(marker)
                 fence_bq_depth = bq_depth
-            elif marker[0] == fence_char and len(marker) >= fence_len and after_bq[m_fence.end():].strip() == "":
+            elif marker[0] == fence_char and len(marker) >= fence_len and after_bq[m_fence.end() :].strip() == "":
                 fence_char = None
                 fence_len = 0
                 fence_bq_depth = 0
@@ -237,7 +237,7 @@ def _inline_markdown_reference_assets(
         if m_label and idx + 1 < total:
             next_line = lines[idx + 1]
             next_stripped = next_line.rstrip("\r\n")
-            next_ending = next_line[len(next_stripped):]
+            next_ending = next_line[len(next_stripped) :]
             m_cont = _MD_REF_DEST_CONT_RE.match(next_stripped)
             if m_cont and m_cont.group("bq").count(">") <= m_label.group("bq").count(">"):
                 raw_url = (
@@ -434,7 +434,7 @@ def _resolve_asset_to_data_uri(
         src = src[2:]
     if not src.startswith("assets/"):
         return None
-    rel_asset = unquote(src[len("assets/"):]).strip()
+    rel_asset = unquote(src[len("assets/") :]).strip()
     if not rel_asset or rel_asset.startswith("/"):
         return None
 
@@ -482,6 +482,7 @@ def _inline_css_assets(
     workspace_root: Path | None = None,
 ) -> str:
     """Inline `url(assets/...)` references inside CSS text into base64 `data:` URIs."""
+
     def _repl(m: re.Match[str]) -> str:
         uri = _resolve_asset_to_data_uri(m.group("url"), app_path, workspace_root)
         return f'url("{uri}")' if uri is not None else m.group(0)
@@ -495,6 +496,7 @@ def _inline_srcset_assets(
     workspace_root: Path | None = None,
 ) -> str:
     """Inline `assets/...` URL candidates inside an HTML `srcset` attribute."""
+
     def _repl(m: re.Match[str]) -> str:
         uri = _resolve_asset_to_data_uri(m.group("url"), app_path, workspace_root)
         return f"{m.group('prefix')}{uri}" if uri is not None else m.group(0)
@@ -573,7 +575,7 @@ def build_static_bundle(
     }
     return {
         "version": __version__,
-        "exportedAt": exported_at or datetime.now(timezone.utc).isoformat(),
+        "exportedAt": exported_at or datetime.now(UTC).isoformat(),
         "appId": loaded.entry.app_id,
         "title": loaded.entry.title,
         "shell": shell,
@@ -612,9 +614,7 @@ def build_static_html(
     if js_path.is_file():
         viewer_js = _CLOSE_SCRIPT_RE.sub(r"<\\/script", js_path.read_text(encoding="utf-8"))
         viewer_css = (
-            _CLOSE_STYLE_RE.sub(r"<\\/style", css_path.read_text(encoding="utf-8"))
-            if css_path.is_file()
-            else ""
+            _CLOSE_STYLE_RE.sub(r"<\\/style", css_path.read_text(encoding="utf-8")) if css_path.is_file() else ""
         )
         # Include scoped app utilities (e.g. max-w-6xl, space-y-4) when not already bundled in static-viewer.css
         app_utils_path = assets_dir.parent / "app-utilities.css"

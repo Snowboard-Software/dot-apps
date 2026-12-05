@@ -8,16 +8,14 @@ import sqlite3
 from pathlib import Path
 
 import duckdb
-import pytest
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from dot_apps.auth import AuthConfig
 from dot_apps.cli import cli
-from dot_apps.connectors.config import ConnectionConfig, ConnectionsRegistry
+from dot_apps.connectors.config import ConnectionsRegistry
 from dot_apps.connectors.malloy_executor import (
     _collect_malloy_files,
-    resolve_malloy_config_path,
     synthesize_malloy_config_from_project,
 )
 from dot_apps.export import build_static_bundle, build_static_html
@@ -26,7 +24,6 @@ from dot_apps.migrate import migrate_app_file
 from dot_apps.parser import parse_dot_html
 from dot_apps.python_runner.runner import _build_bwrap_cmd
 from dot_apps.runtime.engine import AppRuntimeEngine
-from dot_apps.runtime.memo import QueryMemoCache
 from dot_apps.server import create_app
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -147,9 +144,7 @@ set_message(f"audited {params.get('region')}")
         headers=alice_hdrs,
     )
     assert r_act.status_code == 200
-    assert r_act.json()["dataset"]["rows"] == [
-        {"region": "EMEA", "email": "alice@acme.com", "tier": "gold"}
-    ]
+    assert r_act.json()["dataset"]["rows"] == [{"region": "EMEA", "email": "alice@acme.com", "tier": "gold"}]
 
 
 # ---------------------------------------------------------------------------
@@ -193,9 +188,12 @@ def test_04_bwrap_minimal_mounts_excludes_root_home_and_workspace(tmp_path: Path
     cmd = _build_bwrap_cmd("/usr/bin/bwrap", work_dir, script)
     assert "--unshare-all" in cmd
     assert "--die-with-parent" in cmd
-    assert "--tmpfs" in cmd and "/tmp" in cmd
-    assert "--proc" in cmd and "/proc" in cmd
-    assert "--dev" in cmd and "/dev" in cmd
+    assert "--tmpfs" in cmd
+    assert "/tmp" in cmd
+    assert "--proc" in cmd
+    assert "/proc" in cmd
+    assert "--dev" in cmd
+    assert "/dev" in cmd
 
     # Collect all bind pairs
     binds: list[tuple[str, str, str]] = []
@@ -316,9 +314,11 @@ save_df([{"month": "2025-01", "revenue": 100}, {"month": "2025-02", "revenue": 1
     assert by_src["sql_src"].added_attrs["x"] == "region"
     assert by_src["sql_src"].added_attrs["y"] == "revenue"
     # Action query skipped with clear message
-    assert by_src["mutating_act"].skipped_reason and "action" in by_src["mutating_act"].skipped_reason.lower()
+    assert by_src["mutating_act"].skipped_reason
+    assert "action" in by_src["mutating_act"].skipped_reason.lower()
     # Python query tells user to pass --sample-live
-    assert by_src["py_src"].skipped_reason and "--sample-live" in by_src["py_src"].skipped_reason
+    assert by_src["py_src"].skipped_reason
+    assert "--sample-live" in by_src["py_src"].skipped_reason
 
     # Explicit sample_live=True samples py_src, STILL skips trigger="action"
     calls.clear()
@@ -588,6 +588,7 @@ def test_13_app_scoped_cache_clear_and_sqlite_migration(tmp_path: Path):
     # Pre-create a legacy memo.sqlite WITHOUT the `app_id` column AND with a populated row to verify
     # migration clears unassignable legacy rows so app-scoped clear can never miss stale pre-upgrade entries.
     import time
+
     from dot_apps.runtime.memo import make_cache_key
 
     cache_dir = tmp_path / ".dot-apps-cache"
@@ -597,23 +598,27 @@ def test_13_app_scoped_cache_clear_and_sqlite_migration(tmp_path: Path):
     con.execute(
         "CREATE TABLE query_memo (cache_key TEXT PRIMARY KEY, created_ts REAL NOT NULL, computed_at TEXT NOT NULL, payload TEXT NOT NULL)"
     )
-    legacy_key = make_cache_key({
-        "app": "app_a",
-        "q": "q",
-        "kind": "sql",
-        "conn": "duckdb",
-        "sql": "SELECT 'app_a' AS src, random() AS r",
-        "viewer": "",
-    })
-    legacy_payload = json.dumps({
-        "query_name": "q",
-        "status": "completed",
-        "columns": [{"name": "src", "type": "text"}, {"name": "r", "type": "number"}],
-        "rows": [{"src": "app_a", "r": -999.0}],
-        "row_count": 1,
-        "row_limit": 20000,
-        "truncated": False,
-    })
+    legacy_key = make_cache_key(
+        {
+            "app": "app_a",
+            "q": "q",
+            "kind": "sql",
+            "conn": "duckdb",
+            "sql": "SELECT 'app_a' AS src, random() AS r",
+            "viewer": "",
+        }
+    )
+    legacy_payload = json.dumps(
+        {
+            "query_name": "q",
+            "status": "completed",
+            "columns": [{"name": "src", "type": "text"}, {"name": "r", "type": "number"}],
+            "rows": [{"src": "app_a", "r": -999.0}],
+            "row_count": 1,
+            "row_limit": 20000,
+            "truncated": False,
+        }
+    )
     con.execute(
         "INSERT INTO query_memo (cache_key, created_ts, computed_at, payload) VALUES (?, ?, ?, ?)",
         (legacy_key, time.time(), "2026-01-01T00:00:00+00:00", legacy_payload),
@@ -628,7 +633,9 @@ def test_13_app_scoped_cache_clear_and_sqlite_migration(tmp_path: Path):
     first_a = client.post("/api/apps/app_a/runtime", json={"params": {}}).json()["datasets"]["q"]
     assert first_a["served_from"] == "executed"
     assert first_a["rows"][0]["r"] != -999.0
-    assert client.post("/api/apps/app_b/runtime", json={"params": {}}).json()["datasets"]["q"]["served_from"] == "executed"
+    assert (
+        client.post("/api/apps/app_b/runtime", json={"params": {}}).json()["datasets"]["q"]["served_from"] == "executed"
+    )
     assert client.post("/api/apps/app_a/runtime", json={"params": {}}).json()["datasets"]["q"]["served_from"] == "memo"
     assert client.post("/api/apps/app_b/runtime", json={"params": {}}).json()["datasets"]["q"]["served_from"] == "memo"
 
@@ -637,7 +644,9 @@ def test_13_app_scoped_cache_clear_and_sqlite_migration(tmp_path: Path):
     assert r_clear.status_code == 200
 
     # app_a re-executes; app_b remains warm in memo!
-    assert client.post("/api/apps/app_a/runtime", json={"params": {}}).json()["datasets"]["q"]["served_from"] == "executed"
+    assert (
+        client.post("/api/apps/app_a/runtime", json={"params": {}}).json()["datasets"]["q"]["served_from"] == "executed"
+    )
     assert client.post("/api/apps/app_b/runtime", json={"params": {}}).json()["datasets"]["q"]["served_from"] == "memo"
 
 
@@ -794,10 +803,7 @@ def test_17_search_includes_external_src_path():
     assert r_json.exit_code == 0, r_json.output
     data = json.loads(r_json.output)
     ext_matches = [
-        m
-        for r in data["results"]
-        for m in r["matches"]
-        if m.get("source_path") == "scripts/readiness_score.py"
+        m for r in data["results"] for m in r["matches"] if m.get("source_path") == "scripts/readiness_score.py"
     ]
     assert len(ext_matches) >= 1
 
@@ -902,7 +908,9 @@ def test_21_malloy_synthesizes_config_from_project_json(tmp_path: Path):
     assert synth["connections"]["prod_wh"]["databasePath"].endswith("data/wh.duckdb")
 
     # _collect_malloy_files injects the synthesized config automatically
-    files, entry, _ = _collect_malloy_files(tmp_path, "malloy/sales.malloy", registry.get("malloy_cloud"), workspace_root=tmp_path, registry=registry)
+    files, entry, _ = _collect_malloy_files(
+        tmp_path, "malloy/sales.malloy", registry.get("malloy_cloud"), workspace_root=tmp_path, registry=registry
+    )
     assert entry == "sales.malloy"
     parsed_cfg = json.loads(files["malloy-config.json"])
     assert "prod_wh" in parsed_cfg["connections"]

@@ -38,7 +38,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 def _install_fake_oidc_oauth(monkeypatch: pytest.MonkeyPatch, token_queue: list[dict[str, Any]]) -> None:
     """Install a lightweight fake Authlib Starlette OAuth client into sys.modules."""
     try:
-        import itsdangerous  # noqa: F401
+        import itsdangerous  # noqa: F401  # ty: ignore[import-not-found]
     except ImportError:
         import hashlib
         import hmac
@@ -51,8 +51,7 @@ def _install_fake_oidc_oauth(monkeypatch: pytest.MonkeyPatch, token_queue: list[
         class BadTimeSignature(BadSignature):
             pass
 
-        fake_exc.BadSignature = BadSignature  # type: ignore[attr-defined]
-        fake_exc.BadTimeSignature = BadTimeSignature  # type: ignore[attr-defined]
+        fake_exc.__dict__.update(BadSignature=BadSignature, BadTimeSignature=BadTimeSignature)
 
         class _TimestampSigner:
             def __init__(self, secret_key: str | bytes):
@@ -74,8 +73,7 @@ def _install_fake_oidc_oauth(monkeypatch: pytest.MonkeyPatch, token_queue: list[
                 return val
 
         fake_its = types.ModuleType("itsdangerous")
-        fake_its.TimestampSigner = _TimestampSigner  # type: ignore[attr-defined]
-        fake_its.exc = fake_exc  # type: ignore[attr-defined]
+        fake_its.__dict__.update(TimestampSigner=_TimestampSigner, exc=fake_exc)
         monkeypatch.setitem(sys.modules, "itsdangerous", fake_its)
         monkeypatch.setitem(sys.modules, "itsdangerous.exc", fake_exc)
 
@@ -95,11 +93,11 @@ def _install_fake_oidc_oauth(monkeypatch: pytest.MonkeyPatch, token_queue: list[
             return client
 
     fake_starlette_client = types.ModuleType("authlib.integrations.starlette_client")
-    fake_starlette_client.OAuth = _FakeOAuth  # type: ignore[attr-defined]
+    fake_starlette_client.__dict__["OAuth"] = _FakeOAuth
     fake_integrations = types.ModuleType("authlib.integrations")
-    fake_integrations.starlette_client = fake_starlette_client  # type: ignore[attr-defined]
+    fake_integrations.__dict__["starlette_client"] = fake_starlette_client
     fake_authlib = types.ModuleType("authlib")
-    fake_authlib.integrations = fake_integrations  # type: ignore[attr-defined]
+    fake_authlib.__dict__["integrations"] = fake_integrations
     monkeypatch.setitem(sys.modules, "authlib", fake_authlib)
     monkeypatch.setitem(sys.modules, "authlib.integrations", fake_integrations)
     monkeypatch.setitem(sys.modules, "authlib.integrations.starlette_client", fake_starlette_client)
@@ -120,9 +118,7 @@ def _memo_upgrade_worker(db_path_str: str, barrier: Any, result_queue: Any) -> N
 # ---------------------------------------------------------------------------
 
 
-def test_r5_01_oidc_opaque_iss_sub_preservation_and_principal_check(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+def test_r5_01_oidc_opaque_iss_sub_preservation_and_principal_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     # Direct opaque identity checks: NEVER strip `sub` or rstrip("/") `iss`
     k_slash = viewer_owner_key({"iss": "https://idp.example.com/", "sub": "user-1"})
     k_no_slash = viewer_owner_key({"iss": "https://idp.example.com", "sub": "user-1"})
@@ -186,9 +182,7 @@ def test_r5_01_oidc_opaque_iss_sub_preservation_and_principal_check(
     assert c_noslash.get("/auth/callback", follow_redirects=False).status_code in {302, 307}
     assert c_noslash.get("/api/apps/app1/state").json()["state"] == {}
     assert (
-        c_noslash.post(
-            "/api/apps/app1/state", json={"key": "who", "value": "noslash"}, headers=same_origin
-        ).status_code
+        c_noslash.post("/api/apps/app1/state", json={"key": "who", "value": "noslash"}, headers=same_origin).status_code
         == 200
     )
 
@@ -293,10 +287,7 @@ def test_r5_03_concurrent_memo_row_rev_migration_zero_failures(tmp_path: Path):
 
         barrier = ctx.Barrier(4)
         q = ctx.Queue()
-        procs = [
-            ctx.Process(target=_memo_upgrade_worker, args=(str(db_path), barrier, q))
-            for _ in range(4)
-        ]
+        procs = [ctx.Process(target=_memo_upgrade_worker, args=(str(db_path), barrier, q)) for _ in range(4)]
         for p in procs:
             p.start()
         for p in procs:
@@ -353,13 +344,19 @@ def test_r5_05_plotly_trace_allowlist_and_python_save_figure_validation(tmp_path
     imported_mods = set(re.findall(r"import\s+\w+\s+from\s+'plotly\.js/lib/(\w+)'", bundle_src))
     imported_mods.discard("core")
     expected_types = frozenset({"scatter", *imported_mods})
-    assert SUPPORTED_PLOTLY_TRACE_TYPES == expected_types
+    assert expected_types == SUPPORTED_PLOTLY_TRACE_TYPES
 
     # Unit checks on validate_plotly_figure
     assert validate_plotly_figure({"data": [{"x": [1], "y": [2]}], "layout": {}})[0] is True  # defaults to scatter
-    assert validate_plotly_figure({"data": [{"type": "choropleth", "locations": ["DEU"], "z": [1]}], "layout": {}})[0] is True
-    ok_typo, err_typo = validate_plotly_figure({"data": [{"type": "choroplet", "locations": ["DEU"], "z": [1]}], "layout": {}})
-    assert ok_typo is False and "choroplet" in (err_typo or "")
+    assert (
+        validate_plotly_figure({"data": [{"type": "choropleth", "locations": ["DEU"], "z": [1]}], "layout": {}})[0]
+        is True
+    )
+    ok_typo, err_typo = validate_plotly_figure(
+        {"data": [{"type": "choroplet", "locations": ["DEU"], "z": [1]}], "layout": {}}
+    )
+    assert ok_typo is False
+    assert "choroplet" in (err_typo or "")
     ok_null, _ = validate_plotly_figure({"data": [None], "layout": {}})
     assert ok_null is False
 
@@ -466,12 +463,7 @@ def test_r5_06_incomplete_multipart_upload_rejected(tmp_path: Path):
     assert "incomplete" in r_noclose.json()["detail"].lower()
 
     # 3. Complete multipart without a `file` field -> 422
-    wrong_field = (
-        b"--BOUND\r\n"
-        b'Content-Disposition: form-data; name="other"\r\n\r\n'
-        b"hello"
-        b"\r\n--BOUND--\r\n"
-    )
+    wrong_field = b'--BOUND\r\nContent-Disposition: form-data; name="other"\r\n\r\nhello\r\n--BOUND--\r\n'
     r_wrong = client.post("/api/apps/up/uploads", content=wrong_field, headers=headers)
     assert r_wrong.status_code == 422, r_wrong.text
 

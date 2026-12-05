@@ -16,6 +16,7 @@ _ENV_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
 def _interpolate_env(value: Any) -> Any:
     if isinstance(value, str):
+
         def _repl(match: re.Match[str]) -> str:
             var, default = match.group(1), match.group(2)
             env_val = os.environ.get(var)
@@ -24,6 +25,7 @@ def _interpolate_env(value: Any) -> Any:
             if default is not None:
                 return default
             return ""
+
         return _ENV_RE.sub(_repl, value)
     if isinstance(value, dict):
         return {k: _interpolate_env(v) for k, v in value.items()}
@@ -83,7 +85,7 @@ class ConnectionsRegistry:
             self.connections["duckdb"] = ConnectionConfig(name="duckdb", type="duckdb", path=":memory:", default=True)
 
     @classmethod
-    def load(cls, workspace_root: Path, config_path: Path | None = None) -> "ConnectionsRegistry":
+    def load(cls, workspace_root: Path, config_path: Path | None = None) -> ConnectionsRegistry:
         root = workspace_root.resolve()
         if config_path is not None:
             resolved_cfg = config_path.resolve()
@@ -128,12 +130,16 @@ class ConnectionsRegistry:
             if name.endswith(".duckdb"):
                 raw_p = Path(name)
                 if raw_p.is_absolute():
-                    raise ValueError(f"Ad-hoc DuckDB path '{name}' must be relative to the workspace; configure it in connections.yaml instead.")
+                    raise ValueError(
+                        f"Ad-hoc DuckDB path '{name}' must be relative to the workspace; configure it in connections.yaml instead."
+                    )
                 resolved = (self.workspace_root / raw_p).resolve()
                 if not resolved.is_relative_to(self.workspace_root):
                     raise ValueError(f"Ad-hoc DuckDB path '{name}' escapes the workspace root.")
                 return ConnectionConfig(name=name, type="duckdb", path=str(resolved))
-            raise KeyError(f"Unknown connection '{name}'. Configured: {', '.join(sorted(self.connections)) or '(none)'}")
+            raise KeyError(
+                f"Unknown connection '{name}'. Configured: {', '.join(sorted(self.connections)) or '(none)'}"
+            )
         for conn in self.connections.values():
             if conn.default:
                 return conn

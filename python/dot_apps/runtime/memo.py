@@ -9,7 +9,7 @@ import re
 import sqlite3
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -272,7 +272,15 @@ class QueryMemoCache:
                     with self._connect(autocommit=True) as con:
                         snap = self._load_row_snapshot(con, key)
                         if snap is not None and (now - snap[0] <= ttl_s):
-                            row_ts, row_computed_at, row_payload_raw, row_app_id, row_rev, cur_global_gen, cur_app_gen = snap
+                            (
+                                row_ts,
+                                row_computed_at,
+                                row_payload_raw,
+                                row_app_id,
+                                row_rev,
+                                cur_global_gen,
+                                cur_app_gen,
+                            ) = snap
                             payload = json.loads(row_payload_raw)
                             res = DatasetResult.model_validate(payload)
                             res.computed_at = row_computed_at
@@ -298,7 +306,7 @@ class QueryMemoCache:
         if result.status != "completed":
             return
         now = time.time()
-        computed_at = datetime.now(timezone.utc).isoformat()
+        computed_at = datetime.now(UTC).isoformat()
         payload = result.model_dump(mode="json")
         with self._lock:
             global_gen = 0

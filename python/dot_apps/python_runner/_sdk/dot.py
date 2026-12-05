@@ -1,6 +1,6 @@
 """In-query helper SDK importable inside `<query type="python">` blocks:
 
-    from dot import params, viewer, load_df, save_df, save_figure, load_file, load_file_df, set_message
+from dot import params, viewer, load_df, save_df, save_figure, load_file, load_file_df, set_message
 """
 
 from __future__ import annotations
@@ -148,8 +148,7 @@ def load_df(name: str) -> pd.DataFrame:
         | {p.stem for p in _inputs_dir().glob("*.json")}
     )
     raise FileNotFoundError(
-        f"Input dataset '{name}' not found. Declare it in `inputs=\"{name}\"` on <query>. "
-        f"Available inputs: {available}"
+        f"Input dataset '{name}' not found. Declare it in `inputs=\"{name}\"` on <query>. Available inputs: {available}"
     )
 
 

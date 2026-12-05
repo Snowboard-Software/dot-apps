@@ -138,7 +138,8 @@ def test_python_worker_restores_env_sys_path_and_handles_mixed_object_and_crash(
         )
         assert not r_crash.ok
         err = (r_crash.error or "").lower()
-        assert "crashed" in err and "timed out" not in err, r_crash.error
+        assert "crashed" in err, r_crash.error
+        assert "timed out" not in err, r_crash.error
     finally:
         shutdown_python_pool()
 
@@ -247,7 +248,8 @@ def test_init_starter_templates_and_export_zero_cache_pollution(tmp_path: Path):
         r = _run_cli("init", str(target), *flag)
         assert r.returncode == 0, r.stderr
         text = (target / "01_overview.app").read_text(encoding="utf-8")
-        assert '<kpi ' in text and 'title="' in text
+        assert "<kpi " in text
+        assert 'title="' in text
         assert '<kpi col="total_revenue" label=' not in text
         assert 'type="area"' not in text or 'stacked="true"' in text
         assert 'mode="stacked"' not in text or 'type="bar"' in text
@@ -257,4 +259,6 @@ def test_init_starter_templates_and_export_zero_cache_pollution(tmp_path: Path):
         r_exp = _run_cli("export", str(target / "01_overview.app"), "-o", str(out_json))
         assert r_exp.returncode == 0, r_exp.stderr
         assert out_json.is_file()
-        assert not (target / ".dot-apps-cache").exists(), "dot-app export must not pollute workspace with .dot-apps-cache"
+        assert not (target / ".dot-apps-cache").exists(), (
+            "dot-app export must not pollute workspace with .dot-apps-cache"
+        )

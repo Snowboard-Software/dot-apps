@@ -19,10 +19,10 @@ from dot_apps.params.rewrite import get_default_param_values, rewrite_params
 
 __all__ = [
     "CanonicalParam",
-    "ParamType",
     "ParamResolutionError",
+    "ParamType",
     "coerce_param_dict",
+    "get_default_param_values",
     "is_valid_identifier",
     "rewrite_params",
-    "get_default_param_values",
 ]

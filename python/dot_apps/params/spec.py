@@ -18,11 +18,10 @@ and why each decision was made.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from functools import cache
-from typing import Iterable
 
 from dot_apps.params.model import CanonicalParam, ParamType, is_valid_identifier
-
 
 # Idiom template per param type. Token replacements:
 #   {p}   — the param name (without the leading $)
@@ -209,7 +208,7 @@ def format_for_compile_prompt(
     ]
     known_columns = frozenset(table_columns or ())
     columns = [_sql_filter_column(p, normalized_connector, known_columns) for p in plist]
-    if any(col and "{col}" in CONTRACT_A_IDIOMS.get(p.type, "") for p, col in zip(plist, columns)):
+    if any(col and "{col}" in CONTRACT_A_IDIOMS.get(p.type, "") for p, col in zip(plist, columns, strict=True)):
         lines.append(
             "  • Each filter applies to the column its idiom below names, on the table's own rows before any"
             " GROUP BY. Never swap in another column, such as a pre-bucketed month column, even when you"
@@ -223,7 +222,7 @@ def format_for_compile_prompt(
 
     where_examples = [
         idiom_for(p, col=col or "col")
-        for p, col in zip(plist, columns)
+        for p, col in zip(plist, columns, strict=True)
         if p.type not in {ParamType.IDENTIFIER.value, ParamType.JSON.value}
     ]
     if where_examples:
@@ -526,14 +525,14 @@ def multi_select_types() -> frozenset[str]:
 
 
 __all__ = [
-    "CONTRACT_A_IDIOMS",
-    "CONTRACT_A_DESCRIPTIONS",
     "CONTRACT_A_DEFAULTS",
+    "CONTRACT_A_DESCRIPTIONS",
+    "CONTRACT_A_IDIOMS",
     "FORBIDDEN_PATTERNS",
-    "idiom_for",
-    "idiom_for_type",
     "format_as_markdown",
     "format_for_compile_prompt",
-    "scalar_types_with_null_guard",
+    "idiom_for",
+    "idiom_for_type",
     "multi_select_types",
+    "scalar_types_with_null_guard",
 ]

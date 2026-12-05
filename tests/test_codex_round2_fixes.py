@@ -11,13 +11,12 @@ import types
 from pathlib import Path
 
 import duckdb
-import pytest
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from dot_apps.auth import AuthConfig
 from dot_apps.cli import cli
-from dot_apps.connectors.config import ConnectionConfig, ConnectionsRegistry
+from dot_apps.connectors.config import ConnectionConfig
 from dot_apps.connectors.sql_executor import (
     _execute_postgres,
     _execute_snowflake,
@@ -26,12 +25,12 @@ from dot_apps.connectors.sql_executor import (
     _sql_type_name_to_col_type,
 )
 from dot_apps.export import build_static_bundle, build_static_html
-from dot_apps.lock import AppLock, AppLockEntry, compute_entry_digest, eject_locked_queries_to_source, write_app_lock
+from dot_apps.lock import AppLock, AppLockEntry, compute_entry_digest, write_app_lock
 from dot_apps.migrate import _sql_read_only_violation, migrate_app_file
 from dot_apps.parser import parse_dot_html
 from dot_apps.parser.app_query_bodies import mask_query_bodies, query_bodies
 from dot_apps.runtime.engine import AppRuntimeEngine
-from dot_apps.runtime.memo import QueryMemoCache, make_cache_key
+from dot_apps.runtime.memo import QueryMemoCache
 from dot_apps.server import create_app
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -299,7 +298,9 @@ def test_r2_05_examples_parent_dir_preflight_and_doctor_passes_on_copied_01(tmp_
 
     r_blocked = runner.invoke(cli, ["examples", "05_executive_board_memo", "--dir", str(blocked_dest)])
     assert r_blocked.exit_code == 1
-    assert not (blocked_dest / "05_executive_board_memo.app").exists(), "Must NOT write partial files on parent collision"
+    assert not (blocked_dest / "05_executive_board_memo.app").exists(), (
+        "Must NOT write partial files on parent collision"
+    )
     assert (blocked_dest / "queries").read_text(encoding="utf-8") == "not a directory"
 
     # Even with --force, a file blocking a required directory MUST fail cleanly without writing partial files
@@ -333,13 +334,15 @@ def test_r2_06_sqlite_memo_migration_clears_populated_legacy_rows(tmp_path: Path
     con.execute(
         "CREATE TABLE query_memo (cache_key TEXT PRIMARY KEY, created_ts REAL NOT NULL, computed_at TEXT NOT NULL, payload TEXT NOT NULL)"
     )
-    legacy_payload = json.dumps({
-        "query_name": "q",
-        "status": "completed",
-        "columns": [{"name": "v", "type": "number"}],
-        "rows": [{"v": 42}],
-        "row_count": 1,
-    })
+    legacy_payload = json.dumps(
+        {
+            "query_name": "q",
+            "status": "completed",
+            "columns": [{"name": "v", "type": "number"}],
+            "rows": [{"v": 42}],
+            "row_count": 1,
+        }
+    )
     con.execute(
         "INSERT INTO query_memo (cache_key, created_ts, computed_at, payload) VALUES (?, ?, ?, ?)",
         ("legacy_k1", time.time(), "2026-01-01T00:00:00+00:00", legacy_payload),
@@ -414,26 +417,39 @@ def test_r2_07_top_level_sql_type_matching_and_driver_cursor_metadata(tmp_path: 
             self.type_code = type_code
 
     class _FakePGCursor:
-        description = [
+        description = (
             _FakePGDesc("n_int8", 20),
             _FakePGDesc("n_num", 1700),
             _FakePGDesc("flag", 16),
             _FakePGDesc("dt", 1082),
             _FakePGDesc("ts", 1184),
             _FakePGDesc("txt", 25),
-        ]
-        def __enter__(self): return self
-        def __exit__(self, *a): pass
-        def execute(self, sql): pass
-        def fetchmany(self, n): return []
+        )
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def execute(self, sql):
+            pass
+
+        def fetchmany(self, n):
+            return []
 
     class _FakePGConn:
-        def __enter__(self): return self
-        def __exit__(self, *a): pass
-        def cursor(self): return _FakePGCursor()
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def cursor(self):
+            return _FakePGCursor()
 
     fake_psycopg = types.ModuleType("psycopg")
-    fake_psycopg.connect = lambda *a, **kw: _FakePGConn()
+    fake_psycopg.__dict__["connect"] = lambda *a, **kw: _FakePGConn()
     monkeypatch.setitem(sys.modules, "psycopg", fake_psycopg)
 
     pg_cols, pg_rows, _, _ = _execute_postgres(
@@ -460,7 +476,7 @@ def test_r2_07_top_level_sql_type_matching_and_driver_cursor_metadata(tmp_path: 
     assert _snowflake_type_code_to_col_type(13) == "boolean"
 
     class _FakeSFCursor:
-        description = [
+        description = (
             ("fixed_col", 0),
             ("real_col", 1),
             ("date_col", 3),
@@ -468,18 +484,25 @@ def test_r2_07_top_level_sql_type_matching_and_driver_cursor_metadata(tmp_path: 
             ("time_col", 12),
             ("bool_col", 13),
             ("txt_col", 2),
-        ]
-        def execute(self, sql): pass
-        def fetchmany(self, n): return []
+        )
+
+        def execute(self, sql):
+            pass
+
+        def fetchmany(self, n):
+            return []
 
     class _FakeSFConn:
-        def cursor(self): return _FakeSFCursor()
-        def close(self): pass
+        def cursor(self):
+            return _FakeSFCursor()
+
+        def close(self):
+            pass
 
     fake_sf_pkg = types.ModuleType("snowflake")
     fake_sf_conn = types.ModuleType("snowflake.connector")
-    fake_sf_conn.connect = lambda **kw: _FakeSFConn()
-    fake_sf_pkg.connector = fake_sf_conn
+    fake_sf_conn.__dict__["connect"] = lambda **kw: _FakeSFConn()
+    fake_sf_pkg.__dict__["connector"] = fake_sf_conn
     monkeypatch.setitem(sys.modules, "snowflake", fake_sf_pkg)
     monkeypatch.setitem(sys.modules, "snowflake.connector", fake_sf_conn)
 

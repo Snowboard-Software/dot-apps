@@ -8,31 +8,28 @@ from __future__ import annotations
 
 import math
 from datetime import datetime
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
-from dot_apps.parser.app_errors import CompileError
 from dot_apps.params.model import CanonicalParam
-
+from dot_apps.parser.app_errors import CompileError
 
 # ── AST: parsed from .app ─────────────────────────────────────────
 
 
 class DotTheme(BaseModel):
-    preset: Optional[str] = None
-    color: Optional[str] = None  # hex color for primary theme, e.g. "#0EA5E9"
-    space: Optional[int] = None  # density level 1 (compact) … 5 (airy); default 3
-    style: Optional[str] = None  # legacy named presets ("Nova"…"Mira"); superseded by `space`
-    radius: Optional[float] = None  # border radius in rem
-    base: Optional[str] = None  # base color palette: "stone", "neutral", "zinc", "slate", "gray"
-    font: Optional[str] = None  # font family: "Inter", "IBM Plex Serif", "IBM Plex Mono"
-    card_style: Optional[str] = Field(
+    preset: str | None = None
+    color: str | None = None  # hex color for primary theme, e.g. "#0EA5E9"
+    space: int | None = None  # density level 1 (compact) … 5 (airy); default 3
+    style: str | None = None  # legacy named presets ("Nova"…"Mira"); superseded by `space`
+    radius: float | None = None  # border radius in rem
+    base: str | None = None  # base color palette: "stone", "neutral", "zinc", "slate", "gray"
+    font: str | None = None  # font family: "Inter", "IBM Plex Serif", "IBM Plex Mono"
+    card_style: str | None = Field(
         default=None, alias="card-style"
     )  # "filled" (default — muted surface, no border), "bordered", or "transparent" (no surface or border)
-    title_size: Optional[str] = Field(
-        default=None, alias="title-size"
-    )  # "sm" (default, compact uppercase), "md", or "lg"
+    title_size: str | None = Field(default=None, alias="title-size")  # "sm" (default, compact uppercase), "md", or "lg"
     inherit_org_brand: bool = False
     ui: dict[str, Any] = Field(default_factory=dict)
     viz: dict[str, Any] = Field(default_factory=dict)
@@ -57,11 +54,11 @@ class DotParam(CanonicalParam):
       without upgrading every call site at once.
     """
 
-    column: Optional[str] = None
+    column: str | None = None
     # Rendered control chrome, orthogonal to the canonical value `type`:
     # "segmented" | "slider" | "pills" | None (default per type). The frontend
     # filter bar reads this to pick the widget; SQL threading ignores it.
-    widget: Optional[str] = None
+    widget: str | None = None
     # "data" (default): the filter re-queries the DAG, like every filter today.
     # "view": a client-side display control — never threaded into SQL, never
     # re-queries; its value flows to charts/components that bind it (e.g.
@@ -73,27 +70,27 @@ class DotParam(CanonicalParam):
     # The frontend greys the control + ignores input while the condition holds —
     # e.g. a Scale control `disabled-when="basis!=Raw"` (% change / rebase force a
     # linear axis, so log is moot). Display-only; never affects SQL.
-    disabled_when: Optional[str] = None
-    options_query: Optional[str] = None
+    disabled_when: str | None = None
+    options_query: str | None = None
     # `<section>` id this filter was declared in; None = file-level. Stored in
     # `config.params` under the qualified key `"{section}.{name}"`; `name` stays the bare name SQL sees.
-    section: Optional[str] = None
+    section: str | None = None
     # Single-token `options="col"` means "auto-synthesize SELECT DISTINCT col"
     # on the filter's lead-table (or file-level <meta> as legacy fallback).
     # Captured here; the compiler builds the synthetic query at materialize
     # time and sets `options_query` to it.
-    options_column: Optional[str] = None
+    options_column: str | None = None
     # Per-filter `lead-table=` — the table the auto-synthesized options query
     # selects from. New in the per-filter resolution model. Falls back to
     # `DotDocument.default_lead_table` (file-level `<meta name="lead-table">`)
     # for back-compat with apps authored before this attribute existed.
-    lead_table: Optional[str] = None
+    lead_table: str | None = None
     # Standalone OSS fields: catalog-free option synthesis & file uploads
-    table: Optional[str] = None
-    model: Optional[str] = None
-    source: Optional[str] = None
-    connection: Optional[str] = None
-    accept: Optional[str] = None
+    table: str | None = None
+    model: str | None = None
+    source: str | None = None
+    connection: str | None = None
+    accept: str | None = None
     # Server-enforced viewer RLS scope: when True, client-supplied param_values
     # cannot override `default`. Viewer-token defaults (`${user_email}`, `${attr.*}`)
     # are enforced by default unless the author opts in with `editable="true"`.
@@ -120,25 +117,25 @@ class DotQuery(BaseModel):
     # the sql_request compile/runtime machinery. This is a build contract: a
     # `type="looker"` query must resolve to Looker, and `type="malloy"` to
     # Malloy. None means the author used the generic SQL request form.
-    declared_query_type: Optional[str] = None
+    declared_query_type: str | None = None
     body: str = ""
     # External reusable query file path (`<query name="..." type="raw-sql|malloy|python" src="queries/rev.sql"/>`).
-    src: Optional[str] = None
+    src: str | None = None
     # Runtime resolution error when loading an external `src=` file (kept off wire).
-    src_error: Optional[str] = Field(default=None, exclude=True)
+    src_error: str | None = Field(default=None, exclude=True)
     params: list[str] = Field(default_factory=list)
     inputs: list[str] = Field(default_factory=list)
-    connection: Optional[str] = None
+    connection: str | None = None
     # Standalone OSS fields for literal Malloy (`type="malloy"`) and action triggers
-    model: Optional[str] = None
-    source: Optional[str] = None
-    trigger: Optional[str] = None
+    model: str | None = None
+    source: str | None = None
+    trigger: str | None = None
     # Explicit opt-in for `<query type="python">` to execute on truncated upstream inputs
     allow_truncated: bool = False
     # Authored `type="..."` attribute before normalization (kept off wire; used by --dot-cloud lint)
-    raw_type: Optional[str] = Field(default=None, exclude=True)
+    raw_type: str | None = Field(default=None, exclude=True)
     # Required for request-form queries — scopes the LLM-generated template.
-    lead_table: Optional[str] = None
+    lead_table: str | None = None
     # v2 auto-threading overrides. `uses` is a list of tokens like
     # `"period"` (use that filter against its default `column`) or
     # `"period:updated_at"` (use that filter against `updated_at` in
@@ -150,7 +147,7 @@ class DotQuery(BaseModel):
     skips: list[str] = Field(default_factory=list)
     # `<section>` id this query was declared in; None = file-level. Sees its section's
     # filters on top of the file-level ones; re-runs alone on that section's changes.
-    section: Optional[str] = None
+    section: str | None = None
     # Column aliases the compiled SELECT must emit. Derived from card
     # markup: `<kpi col=>` attrs + `{{query.col}}` text interpolations
     # that reference this query + `<data-table>` `<column>` reads (only
@@ -162,9 +159,9 @@ class DotQuery(BaseModel):
     # by parse_dot_html when the HTML parser preserves positions; used by
     # the repair-loop controller to point agents at the exact block to
     # edit via edit_file. None when position capture isn't available.
-    start_line: Optional[int] = None
-    body_start_line: Optional[int] = Field(default=None, exclude=True)
-    end_line: Optional[int] = None
+    start_line: int | None = None
+    body_start_line: int | None = Field(default=None, exclude=True)
+    end_line: int | None = None
 
 
 class DotNode(BaseModel):
@@ -173,12 +170,12 @@ class DotNode(BaseModel):
     # identity rather than list index — letting edited <style>/<script>
     # reconcile instead of going stale. None for nodes built outside the
     # parser (frontend falls back to the list index for those).
-    id: Optional[str] = None
+    id: str | None = None
     tag: str
     attrs: dict[str, str] = Field(default_factory=dict)
     children: list[DotNode] = Field(default_factory=list)
-    text: Optional[str] = None
-    start_line: Optional[int] = Field(default=None, exclude=True)
+    text: str | None = None
+    start_line: int | None = Field(default=None, exclude=True)
 
 
 class DotDocument(BaseModel):
@@ -211,7 +208,7 @@ class DotDocument(BaseModel):
         return any(p.section for p in self.config.params.values())
 
 
-def visible_params(params: dict[str, DotParam], section: Optional[str]) -> dict[str, DotParam]:
+def visible_params(params: dict[str, DotParam], section: str | None) -> dict[str, DotParam]:
     """The filters a query in `section` sees, by bare name: file-level plus the section's
     own (shadowing same-named file-level ones); other sections' filters are never visible."""
     visible = {name: p for name, p in params.items() if p.section is None}
@@ -239,50 +236,50 @@ class DatasetResult(BaseModel):
     # Returned rows are bounded. row_count is the number observed by the
     # executor, not a COUNT(*) or a promise about the entire source table.
     # None means an older/opaque producer did not establish completeness.
-    row_limit: Optional[int] = None
-    truncated: Optional[bool] = None
+    row_limit: int | None = None
+    truncated: bool | None = None
     incomplete_inputs: list[str] = Field(default_factory=list)
     execution_time_ms: int = 0
     # Human-readable error string, kept for backward compat with callers that
     # render errors directly. New call sites should set `compile_error` with
     # structured data as well; the repair-loop controller routes off kind.
-    error: Optional[str] = None
+    error: str | None = None
     # Structured error surface for the closed-loop verify→repair pipeline.
     # None when the query succeeded or when the failure predates Phase 1 of
     # the 90%-first-try initiative.
-    compile_error: Optional["CompileError"] = None
+    compile_error: CompileError | None = None
     # The technical/compiled query that actually ran — SQL for sql/sql_request
     # kinds (param values already interpolated so it's directly executable).
     # Adapter-agnostic by design: a future Looker or dbt executor can set this
     # to the SQL Looker emits / dbt compiles, and the Query pane renders it
     # without caring which backend produced it. None when the query kind has
     # no meaningful compiled representation (e.g. python, api, static data).
-    compiled_query: Optional[str] = None
+    compiled_query: str | None = None
     # The warehouse SQL a semantic query compiled to (Malloy), shown beside it in the Source pane,
     # and the language of the query that compiled to it, which an undeclared query does not state.
-    warehouse_sql: Optional[str] = None
-    query_language: Optional[str] = None
+    warehouse_sql: str | None = None
+    query_language: str | None = None
     # When these rows were computed. Set when served from the per-query memo;
     # None on a fresh execution (= just now). Feeds the "data as of" UI.
-    computed_at: Optional[str] = None
+    computed_at: str | None = None
     # Where this result came from, for speed telemetry: executed | memo | stale | skipped.
-    served_from: Optional[str] = None
+    served_from: str | None = None
     # Start offset (ms) relative to the start of the DAG run (for waterfall visualization).
-    started_offset_ms: Optional[int] = None
+    started_offset_ms: int | None = None
     # Dev-only captured stdout from `<query type="python">` for the in-browser Query Inspector.
-    stdout: Optional[str] = None
+    stdout: str | None = None
     # Shown before or instead of this run's own result. "revalidating": this viewer's expired
     # result for the same key, sent first while the query runs again (the member page only).
     # "fallback": the last good result, served because running the query again failed.
     # None: this run's own result.
-    stale: Optional[Literal["revalidating", "fallback"]] = None
+    stale: Literal["revalidating", "fallback"] | None = None
     # A digest of the gated statement and the connection identity this result was read
     # under (memo entries the member page wrote). Kept off the wire.
-    gate_sha: Optional[str] = Field(default=None, exclude=True)
+    gate_sha: str | None = Field(default=None, exclude=True)
     # Deterministic Plotly JSON figure returned by `<query type="python">` via `save_figure(...)`.
-    figure: Optional[dict[str, Any]] = None
+    figure: dict[str, Any] | None = None
     # Optional confirmation/status message returned by an action query.
-    message: Optional[str] = None
+    message: str | None = None
 
     @field_validator("rows", mode="before")
     @classmethod
@@ -311,22 +308,22 @@ class ArtifactResult(BaseModel):
     # (query ran, 0 rows) or "no_dataset" (no source bound / it didn't run).
     # Lets the UI say "no data for these filters" instead of a failure/rebuild
     # CTA — the ENG-917/934 misdiagnosis where empty looked broken.
-    empty_reason: Optional[str] = None
-    code: Optional[str] = None
+    empty_reason: str | None = None
+    code: str | None = None
     signature: str = ""
-    error: Optional[str] = None
+    error: str | None = None
     # "access_denied" when status=="failed" because the viewer may not read the
     # card's source: the UI shows `error` muted, as an answer rather than a
     # breakage (ENG-920).
-    error_kind: Optional[str] = None
+    error_kind: str | None = None
     # Pre-rendered SVG for instant chart display without client-side Plotly.js.
     # Frontend shows this immediately, then hydrates with interactive Plotly.
-    svg: Optional[str] = None
+    svg: str | None = None
     # Tier-1 chart-spec identity (plotly only) — lets a process-global cache
     # hit re-persist cards/{id}.json into a fresh build's artifact dir.
     spec_sig: str = ""
     viz_type: str = ""
-    chart_identity: Optional[dict[str, Any]] = None
+    chart_identity: dict[str, Any] | None = None
 
     @field_validator("output")
     @classmethod
@@ -347,16 +344,16 @@ class ArtifactResult(BaseModel):
 
 
 class CompilationError(BaseModel):
-    element: Optional[str] = None
-    attr: Optional[str] = None
+    element: str | None = None
+    attr: str | None = None
     message: str = ""
     # Source line range (1-indexed, inclusive) when known.
-    start_line: Optional[int] = None
-    end_line: Optional[int] = None
+    start_line: int | None = None
+    end_line: int | None = None
     # Structured agent-readable diagnostic metadata.
-    code: Optional[str] = None
-    suggestion: Optional[str] = None
-    fix: Optional[str] = None
+    code: str | None = None
+    suggestion: str | None = None
+    fix: str | None = None
 
 
 class CompiledApp(BaseModel):
@@ -364,8 +361,8 @@ class CompiledApp(BaseModel):
     datasets: dict[str, DatasetResult] = Field(default_factory=dict)
     artifacts: dict[str, ArtifactResult] = Field(default_factory=dict)
     errors: list[CompilationError] = Field(default_factory=list)
-    created_at: Optional[datetime] = None
-    modified_at: Optional[datetime] = None
+    created_at: datetime | None = None
+    modified_at: datetime | None = None
 
 
 # ── Storage metadata (derived from file system, not stored separately) ──
@@ -393,18 +390,18 @@ class AppMeta(BaseModel):
     folder_can_edit: bool = Field(default=False, exclude=True)
     can_edit: bool = True  # whether the requesting user may edit (app_permissions.can_edit_app)
     can_move_to_personal: bool = False  # whether the requester may move the app into their personal folder
-    created_at: Optional[datetime] = None
-    modified_at: Optional[datetime] = None
+    created_at: datetime | None = None
+    modified_at: datetime | None = None
     # Governance enrichment (ENG-1297) — filled by the list endpoint from the
     # views/lifecycle side stores, never derived from the file itself.
     views: int = 0
     unique_viewers: int = 0
-    last_viewed_at: Optional[datetime] = None
+    last_viewed_at: datetime | None = None
     archived: bool = False
-    archived_at: Optional[str] = None
+    archived_at: str | None = None
     archived_by: str = ""
     archived_reason: str = ""
-    archives_in_days: Optional[int] = None  # None = not on an auto-archive path
+    archives_in_days: int | None = None  # None = not on an auto-archive path
 
 
 # ── Manifest for artifact caching ────────────────────────────────────
@@ -414,7 +411,7 @@ class ArtifactManifestEntry(BaseModel):
     file: str
     kind: str  # plotly | html | table
     signature: str = ""
-    compiled_at: Optional[str] = None
+    compiled_at: str | None = None
 
 
 class QueryManifestEntry(BaseModel):
@@ -431,14 +428,14 @@ class QueryManifestEntry(BaseModel):
     file: str  # e.g. "queries/monthly_revenue.sql"
     kind: str  # sql_request | dbt_sl_request
     signature: str = ""
-    compiled_at: Optional[str] = None
-    lead_table: Optional[str] = None
+    compiled_at: str | None = None
+    lead_table: str | None = None
     # sqlglot dialect of the connection the template was compiled against.
     # Render compares it to the live lead-table connection's dialect and surfaces
     # a rebuild CTA on drift, so a lead table re-pointed to a different-dialect
     # warehouse can't silently run stale-dialect SQL (no source change ⇒ no
     # source-ahead rebuild). Empty/unknown on either side ⇒ fail open.
-    connection_dialect: Optional[str] = None
+    connection_dialect: str | None = None
     # Params declared or inferred at compile time — persisted so renders
     # can populate the filter bar without a fresh LLM call.
     inferred_params: list[dict[str, Any]] = Field(default_factory=list)
