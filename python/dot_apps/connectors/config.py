@@ -77,7 +77,7 @@ class ConnectionsRegistry:
         connections: dict[str, ConnectionConfig] | None = None,
         *,
         config_dir: Path | None = None,
-    ):
+    ) -> None:
         self.workspace_root = workspace_root.resolve()
         self.config_dir = (config_dir or workspace_root).resolve()
         self.connections: dict[str, ConnectionConfig] = dict(connections or {})

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import importlib
 import json
 import sqlite3
 import subprocess
@@ -160,7 +161,7 @@ def _install_fake_oidc_oauth(monkeypatch: pytest.MonkeyPatch, token_queue: list[
     # Provide a minimal HMAC-backed `itsdangerous` when optional [oidc] extra is not installed
     if "itsdangerous" not in sys.modules:
         try:
-            import itsdangerous  # noqa: F401  # ty: ignore[import-not-found]
+            importlib.import_module("itsdangerous")
         except ImportError:
             fake_exc = types.ModuleType("itsdangerous.exc")
 

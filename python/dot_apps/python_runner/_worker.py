@@ -8,6 +8,7 @@ each query in a fresh globals dict over a dedicated control pipe (isolated from 
 from __future__ import annotations
 
 import contextlib
+import importlib
 import io
 import json
 import linecache
@@ -15,6 +16,7 @@ import os
 import sys
 import traceback
 from pathlib import Path
+from typing import Any
 
 # Pre-import heavy data/viz libraries ONCE at worker startup
 import numpy  # noqa: F401
@@ -24,7 +26,7 @@ import pyarrow  # noqa: F401
 with contextlib.suppress(Exception):
     import plotly.graph_objects  # noqa: F401
 
-import dot  # ty: ignore[import-not-found]
+dot: Any = importlib.import_module("dot")
 
 _MAX_TASKS_PER_WORKER = 200
 

@@ -27,6 +27,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
@@ -91,7 +92,7 @@ def _build_stripped_env(
     return env
 
 
-def _preexec_limits(cpu_seconds: int, max_mem_mb: int | None):
+def _preexec_limits(cpu_seconds: int, max_mem_mb: int | None) -> Callable[[], None]:
     def _apply() -> None:
         try:
             import resource
@@ -109,7 +110,7 @@ def _preexec_limits(cpu_seconds: int, max_mem_mb: int | None):
 class _WarmWorker:
     """One persistent stripped-env Python worker communicating over dedicated control pipes."""
 
-    def __init__(self, allowlist: tuple[str, ...], max_mem_mb: int | None, viewer_key: str = ""):
+    def __init__(self, allowlist: tuple[str, ...], max_mem_mb: int | None, viewer_key: str = "") -> None:
         self.allowlist = allowlist
         self.max_mem_mb = max_mem_mb
         self.viewer_key = viewer_key
@@ -260,7 +261,7 @@ class _WarmWorker:
 class WarmPythonWorkerPool:
     """Thread-safe, concurrency-bounded pool of warm stripped-env Python workers."""
 
-    def __init__(self, max_workers: int | None = None):
+    def __init__(self, max_workers: int | None = None) -> None:
         self.max_workers = max_workers or min(4, max(2, os.cpu_count() or 2))
         self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(self.max_workers)

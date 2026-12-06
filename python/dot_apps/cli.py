@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import importlib
 import json
 import os
 import re
@@ -27,6 +28,11 @@ cli = typer.Typer(
     help="Open-source, self-hostable runtime for Dot .app interactive data applications.",
     no_args_is_help=True,
 )
+
+
+def _import_optional(module_name: str) -> Any:
+    """Dynamically import an optional runtime module without static import-not-found suppression."""
+    return importlib.import_module(module_name)
 
 
 def _version_callback(value: bool) -> None:
@@ -346,14 +352,22 @@ def cmd_serve(
 ) -> None:
     """Run production self-hosted server."""
     _require_existing_path(path)
-    resolved_auth = (auth or os.environ.get("DOT_APPS_AUTH") or "none").strip().lower()
-    if resolved_auth not in {"none", "proxy", "oidc"}:
+    from dot_apps.auth import AuthConfig, AuthMode
+
+    raw_auth = (auth or os.environ.get("DOT_APPS_AUTH") or "none").strip().lower()
+    resolved_auth: AuthMode
+    if raw_auth == "none":
+        resolved_auth = "none"
+    elif raw_auth == "proxy":
+        resolved_auth = "proxy"
+    elif raw_auth == "oidc":
+        resolved_auth = "oidc"
+    else:
         raise typer.BadParameter("auth must be one of: none, proxy, oidc")
     mode = _resolve_sandbox(python_sandbox, no_python)
 
     import uvicorn
 
-    from dot_apps.auth import AuthConfig
     from dot_apps.runtime import AppRuntimeEngine
     from dot_apps.server import create_app
 
@@ -378,7 +392,7 @@ def cmd_serve(
         auth_mode=resolved_auth,
         dev_mode=False,
     )
-    app = create_app(engine, auth_config=AuthConfig.from_env(resolved_auth), dot_url=dot_url)  # type: ignore[arg-type]
+    app = create_app(engine, auth_config=AuthConfig.from_env(resolved_auth), dot_url=dot_url)
     uvicorn.run(app, host=host, port=port, log_level="info")
 
 
@@ -727,7 +741,9 @@ def cmd_export(
 
             # PDF export via Playwright if installed
             try:
-                from playwright.sync_api import sync_playwright  # ty: ignore[import-not-found]
+                sync_playwright = getattr(_import_optional("playwright.sync_api"), "sync_playwright", None)
+                if sync_playwright is None:
+                    raise ImportError("playwright.sync_api.sync_playwright is unavailable")
             except ImportError as exc:
                 typer.echo(
                     "PDF export requires Playwright (`pip install playwright && playwright install chromium`). "
@@ -2508,7 +2524,7 @@ def cmd_doctor(
         bwrap_bin if bwrap_bin else "not installed (optional; Linux-only for --python-sandbox=bwrap)",
     )
     try:
-        import playwright  # noqa: F401  # ty: ignore[import-not-found]
+        _import_optional("playwright")
 
         _record("playwright", "ok", "installed (PDF export available)")
     except ImportError:

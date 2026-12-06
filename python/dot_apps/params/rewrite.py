@@ -168,7 +168,7 @@ _ARRAY_SPELLINGS: dict[str, tuple[str, str]] = (  # pyright: ignore[reportAssign
 class _RawSQL:
     """Marker for pre-built SQL expressions that should NOT be quoted."""
 
-    def __init__(self, expr: str):
+    def __init__(self, expr: str) -> None:
         self.expr = expr
 
 
@@ -757,7 +757,7 @@ class _Renderer:
         param_defs: dict[str, CanonicalParam],
         dialect: str,
         looker_values: dict[str, Any] | None = None,
-    ):
+    ) -> None:
         # SQL holes read `param_values` (date_range split into $p / $p_end);
         # Looker filter holes read `looker_values`, where a date_range keeps its
         # {start, end} dict so it can render as one `start to end` filter.
@@ -1663,11 +1663,11 @@ def _compile_ast(
 
 # ── Public engine API ─────────────────────────────────────────────────
 
-_COMPILE_CACHE: OrderedDict[tuple, CompiledTemplate] = OrderedDict()
+_COMPILE_CACHE: OrderedDict[tuple[Any, ...], CompiledTemplate] = OrderedDict()
 _COMPILE_CACHE_MAX = 512
 
 
-def _defs_fingerprint(param_defs: Mapping[str, CanonicalParam]) -> tuple:
+def _defs_fingerprint(param_defs: Mapping[str, CanonicalParam]) -> tuple[tuple[str, str, str, tuple[str, ...]], ...]:
     # A tree renders its predicate from `levels`, so they are part of what a compile means.
     return tuple(
         sorted((name, pdef.type, repr(pdef.default), tuple(pdef.levels or ())) for name, pdef in param_defs.items())

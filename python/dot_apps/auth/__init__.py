@@ -11,6 +11,7 @@ Modes:
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import os
 from dataclasses import dataclass, field
@@ -18,7 +19,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 AuthMode = Literal["none", "proxy", "oidc"]
@@ -241,14 +242,21 @@ def resolve_viewer(request: Request, config: AuthConfig) -> dict[str, Any] | Non
     return None
 
 
+def _import_optional(module_name: str) -> Any:
+    """Dynamically import an optional-extra module without static import-not-found suppression."""
+    return importlib.import_module(module_name)
+
+
 def install_oidc_routes(app: FastAPI, config: AuthConfig, *, dev_mode: bool = False) -> None:
     """Attach optional OIDC login/callback/logout routes when `auth=oidc`."""
     if config.mode != "oidc":
         return
     try:
-        from authlib.integrations.starlette_client import OAuth  # ty: ignore[import-not-found]
+        starlette_client = _import_optional("authlib.integrations.starlette_client")
+        oauth_cls = getattr(starlette_client, "OAuth", None)
+        if oauth_cls is None:
+            raise ImportError("authlib.integrations.starlette_client.OAuth is unavailable")
         from starlette.middleware.sessions import SessionMiddleware
-        from starlette.responses import RedirectResponse
     except ImportError as exc:
         raise RuntimeError("Install OIDC support: `pip install dot-apps[oidc]`") from exc
 
@@ -269,7 +277,7 @@ def install_oidc_routes(app: FastAPI, config: AuthConfig, *, dev_mode: bool = Fa
     # LIFO middleware order: SessionMiddleware runs before _CookieCSRFMiddleware so session is decoded first
     app.add_middleware(_CookieCSRFMiddleware, session_cookie="session")
     app.add_middleware(SessionMiddleware, secret_key=config.session_secret, same_site="lax", https_only=https_only)
-    oauth = OAuth()
+    oauth = oauth_cls()
     oauth.register(
         name="oidc",
         server_metadata_url=f"{config.oidc_issuer.rstrip('/')}/.well-known/openid-configuration",
@@ -279,12 +287,12 @@ def install_oidc_routes(app: FastAPI, config: AuthConfig, *, dev_mode: bool = Fa
     )
 
     @app.get("/auth/login")
-    async def auth_login(request: Request):
+    async def auth_login(request: Request) -> Response:
         redirect_uri = str(request.url_for("auth_callback"))
         return await oauth.oidc.authorize_redirect(request, redirect_uri)
 
     @app.get("/auth/callback")
-    async def auth_callback(request: Request):
+    async def auth_callback(request: Request) -> RedirectResponse:
         token = await oauth.oidc.authorize_access_token(request)
         userinfo = token.get("userinfo") or {}
         raw_sub = userinfo.get("sub") if "sub" in userinfo else token.get("sub")
@@ -311,7 +319,7 @@ def install_oidc_routes(app: FastAPI, config: AuthConfig, *, dev_mode: bool = Fa
         return RedirectResponse(url="/")
 
     @app.post("/auth/logout")
-    async def auth_logout(request: Request):
+    async def auth_logout(request: Request) -> RedirectResponse:
         if not is_same_origin_request(request):
             raise HTTPException(
                 status_code=403, detail="CSRF check failed: same-origin Origin or Referer header required"
@@ -320,7 +328,7 @@ def install_oidc_routes(app: FastAPI, config: AuthConfig, *, dev_mode: bool = Fa
         return RedirectResponse(url="/", status_code=303)
 
     @app.api_route("/auth/logout", methods=["GET", "HEAD", "PUT", "DELETE", "PATCH"])
-    async def auth_logout_method_not_allowed():
+    async def auth_logout_method_not_allowed() -> JSONResponse:
         return JSONResponse(
             {"detail": "Method Not Allowed — use POST /auth/logout"},
             status_code=405,

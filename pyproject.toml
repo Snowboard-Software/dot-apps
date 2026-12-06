@@ -36,7 +36,7 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Visualization",
 ]
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 dependencies = [
     "beautifulsoup4>=4.12.0",
     "duckdb>=1.1.0,<2.0",
@@ -132,13 +132,13 @@ line-length = 120
 src = ["python", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "PIE", "PT"]
-ignore = ["E501"]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "PIE", "PT", "ANN"]
+ignore = ["E501", "ANN401"]
 
 [tool.ruff.lint.per-file-ignores]
 "python/dot_apps/cli.py" = ["B008"]
 "python/dot_apps/server.py" = ["B008"]
-"tests/*" = ["B017", "PT011", "PT012"]
+"tests/*" = ["B017", "PT011", "PT012", "ANN"]
 
 [tool.ty.environment]
 python-version = "3.11"
@@ -146,6 +146,19 @@ root = ["./python", "."]
 
 [tool.ty.src]
 include = ["python/dot_apps", "tests"]
+
+[tool.ty.rules]
+possibly-missing-attribute = "error"
+possibly-missing-import = "error"
+possibly-unresolved-reference = "error"
+redundant-cast = "error"
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
+unknown-rule-in-ignore-comment = "error"
+division-by-zero = "error"
+invalid-explicit-return = "error"
+invalid-raise = "error"
+invalid-yield = "error"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import importlib
 import json
 import multiprocessing
 import os
@@ -38,7 +39,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 def _install_fake_oidc_oauth(monkeypatch: pytest.MonkeyPatch, token_queue: list[dict[str, Any]]) -> None:
     """Install a lightweight fake Authlib Starlette OAuth client into sys.modules."""
     try:
-        import itsdangerous  # noqa: F401  # ty: ignore[import-not-found]
+        importlib.import_module("itsdangerous")
     except ImportError:
         import hashlib
         import hmac

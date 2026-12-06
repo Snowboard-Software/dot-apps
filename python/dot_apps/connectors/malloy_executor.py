@@ -164,7 +164,7 @@ def _drain_stream(stream: Any, ring: collections.deque[str], *, is_stderr: bool)
 class MalloyEngineManager:
     """Manages lifecycle of a local loopback `malloy-engine` process (or external URL) + HTTP pool."""
 
-    def __init__(self, engine_url: str | None = None):
+    def __init__(self, engine_url: str | None = None) -> None:
         self._explicit_url = (engine_url or os.environ.get("MALLOY_ENGINE_URL") or "").strip().rstrip("/")
         self._proc: subprocess.Popen[bytes] | None = None
         self._url: str | None = self._explicit_url or None

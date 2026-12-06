@@ -312,25 +312,32 @@ def test_engine_validate_catches_bad_columns_unguarded_sql_and_empty_python(tmp_
 
 
 def test_engine_dynamic_dag_does_not_block_on_slow_sibling(tmp_path):
-    """Fast branch A -> A2 finishes before slow sibling B completes (no wave barrier!)."""
+    """Fast branch A -> A2 runs and completes while slow sibling B is still executing (no wave barrier!)."""
+    fast_done_flag = tmp_path / "fast_done.flag"
     app_file = tmp_path / "dag.app"
     app_file.write_text(
-        """<!doctype html>
+        f"""<!doctype html>
 <html>
 <head>
   <title>DAG Timing</title>
-  <query name="fast_root" type="data">[{"v": 1}]</query>
+  <query name="fast_root" type="data">[{{"v": 1}}]</query>
   <query name="fast_child" type="python" inputs="fast_root">
+    from pathlib import Path
     from dot import load_df, save_df
     df = load_df("fast_root")
+    Path({fast_done_flag.as_posix()!r}).write_text("done", encoding="utf-8")
     save_df(df)
   </query>
   <query name="slow_sibling" type="python">
     import time
+    from pathlib import Path
     import pandas as pd
     from dot import save_df
-    time.sleep(1.5)
-    save_df(pd.DataFrame({"s": [1]}))
+    flag = Path({fast_done_flag.as_posix()!r})
+    deadline = time.monotonic() + 20.0
+    while not flag.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    save_df(pd.DataFrame({{"saw_fast_done": [flag.exists()]}}))
   </query>
 </head>
 <body>
@@ -343,20 +350,14 @@ def test_engine_dynamic_dag_does_not_block_on_slow_sibling(tmp_path):
     )
     engine = AppRuntimeEngine(app_file, cache_dir=tmp_path / "cache", dev_mode=True)
     try:
-        # Warm worker pool first so fast_child is instant
-        run_python_query(
-            code="import pandas as pd\nfrom dot import save_df\nsave_df(pd.DataFrame({'a':[1]}))\n",
-            query_name="warm",
-            inputs={},
-            params={},
-            mode="subprocess",
-        )
-        order: list[str] = []
+        datasets: dict[str, list[dict[str, object]]] = {}
         for ev in engine.stream_app_runtime("dag"):
             if ev["type"] == "dataset":
-                order.append(ev["query_name"])
-        assert order.index("fast_child") < order.index("slow_sibling"), (
-            f"expected fast_child before slow_sibling, got {order}"
+                datasets[ev["query_name"]] = ev["dataset"]["rows"]
+        assert "fast_child" in datasets
+        assert "slow_sibling" in datasets
+        assert datasets["slow_sibling"] == [{"saw_fast_done": True}], (
+            f"expected slow_sibling to observe fast_child completing concurrently (no wave barrier), got {datasets}"
         )
     finally:
         shutdown_python_pool()

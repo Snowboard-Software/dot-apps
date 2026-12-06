@@ -49,10 +49,12 @@ from dot_apps.params.rewrite import normalize_relative_date_preset, referenced_p
 _IDENTIFIER_RE = re.compile(r"^\$\[([a-zA-Z_][a-zA-Z0-9_]*)\]$")
 _BARE_PARAM_RE = re.compile(r"^\$([a-zA-Z_][a-zA-Z0-9_]*)$")
 _JSON_MARKER_RE = re.compile(r"^\$json\(([a-zA-Z_][a-zA-Z0-9_]*)\)$")
+_HELPER_MARKER_RE = re.compile(r"^\$([a-zA-Z_][a-zA-Z0-9_]*)\(([a-zA-Z_][a-zA-Z0-9_]*)\)$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}([ T].*)?$")
 
 # Cube's dateRange always takes two dates: an open side of a range gets one no data reaches.
 _EARLIEST = "1900-01-01"
+_EARLIEST_FALLBACK = "0001-01-01"
 _LATEST = "9999-12-31"
 
 
@@ -109,10 +111,24 @@ def _substitute_identifier_entry(
     return ref
 
 
+def _reject_unsupported_marker(item: Any, params: Mapping[str, CanonicalParam]) -> None:
+    if not isinstance(item, str):
+        return
+    stripped = item.strip()
+    if _JSON_MARKER_RE.match(stripped):
+        raise ParamResolutionError("$json(...) markers are not supported in Cube templates.")
+    helper_match = _HELPER_MARKER_RE.match(stripped)
+    if helper_match and helper_match.group(2) in params:
+        raise ParamResolutionError(f"${helper_match.group(1)}(...) markers are not supported in Cube templates.")
+
+
 def _marker_param(marker: Any, params: Mapping[str, CanonicalParam]) -> str | None:
     """The declared param a `"$name"` (or `["$name"]`) value stands for, or None for a literal."""
-    if isinstance(marker, str) and _JSON_MARKER_RE.match(marker.strip()):
-        raise ParamResolutionError("$json(...) markers are not supported in Cube templates.")
+    if isinstance(marker, list):
+        for item in marker:
+            _reject_unsupported_marker(item, params)
+    else:
+        _reject_unsupported_marker(marker, params)
     name = _marker_name(marker)
     return name if name in params else None
 
@@ -129,7 +145,14 @@ def _range_dates(value: Any) -> list[str] | None:
         start, end = value, None
     if not start and not end:
         return None
-    return [str(start or _EARLIEST), str(end or _LATEST)]
+    end_str = str(end) if end else _LATEST
+    if start:
+        start_str = str(start)
+    else:
+        start_str = _EARLIEST_FALLBACK if end_str < _EARLIEST else _EARLIEST
+        if start_str > end_str:
+            start_str = end_str
+    return [start_str, end_str]
 
 
 def _render_date_range(name: str, pdef: CanonicalParam, value: Any) -> Any:
@@ -203,7 +226,7 @@ def _bind(
         if isinstance(seq, list):
             result[key] = [_substitute_identifier_entry(x, params, values) for x in seq]
 
-    # Time dimensions: render dateRange markers
+    # Time dimensions: render dateRange (or snake_case date_range) markers
     time_dims = result.get("timeDimensions")
     if isinstance(time_dims, list):
         new_time_dims = []
@@ -214,6 +237,8 @@ def _bind(
             new_td = dict(td)
             if "dimension" in new_td:
                 new_td["dimension"] = _substitute_identifier_entry(new_td["dimension"], params, values)
+            if "dateRange" not in new_td and "date_range" in new_td:
+                new_td["dateRange"] = new_td.pop("date_range")
             name = _marker_param(new_td.get("dateRange"), params)
             if name is not None:
                 rendered = _render_date_range(name, params[name], values.get(name, params[name].default))
@@ -237,27 +262,27 @@ def render(text: str, params: Mapping[str, CanonicalParam], values: dict[str, An
     """Bind a Cube app template as stored (the writer's JSON text) into the query to run, with the
     values it bound.
 
-    The writer's near misses (`{"query": ...}`, `date_range`, a filter's `dimension`) are read
-    the way the connector reads them, so a marker under one still binds. Text without a marker
+    Unwraps an outer `{"query": {...}}` envelope if present. Text without a declared param marker
     (a legacy `cube_query(...)` query, an options query) is returned as written."""
-    from app.db_connectors import cube_query  # ty: ignore[import-not-found]
-    from app.db_connectors.cube_client import CubeQueryError  # ty: ignore[import-not-found]
-    from app.extract import cube_query_text  # ty: ignore[import-not-found]
-
     if not referenced_param_names(text) & set(params):
         return text, []
     try:
-        query = cube_query.parse(cube_query_text(text))
-    except CubeQueryError as error:
+        parsed = json.loads(text)
+    except (json.JSONDecodeError, TypeError) as error:
         raise ParamResolutionError(f"A Cube app query with filters must be Cube query JSON: {error}") from None
+    if not isinstance(parsed, dict):
+        raise ParamResolutionError("A Cube app query with filters must be a JSON object.")
+    if set(parsed.keys()) == {"query"}:
+        inner = parsed["query"]
+        if not isinstance(inner, dict):
+            raise ParamResolutionError("A Cube app query with filters must be a JSON object.")
+        body: dict[str, Any] = inner
+    else:
+        body = parsed
     named = {key: value for key, value in values.items() if key in params}
-    # Identifiers first, wherever they stand: normalizing qualifies a bare member, which would
-    # turn `$[measure]` into `cube.$[measure]`.
-    normalized, _rewrites = cube_query.normalize(
-        cube_query.CubeQuery(_bind_identifiers(query.body, params, named)), None
-    )
-    body, bound = _bind(normalized.body, params, named)
-    return json.dumps(body), bound
+    bound_body = _bind_identifiers(body, params, named)
+    result, bound = _bind(bound_body, params, named)
+    return json.dumps(result), bound
 
 
 def marker_places(body: dict[str, Any]) -> list[tuple[str, str, Any]]:
@@ -276,7 +301,10 @@ def marker_places(body: dict[str, Any]) -> list[tuple[str, str, Any]]:
                 places.append((name, "values", filt.get("member")))
 
     for td in body.get("timeDimensions") or []:
-        name = _marker_name(td.get("dateRange")) if isinstance(td, dict) else None
+        if not isinstance(td, dict):
+            continue
+        raw_range = td["dateRange"] if "dateRange" in td else td.get("date_range")
+        name = _marker_name(raw_range)
         if name is not None:
             places.append((name, "dateRange", td.get("dimension")))
     visit_filters(body.get("filters"))

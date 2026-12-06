@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 import re
 import textwrap
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from difflib import get_close_matches
 from typing import Any
@@ -224,7 +224,7 @@ VALID_CHART_TRISTATE = frozenset({"", "auto", "true", "false"})
 VALID_CHART_BOOLEAN = frozenset({"", "true", "false"})
 
 
-def _valid_values(valid) -> str:
+def _valid_values(valid: Iterable[str]) -> str:
     """The values an attribute accepts, for its error message. A bare attribute
     has no text to print, so it says so."""
     return ", ".join(sorted(v or "(bare)" for v in valid))
@@ -620,7 +620,7 @@ def native_card_kind(node: DotNode) -> str | None:
     return native_chart_kind(node)
 
 
-def native_chart_tooltip_columns(attrs: dict) -> list[str]:
+def native_chart_tooltip_columns(attrs: Mapping[str, Any]) -> list[str]:
     """The columns `tooltip-extra` names, without the reading each asked for:
     `units:integer, margin:percent` → `["units", "margin"]`."""
     return list(
@@ -628,7 +628,7 @@ def native_chart_tooltip_columns(attrs: dict) -> list[str]:
     )
 
 
-def native_chart_alias_columns(attrs: dict) -> list[str]:
+def native_chart_alias_columns(attrs: Mapping[str, Any]) -> list[str]:
     """The columns a chart drawn natively from named columns reads, in the order
     it reads them. A treemap reads its path (or `series` and `x`), then its
     values. Every other kind reads the x (a pie's label), the series column when
@@ -870,7 +870,7 @@ _THEME_ATTR_KEYS = ("color", "space", "style", "radius", "base", "font", "preset
 _THEME_KEY_ALIASES = {"card-style": "card_style", "title-size": "title_size"}
 
 
-def _incoming_theme_value(theme: dict, key: str) -> str | None:
+def _incoming_theme_value(theme: dict[str, Any], key: str) -> str | None:
     """Look up an incoming theme value, honoring the snake_case alias keys."""
     value = theme.get(key)
     if value is None and key in _THEME_KEY_ALIASES:
@@ -878,7 +878,7 @@ def _incoming_theme_value(theme: dict, key: str) -> str | None:
     return None if value is None else str(value)
 
 
-def _theme_already_matches(theme_tag, theme: dict) -> bool:
+def _theme_already_matches(theme_tag: Tag, theme: dict[str, Any]) -> bool:
     """True if the source's `<theme>` tag already has every incoming value.
 
     Lets `inject_theme` skip the BeautifulSoup re-serialize when the
@@ -912,7 +912,7 @@ def _theme_already_matches(theme_tag, theme: dict) -> bool:
     return True
 
 
-def inject_theme(source: str, theme: dict) -> str:
+def inject_theme(source: str, theme: dict[str, Any]) -> str:
     """Merge theme fields into the `<theme>` tag of a v2 `.app` source.
 
     Creates the tag in `<head>` if missing. Returns the modified source.
@@ -924,10 +924,10 @@ def inject_theme(source: str, theme: dict) -> str:
     masked_source, mask = mask_query_bodies(source)
     soup = BeautifulSoup(masked_source, "html.parser")
     theme_tag = soup.find("theme")
-    if theme_tag is not None and _theme_already_matches(theme_tag, theme):
+    if isinstance(theme_tag, Tag) and _theme_already_matches(theme_tag, theme):
         return source
 
-    if not theme_tag:
+    if not isinstance(theme_tag, Tag):
         head = soup.find("head")
         if not head:
             return source
@@ -1836,7 +1836,7 @@ def _query_body(
 
 def _resolve_filter_options(
     filt: Tag,
-) -> tuple[list | None, str | None, str | None]:
+) -> tuple[list[str] | None, str | None, str | None]:
     """Pick the filter's option source.
 
     Precedence:
@@ -1863,7 +1863,7 @@ def _resolve_filter_options(
     return (None, None, token)
 
 
-def _coerce_num(raw: str | None):
+def _coerce_num(raw: str | None) -> int | float | None:
     """Parse a numeric filter attr (min/max/step) to int or float, else None."""
     if raw is None or str(raw).strip() == "":
         return None
@@ -1874,7 +1874,7 @@ def _coerce_num(raw: str | None):
         return None
 
 
-def _coerce_filter_default(canonical_type: str, raw: str | None):
+def _coerce_filter_default(canonical_type: str, raw: str | None) -> Any:
     """Coerce a filter default from string-attr form to its canonical type.
 
     Date-range accepts `"start..end"` shorthand. Toggle accepts truthy
@@ -3676,7 +3676,7 @@ def _csv_list(val: str | None) -> list[str]:
     return list(dict.fromkeys(v.strip() for v in val.split(",") if v.strip()))
 
 
-def _bool_attr(val) -> bool:
+def _bool_attr(val: Any) -> bool:
     """HTML boolean-attr coercion. Present empty strings (`<tag search>`) are True.
 
     Whitespace-tolerant: hand-edited HTML like `content=" false "` should

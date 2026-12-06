@@ -605,7 +605,7 @@ def _set_operation_scopes(scope: Scope) -> list[Scope]:
 class _Resolver:
     """Traces a column to the base columns it reads, through CTEs, derived tables and UNIONs."""
 
-    def __init__(self, statements: list[exp.Expr], lead_table: str):
+    def __init__(self, statements: list[exp.Expr], lead_table: str) -> None:
         self.lead = _last_segment(lead_table) if lead_table else ""
         self.scope_of: dict[int, Scope] = {}
         for statement in statements:
@@ -878,7 +878,7 @@ def _sentinel_statements(template: str, connector_type: str) -> tuple[list[exp.E
 class _Judge:
     """Judges the guards of one template's filters."""
 
-    def __init__(self, statements: list[exp.Expr], names: dict[str, str], connector_type: str, lead: str):
+    def __init__(self, statements: list[exp.Expr], names: dict[str, str], connector_type: str, lead: str) -> None:
         self.statements = statements
         self.dialect = _dialect_name(connector_type)
         self.shown = {sentinel: f"${name}" for sentinel, name in names.items()}

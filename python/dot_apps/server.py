@@ -7,6 +7,7 @@ import json
 import mimetypes
 import os
 import threading
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ from urllib.parse import unquote, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
 from pydantic import BaseModel, Field
@@ -224,7 +225,7 @@ class _NonSSEGZipMiddleware:
 class _ImmutableStaticFiles(StaticFiles):
     """StaticFiles with long-lived immutable caching for content-hashed Vite `/assets/*`."""
 
-    async def get_response(self, path: str, scope: Scope):
+    async def get_response(self, path: str, scope: Scope) -> Response:
         resp = await super().get_response(path, scope)
         if resp.status_code == 200:
             resp.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
@@ -291,7 +292,7 @@ def create_app(
     reload_hub = _ReloadHub()
 
     @asynccontextmanager
-    async def lifespan(_app: FastAPI):
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         watch_task: asyncio.Task[None] | None = None
         if engine.dev_mode:
             watch_task = asyncio.create_task(_watch_workspace(engine, reload_hub))
@@ -433,7 +434,7 @@ def create_app(
         except ViewerScopeError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
 
-        async def _event_gen():
+        async def _event_gen() -> AsyncIterator[str]:
             queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
             loop = asyncio.get_running_loop()
             cancel_event = threading.Event()
@@ -703,7 +704,7 @@ def create_app(
         app.mount("/assets", _ImmutableStaticFiles(directory=str(spa_dir / "assets")), name="spa-assets")
 
     @app.get("/{full_path:path}", response_model=None)
-    async def serve_spa(full_path: str):
+    async def serve_spa(full_path: str) -> Response:
         if full_path.startswith("api/"):
             return JSONResponse({"detail": "Not found"}, status_code=404)
         direct = (spa_dir / full_path).resolve()

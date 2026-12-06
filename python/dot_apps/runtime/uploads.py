@@ -54,7 +54,7 @@ class UploadStore:
     uploads consistently with owner and expiry enforcement.
     """
 
-    def __init__(self, base_dir: Path, ttl_s: int = 3600, *, db_path: Path | None = None):
+    def __init__(self, base_dir: Path, ttl_s: int = 3600, *, db_path: Path | None = None) -> None:
         self.base_dir = base_dir.resolve()
         self.base_dir.mkdir(parents=True, exist_ok=True)
         self.db_path = (db_path or (self.base_dir / "uploads.db")).resolve()
@@ -86,7 +86,7 @@ class UploadStore:
             con.execute("CREATE INDEX IF NOT EXISTS idx_uploads_expires_at ON uploads(expires_at)")
             con.commit()
 
-    def _connect(self):
+    def _connect(self) -> contextlib.closing[sqlite3.Connection]:
         if not self.db_path.exists():
             self._init_db()
         return contextlib.closing(sqlite3.connect(self.db_path, timeout=5.0))

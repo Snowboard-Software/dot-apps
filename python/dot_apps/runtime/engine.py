@@ -769,7 +769,7 @@ class AppRuntimeEngine:
         default_ttl_s: int = 300,
         dev_mode: bool = False,
         malloy_engine: MalloyEngineManager | None = None,
-    ):
+    ) -> None:
         self.apps_root = apps_root.resolve()
         self.base_dir = self.apps_root.parent if self.apps_root.is_file() else self.apps_root
         self.connections_path = connections_path

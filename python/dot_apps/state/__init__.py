@@ -13,7 +13,7 @@ MAX_STATE_BYTES = 256 * 1024
 
 
 class AppStateStore:
-    def __init__(self, db_path: Path):
+    def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self._lock = threading.RLock()
         self._init_db()
@@ -35,7 +35,7 @@ class AppStateStore:
             )
             con.commit()
 
-    def _connect(self):
+    def _connect(self) -> contextlib.closing[sqlite3.Connection]:
         if not self.db_path.exists():
             self._init_db()
         return contextlib.closing(sqlite3.connect(self.db_path, timeout=5.0))

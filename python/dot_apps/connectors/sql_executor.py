@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import importlib
 import itertools
 import numbers
 import re
@@ -21,6 +22,11 @@ from dot_apps.parser.json_utils import to_jsonable
 
 DEFAULT_MAX_ROWS = 20_000
 _EXPLAIN_LINE_RE = re.compile(r"(LINE\s+\d+:\s*)(?:EXPLAIN|DESCRIBE)\s+", re.IGNORECASE)
+
+
+def _import_optional(module_name: str) -> Any:
+    """Dynamically import an optional SQL driver without static import-not-found suppression."""
+    return importlib.import_module(module_name)
 
 
 class QueryExecutionError(RuntimeError):
@@ -461,7 +467,7 @@ def _execute_postgres(
     read_only: bool = False,
 ) -> tuple[list[ColumnDef], list[dict[str, Any]], int, bool]:
     try:
-        import psycopg  # ty: ignore[import-not-found]
+        psycopg = _import_optional("psycopg")
     except ImportError as exc:
         raise RuntimeError("Install postgres support: `pip install dot-apps[postgres]`") from exc
 
@@ -522,7 +528,7 @@ def _execute_bigquery(
     explain_only: bool,
 ) -> tuple[list[ColumnDef], list[dict[str, Any]], int, bool]:
     try:
-        from google.cloud import bigquery  # ty: ignore[import-not-found]
+        bigquery = _import_optional("google.cloud.bigquery")
     except ImportError as exc:
         raise RuntimeError("Install BigQuery support: `pip install dot-apps[bigquery]`") from exc
 
@@ -558,11 +564,11 @@ def _execute_snowflake(
     explain_only: bool,
 ) -> tuple[list[ColumnDef], list[dict[str, Any]], int, bool]:
     try:
-        import snowflake.connector  # ty: ignore[import-not-found]
+        snowflake_connector = _import_optional("snowflake.connector")
     except ImportError as exc:
         raise RuntimeError("Install Snowflake support: `pip install dot-apps[snowflake]`") from exc
 
-    sf = snowflake.connector.connect(
+    sf = snowflake_connector.connect(
         account=conn.account,
         user=conn.user,
         password=conn.password,
@@ -601,7 +607,7 @@ def _execute_clickhouse(
     explain_only: bool,
 ) -> tuple[list[ColumnDef], list[dict[str, Any]], int, bool]:
     try:
-        import clickhouse_connect  # ty: ignore[import-not-found]
+        clickhouse_connect = _import_optional("clickhouse_connect")
     except ImportError as exc:
         raise RuntimeError("Install ClickHouse support: `pip install dot-apps[clickhouse]`") from exc
 
@@ -619,7 +625,7 @@ def _execute_clickhouse(
             raise _clean_explain_error(exc) from exc
         return [], [], 0, False
     res = client.query(sql)
-    rows = list(itertools.islice(res.result_rows, row_limit + 1))
+    rows = [tuple(row) for row in itertools.islice(res.result_rows, row_limit + 1)]
     col_types = (
         [_sql_type_name_to_col_type(getattr(t, "name", t)) for t in getattr(res, "column_types", [])]
         if getattr(res, "column_types", None)

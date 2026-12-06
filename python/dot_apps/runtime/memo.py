@@ -60,7 +60,7 @@ class QueryMemoCache:
     a newer generation or serve a stale L1 entry after another worker refreshes a key.
     """
 
-    def __init__(self, db_path: Path | None = None, max_memory_entries: int = 512):
+    def __init__(self, db_path: Path | None = None, max_memory_entries: int = 512) -> None:
         self._lock = threading.Lock()
         # key -> (created_ts, computed_at, payload, app_id, global_gen, app_gen, row_rev)
         self._mem: dict[str, tuple[float, str, dict[str, Any], str, int, int, int]] = {}
@@ -130,7 +130,7 @@ class QueryMemoCache:
                     con.execute("ROLLBACK")
                 raise
 
-    def _connect(self, *, autocommit: bool = False):
+    def _connect(self, *, autocommit: bool = False) -> contextlib.closing[sqlite3.Connection]:
         assert self._db_path is not None
         if not self._db_path.exists():
             self._init_db()

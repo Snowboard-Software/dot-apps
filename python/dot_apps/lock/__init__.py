@@ -236,7 +236,7 @@ class _LiteralDumper(yaml.SafeDumper):
     """YAML dumper matching Dot Cloud's clean `|` literal block scalar style for compiled queries."""
 
 
-def _str_representer(dumper: yaml.SafeDumper, data: str):
+def _str_representer(dumper: yaml.SafeDumper, data: str) -> yaml.ScalarNode:
     if "\n" in data:
         return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="|")
     return dumper.represent_scalar("tag:yaml.org,2002:str", data)

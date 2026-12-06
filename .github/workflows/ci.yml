@@ -13,8 +13,8 @@ jobs:
   lint-and-typecheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
       - name: Verify uv.lock matches pyproject.toml
         run: uv lock --check
       - name: Sync dev environment
@@ -33,11 +33,11 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: "20"
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
       - name: Install malloy-engine dependencies
         working-directory: packages/malloy-engine
         run: npm ci
@@ -56,12 +56,12 @@ jobs:
   frontend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
       - name: Install, test, and build @getdot/app-components
         working-directory: packages/components
         run: |
-          bun install --frozen-lockfile || bun install
+          bun install --frozen-lockfile
           bun run test:unit
           bun run build
           bun run build:static
@@ -74,8 +74,8 @@ jobs:
   packaging-and-docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
       - name: Build sdist and wheel & verify manifests
         run: |
           uv build --out-dir dist-ci
@@ -92,6 +92,7 @@ jobs:
           with zipfile.ZipFile(wheels[0]) as zf:
               whl_names = set(zf.namelist())
           for req in (
+              "dot_apps/py.typed",
               "dot_apps/_skills/dot-app/SKILL.md",
               "dot_apps/_examples/02_sql_duckdb_analytics.app",
               "dot_apps/static/standalone/static-viewer.js",

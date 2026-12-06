@@ -30,7 +30,10 @@ import re
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from dot_apps.parser.app_models import DotDocument
 
 
 class ViewerScopeError(PermissionError):
@@ -121,7 +124,7 @@ def source_viewer_tokens(params: Mapping[str, Any] | None) -> dict[str, str]:
     return found
 
 
-def _resolved_value(token: str, param_type: str, org_id: str, user: dict | None) -> Any:
+def _resolved_value(token: str, param_type: str, org_id: str, user: dict[str, Any] | None) -> Any:
     """The concrete value `token` has for `user`, or raise."""
     user = user or {}
     if token == "user_email":
@@ -163,7 +166,7 @@ def is_enforced_param(param: Any) -> bool:
 def resolve_viewer_defaults(
     params: Mapping[str, Any] | None,
     org_id: str,
-    user: dict | None,
+    user: dict[str, Any] | None,
 ) -> dict[str, Any]:
     """Return `params` with every viewer-token default replaced by its value.
 
@@ -226,7 +229,11 @@ def params_without_viewer_defaults(params: Mapping[str, Any] | None) -> dict[str
     return resolved
 
 
-def document_with_viewer_defaults(document: Any, org_id: str, user: dict | None) -> Any:
+def document_with_viewer_defaults(
+    document: DotDocument,
+    org_id: str,
+    user: dict[str, Any] | None,
+) -> DotDocument:
     """A copy of `document` whose filter defaults are resolved for `user`.
 
     The copy is what both the browser and the query layer see, so the filter

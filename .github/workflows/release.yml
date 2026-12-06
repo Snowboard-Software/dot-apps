@@ -10,36 +10,130 @@ permissions:
   contents: read
 
 jobs:
-  build-and-verify:
+  quality-and-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+
+      - name: Verify Git tag matches pyproject.toml version
+        if: github.ref_type == 'tag'
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import sys
+          import tomllib
+
+          tag = os.environ["TAG_NAME"]
+          expected = tag.removeprefix("v")
+          with open("pyproject.toml", "rb") as fh:
+              pkg_version = tomllib.load(fh)["project"]["version"]
+          if pkg_version != expected:
+              print(
+                  f"ERROR: Git tag {tag!r} (expected version {expected!r}) does not match "
+                  f"pyproject.toml [project].version {pkg_version!r}.",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          print(f"Verified Git tag {tag!r} matches pyproject.toml version {pkg_version!r}.")
+          PY
 
       - uses: oven-sh/setup-bun@v2
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "20"
 
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Verify uv.lock matches pyproject.toml
+        run: uv lock --check
+
+      - name: Sync dev environment
+        run: uv sync --frozen --extra dev
+
+      - name: Lint with Ruff
+        run: uv run ruff check python tests
+
+      - name: Check formatting with Ruff
+        run: uv run ruff format --check python tests
+
+      - name: Static typecheck with Astral ty
+        run: uv run ty check python/dot_apps tests
+
+      - name: Install and test malloy-engine
+        working-directory: packages/malloy-engine
+        run: |
+          npm ci
+          npm test
+
+      - name: Install, test, and build @getdot/app-components
+        working-directory: packages/components
+        run: |
+          bun install --frozen-lockfile
+          bun run test:unit
+          bun run build
+          bun run build:static
+          bun run build:lib
+
+      - name: Run pytest suite
+        run: uv run pytest -vv
+
+      - name: Validate and execute example apps
+        run: uv run dot-app validate --execute ./examples
+
+  build-and-verify:
+    needs: quality-and-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Verify Git tag matches pyproject.toml version
+        if: github.ref_type == 'tag'
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import sys
+          import tomllib
+
+          tag = os.environ["TAG_NAME"]
+          expected = tag.removeprefix("v")
+          with open("pyproject.toml", "rb") as fh:
+              pkg_version = tomllib.load(fh)["project"]["version"]
+          if pkg_version != expected:
+              print(
+                  f"ERROR: Git tag {tag!r} (expected version {expected!r}) does not match "
+                  f"pyproject.toml [project].version {pkg_version!r}.",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          print(f"Verified Git tag {tag!r} matches pyproject.toml version {pkg_version!r}.")
+          PY
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: actions/setup-node@v5
         with:
-          python-version: "3.12"
+          node-version: "20"
+
+      - uses: astral-sh/setup-uv@v7
 
       - name: Build bundled SPA and standalone HTML viewer into python/dot_apps/static/
         working-directory: packages/components
         run: |
-          bun install --frozen-lockfile || bun install
+          bun install --frozen-lockfile
           bun run build
           bun run build:static
 
       - name: Build Python sdist and wheel
-        run: |
-          python -m pip install --upgrade pip build
-          python -m build
+        run: uv build
 
-      - name: Verify wheel contains bundled examples and SPA assets
+      - name: Verify wheel contains py.typed, bundled examples, and SPA assets
         run: |
-          python - <<'PY'
+          python3 - <<'PY'
           import glob
           import sys
           import zipfile
@@ -49,6 +143,7 @@ jobs:
           wheel_path = wheels[0]
 
           required = [
+              "dot_apps/py.typed",
               "dot_apps/_examples/02_sql_duckdb_analytics.app",
               "dot_apps/_skills/dot-app/SKILL.md",
               "dot_apps/static/index.html",
@@ -67,9 +162,8 @@ jobs:
 
       - name: Smoke-test wheel in a clean virtualenv
         run: |
-          python -m venv /tmp/smoke-venv
-          /tmp/smoke-venv/bin/pip install --upgrade pip
-          /tmp/smoke-venv/bin/pip install dist/*.whl
+          uv venv --python 3.12 /tmp/smoke-venv
+          uv pip install --python /tmp/smoke-venv/bin/python dist/*.whl
           /tmp/smoke-venv/bin/dot-app --version
           /tmp/smoke-venv/bin/dot-app validate ./examples/02_sql_duckdb_analytics.app
           BUNDLED_APP=$(/tmp/smoke-venv/bin/python -c "import pathlib, dot_apps; print(pathlib.Path(dot_apps.__file__).parent / '_examples' / '02_sql_duckdb_analytics.app')")
@@ -84,7 +178,7 @@ jobs:
           path: dist/
 
   publish-pypi:
-    needs: build-and-verify
+    needs: [quality-and-tests, build-and-verify]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     environment:
@@ -104,14 +198,14 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
 
   publish-docker:
-    needs: build-and-verify
+    needs: [quality-and-tests, build-and-verify]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
