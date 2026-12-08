@@ -13,11 +13,8 @@
       <aside ref="drawerRef" class="dot-inspector-drawer" tabindex="-1">
         <header class="dot-inspector-header">
           <div class="dot-inspector-title-group">
-            <Icon icon="lucide:activity" class="h-4 w-4 shrink-0 opacity-75" />
-            <div class="min-w-0">
-              <h2 class="dot-inspector-title">Query Inspector</h2>
-              <p v-if="appTitle" class="dot-inspector-subtitle">{{ appTitle }}</p>
-            </div>
+            <h2 class="dot-inspector-title">Query Inspector</h2>
+            <p v-if="appTitle" class="dot-inspector-subtitle">{{ appTitle }}</p>
           </div>
           <div class="dot-inspector-header-actions">
             <button
@@ -27,8 +24,7 @@
               title="Rerun queries (R)"
               @click="$emit('rerun')"
             >
-              <Icon icon="lucide:refresh-cw" class="h-3.5 w-3.5" :class="{ 'animate-spin': streaming }" />
-              <span>Rerun</span>
+              Rerun
             </button>
             <button
               type="button"
@@ -37,7 +33,7 @@
               title="Close (Esc)"
               @click="$emit('close')"
             >
-              <Icon icon="lucide:x" class="h-4 w-4" />
+              Close
             </button>
           </div>
         </header>
@@ -65,7 +61,6 @@
         <!-- Query list -->
         <div class="dot-inspector-body">
           <div v-if="!items.length" class="dot-inspector-empty">
-            <Icon icon="lucide:database" class="h-6 w-6 opacity-40" />
             <p>No queries executed for this app yet.</p>
           </div>
 
@@ -88,7 +83,6 @@
                 {{ item.langLabel }}
               </span>
               <span v-if="item.cached" class="dot-inspector-cached-pill" data-test="inspector-cached-pill">
-                <Icon icon="lucide:zap" class="h-2.5 w-2.5" />
                 cached
               </span>
               <span v-if="item.onDemand" class="dot-inspector-ondemand-pill">on-demand</span>
@@ -123,18 +117,14 @@
             <!-- Error panel + Copy error for AI -->
             <div v-if="item.error" class="dot-inspector-error-box" data-test="inspector-error-box">
               <div class="dot-inspector-error-head">
-                <span class="dot-inspector-error-title">
-                  <Icon icon="lucide:alert-circle" class="h-3.5 w-3.5 shrink-0" />
-                  Query failed
-                </span>
+                <span class="dot-inspector-error-title">Query failed</span>
                 <button
                   type="button"
                   class="dot-inspector-copy-ai-btn"
                   data-test="inspector-copy-error-ai"
                   @click="copyErrorForAi(item)"
                 >
-                  <Icon :icon="copiedKey === `err:${item.name}` ? 'lucide:check' : 'lucide:copy'" class="h-3 w-3" />
-                  <span>{{ copiedKey === `err:${item.name}` ? 'Copied!' : 'Copy error for AI' }}</span>
+                  {{ copiedKey === `err:${item.name}` ? 'Copied' : 'Copy error for AI' }}
                 </button>
               </div>
               <pre class="dot-inspector-error-text">{{ item.error }}</pre>
@@ -143,17 +133,13 @@
             <!-- Python stdout panel -->
             <div v-if="item.stdout" class="dot-inspector-stdout" data-test="inspector-stdout">
               <div class="dot-inspector-section-head">
-                <span class="dot-inspector-section-label">
-                  <Icon icon="lucide:terminal" class="h-3 w-3" />
-                  Python stdout
-                </span>
+                <span class="dot-inspector-section-label">Python stdout</span>
                 <button
                   type="button"
                   class="dot-inspector-mini-btn"
                   @click="copyText(`stdout:${item.name}`, item.stdout)"
                 >
-                  <Icon :icon="copiedKey === `stdout:${item.name}` ? 'lucide:check' : 'lucide:copy'" class="h-3 w-3" />
-                  <span>{{ copiedKey === `stdout:${item.name}` ? 'Copied' : 'Copy' }}</span>
+                  {{ copiedKey === `stdout:${item.name}` ? 'Copied' : 'Copy' }}
                 </button>
               </div>
               <pre class="dot-inspector-code-pre">{{ item.stdout }}</pre>
@@ -169,11 +155,9 @@
                   :aria-expanded="Boolean(expanded[`compiled:${item.name}`])"
                   @click="toggleExpand(`compiled:${item.name}`)"
                 >
-                  <Icon
-                    :icon="expanded[`compiled:${item.name}`] ? 'lucide:chevron-down' : 'lucide:chevron-right'"
-                    class="h-3.5 w-3.5"
-                  />
-                  <Icon icon="lucide:code-2" class="h-3.5 w-3.5 opacity-70" />
+                  <span class="dot-inspector-disclosure" aria-hidden="true">
+                    {{ expanded[`compiled:${item.name}`] ? '▾' : '▸' }}
+                  </span>
                   <span>Compiled {{ item.langLabel }}</span>
                 </button>
                 <button
@@ -183,11 +167,9 @@
                   :aria-expanded="Boolean(expanded[`sql:${item.name}`])"
                   @click="toggleExpand(`sql:${item.name}`)"
                 >
-                  <Icon
-                    :icon="expanded[`sql:${item.name}`] ? 'lucide:chevron-down' : 'lucide:chevron-right'"
-                    class="h-3.5 w-3.5"
-                  />
-                  <Icon icon="lucide:database" class="h-3.5 w-3.5 opacity-70" />
+                  <span class="dot-inspector-disclosure" aria-hidden="true">
+                    {{ expanded[`sql:${item.name}`] ? '▾' : '▸' }}
+                  </span>
                   <span>Warehouse SQL</span>
                 </button>
               </div>
@@ -200,11 +182,7 @@
                     class="dot-inspector-mini-btn"
                     @click="copyText(`compiled:${item.name}`, item.compiledQuery)"
                   >
-                    <Icon
-                      :icon="copiedKey === `compiled:${item.name}` ? 'lucide:check' : 'lucide:copy'"
-                      class="h-3 w-3"
-                    />
-                    <span>{{ copiedKey === `compiled:${item.name}` ? 'Copied' : 'Copy' }}</span>
+                    {{ copiedKey === `compiled:${item.name}` ? 'Copied' : 'Copy' }}
                   </button>
                 </div>
                 <pre class="dot-inspector-code-pre">{{ item.compiledQuery }}</pre>
@@ -221,8 +199,7 @@
                     class="dot-inspector-mini-btn"
                     @click="copyText(`sql:${item.name}`, item.warehouseSql)"
                   >
-                    <Icon :icon="copiedKey === `sql:${item.name}` ? 'lucide:check' : 'lucide:copy'" class="h-3 w-3" />
-                    <span>{{ copiedKey === `sql:${item.name}` ? 'Copied' : 'Copy' }}</span>
+                    {{ copiedKey === `sql:${item.name}` ? 'Copied' : 'Copy' }}
                   </button>
                 </div>
                 <pre class="dot-inspector-code-pre">{{ item.warehouseSql }}</pre>
@@ -237,7 +214,6 @@
 
 <script setup>
   import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-  import { Icon } from '@iconify/vue'
   import { useModalFocus } from '@/composables/useModalFocus'
 
   const props = defineProps({
@@ -452,7 +428,7 @@
     position: fixed;
     inset: 0;
     z-index: 9970;
-    background: rgba(12, 10, 9, 0.38);
+    background: rgba(12, 10, 9, 0.36);
     backdrop-filter: blur(2px);
     display: flex;
     justify-content: flex-end;
@@ -460,18 +436,18 @@
   }
 
   .dot-inspector-drawer {
-    width: min(36rem, 94vw);
+    width: min(35rem, 94vw);
     height: 100%;
     display: flex;
     flex-direction: column;
     background: hsl(var(--background, 0 0% 100%));
     color: hsl(var(--foreground, 24 10% 10%));
     border-left: 1px solid hsl(var(--border, 24 6% 90%));
-    box-shadow: -16px 0 44px rgba(0, 0, 0, 0.16);
+    box-shadow: -16px 0 40px rgba(0, 0, 0, 0.14);
     overflow: hidden;
   }
 
-  .dark .dot-inspector-drawer {
+  .dot-inspector-backdrop.dark .dot-inspector-drawer {
     background: #141210;
     color: #f5f5f4;
     border-left-color: rgba(255, 255, 255, 0.1);
@@ -483,19 +459,18 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    padding: 0.875rem 1.1rem;
+    padding: 0.875rem 1.15rem;
     border-bottom: 1px solid hsl(var(--border, 24 6% 90%));
     flex-shrink: 0;
   }
 
-  .dark .dot-inspector-header {
+  .dot-inspector-backdrop.dark .dot-inspector-header {
     border-bottom-color: rgba(255, 255, 255, 0.09);
   }
 
   .dot-inspector-title-group {
     display: flex;
-    align-items: center;
-    gap: 0.6rem;
+    flex-direction: column;
     min-width: 0;
   }
 
@@ -507,7 +482,7 @@
   }
 
   .dot-inspector-subtitle {
-    margin: 0.1rem 0 0;
+    margin: 0.12rem 0 0;
     font-size: 0.72rem;
     opacity: 0.6;
     overflow: hidden;
@@ -518,76 +493,64 @@
   .dot-inspector-header-actions {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
+    gap: 0.35rem;
     flex-shrink: 0;
   }
 
-  .dot-inspector-action-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    height: 1.85rem;
-    padding: 0 0.6rem;
-    border-radius: 0.4rem;
-    border: 1px solid hsl(var(--border, 24 6% 90%));
-    background: transparent;
-    color: inherit;
-    font-size: 0.75rem;
-    font-weight: 500;
-    cursor: pointer;
-  }
-
-  .dark .dot-inspector-action-btn {
-    border-color: rgba(255, 255, 255, 0.14);
-  }
-
-  .dot-inspector-action-btn:hover:not(:disabled) {
-    background: hsl(var(--accent, 30 15% 93%));
-  }
-
-  .dark .dot-inspector-action-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.08);
-  }
-
-  .dot-inspector-action-btn:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-
+  .dot-inspector-action-btn,
   .dot-inspector-close-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 1.85rem;
-    height: 1.85rem;
-    border-radius: 0.4rem;
+    height: 1.8rem;
+    padding: 0 0.55rem;
+    border-radius: 0.35rem;
     border: none;
     background: transparent;
-    color: inherit;
-    opacity: 0.7;
+    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    font-size: 0.76rem;
+    font-weight: 500;
     cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
   }
 
+  .dot-inspector-action-btn {
+    border: 1px solid hsl(var(--border, 24 6% 90%));
+    color: inherit;
+  }
+
+  .dot-inspector-backdrop.dark .dot-inspector-action-btn {
+    border-color: rgba(255, 255, 255, 0.14);
+  }
+
+  .dot-inspector-action-btn:hover:not(:disabled),
   .dot-inspector-close-btn:hover {
-    opacity: 1;
     background: hsl(var(--accent, 30 15% 93%));
+    color: hsl(var(--foreground, 24 10% 10%));
   }
 
-  .dark .dot-inspector-close-btn:hover {
+  .dot-inspector-backdrop.dark .dot-inspector-action-btn:hover:not(:disabled),
+  .dot-inspector-backdrop.dark .dot-inspector-close-btn:hover {
     background: rgba(255, 255, 255, 0.08);
+    color: #fafaf9;
+  }
+
+  .dot-inspector-action-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 
   .dot-inspector-summary {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 0.5rem;
-    padding: 0.75rem 1.1rem;
+    padding: 0.75rem 1.15rem;
     border-bottom: 1px solid hsl(var(--border, 24 6% 90%));
-    background: hsl(var(--muted, 30 10% 96%) / 0.55);
+    background: hsl(var(--muted, 30 10% 96%) / 0.45);
     flex-shrink: 0;
   }
 
-  .dark .dot-inspector-summary {
+  .dot-inspector-backdrop.dark .dot-inspector-summary {
     border-bottom-color: rgba(255, 255, 255, 0.08);
     background: rgba(255, 255, 255, 0.03);
   }
@@ -599,11 +562,9 @@
   }
 
   .dot-inspector-stat-label {
-    font-size: 0.68rem;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    font-size: 0.7rem;
     opacity: 0.58;
-    font-weight: 600;
+    font-weight: 500;
   }
 
   .dot-inspector-stat-value {
@@ -616,14 +577,14 @@
     color: #dc2626;
   }
 
-  .dark .dot-inspector-stat--error .dot-inspector-stat-value {
+  .dot-inspector-backdrop.dark .dot-inspector-stat--error .dot-inspector-stat-value {
     color: #f87171;
   }
 
   .dot-inspector-body {
     flex: 1;
     overflow-y: auto;
-    padding: 0.95rem 1.1rem 1.5rem;
+    padding: 0.95rem 1.15rem 1.5rem;
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
@@ -631,26 +592,24 @@
 
   .dot-inspector-empty {
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 0.5rem;
     padding: 3rem 1rem;
     font-size: 0.8125rem;
     opacity: 0.6;
   }
 
   .dot-inspector-card {
-    border-radius: 0.55rem;
+    border-radius: 0.5rem;
     border: 1px solid hsl(var(--border, 24 6% 90%));
     background: hsl(var(--card, 0 0% 100%));
-    padding: 0.7rem 0.8rem;
+    padding: 0.75rem 0.85rem;
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
   }
 
-  .dark .dot-inspector-card {
+  .dot-inspector-backdrop.dark .dot-inspector-card {
     border-color: rgba(255, 255, 255, 0.09);
     background: rgba(255, 255, 255, 0.025);
   }
@@ -668,8 +627,8 @@
   }
 
   .dot-inspector-status-dot {
-    width: 0.5rem;
-    height: 0.5rem;
+    width: 6px;
+    height: 6px;
     border-radius: 9999px;
     flex-shrink: 0;
     background: #a8a29e;
@@ -705,71 +664,32 @@
   }
 
   .dot-inspector-lang-badge {
-    font-size: 0.66rem;
-    font-weight: 600;
-    padding: 0.08rem 0.4rem;
-    border-radius: 0.3rem;
+    font-size: 0.68rem;
+    font-weight: 500;
+    padding: 0.06rem 0.36rem;
+    border-radius: 0.25rem;
     background: hsl(var(--muted, 30 10% 96%));
     color: hsl(var(--muted-foreground, 24 5% 45%));
   }
 
-  .dark .dot-inspector-lang-badge {
-    background: rgba(255, 255, 255, 0.08);
+  .dot-inspector-backdrop.dark .dot-inspector-lang-badge {
+    background: rgba(255, 255, 255, 0.07);
     color: #d6d3d1;
   }
 
-  .dot-inspector-lang-badge--malloy {
-    background: rgba(15, 118, 110, 0.12);
-    color: #0f766e;
-  }
-
-  .dark .dot-inspector-lang-badge--malloy {
-    background: rgba(45, 212, 191, 0.14);
-    color: #5eead4;
-  }
-
-  .dot-inspector-lang-badge--python {
-    background: rgba(124, 58, 237, 0.12);
-    color: #6d28d9;
-  }
-
-  .dark .dot-inspector-lang-badge--python {
-    background: rgba(167, 139, 250, 0.14);
-    color: #c4b5fd;
-  }
-
-  .dot-inspector-lang-badge--sql {
-    background: rgba(37, 99, 235, 0.12);
-    color: #1d4ed8;
-  }
-
-  .dark .dot-inspector-lang-badge--sql {
-    background: rgba(96, 165, 250, 0.14);
-    color: #93c5fd;
-  }
-
   .dot-inspector-cached-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.2rem;
-    font-size: 0.66rem;
-    font-weight: 600;
-    padding: 0.08rem 0.4rem;
-    border-radius: 9999px;
-    background: rgba(16, 185, 129, 0.14);
+    font-size: 0.68rem;
+    font-weight: 500;
     color: #059669;
   }
 
-  .dark .dot-inspector-cached-pill {
+  .dot-inspector-backdrop.dark .dot-inspector-cached-pill {
     color: #34d399;
   }
 
   .dot-inspector-ondemand-pill {
-    font-size: 0.65rem;
-    padding: 0.08rem 0.4rem;
-    border-radius: 9999px;
-    border: 1px solid hsl(var(--border, 24 6% 90%));
-    opacity: 0.65;
+    font-size: 0.68rem;
+    opacity: 0.6;
   }
 
   .dot-inspector-metrics {
@@ -788,13 +708,13 @@
 
   .dot-inspector-waterfall {
     position: relative;
-    height: 6px;
+    height: 5px;
     border-radius: 9999px;
     background: hsl(var(--muted, 30 10% 96%));
     overflow: hidden;
   }
 
-  .dark .dot-inspector-waterfall {
+  .dot-inspector-backdrop.dark .dot-inspector-waterfall {
     background: rgba(255, 255, 255, 0.08);
   }
 
@@ -835,20 +755,20 @@
   .dot-inspector-input-tag {
     font-family: 'JetBrains Mono', ui-monospace, monospace;
     font-size: 0.68rem;
-    padding: 0.06rem 0.38rem;
-    border-radius: 0.28rem;
+    padding: 0.06rem 0.36rem;
+    border-radius: 0.25rem;
     background: hsl(var(--muted, 30 10% 96%));
     opacity: 0.85;
   }
 
-  .dark .dot-inspector-input-tag {
+  .dot-inspector-backdrop.dark .dot-inspector-input-tag {
     background: rgba(255, 255, 255, 0.08);
   }
 
   .dot-inspector-error-box {
     border-radius: 0.45rem;
-    border: 1px solid rgba(239, 68, 68, 0.35);
-    background: rgba(239, 68, 68, 0.08);
+    border: 1px solid rgba(239, 68, 68, 0.32);
+    background: rgba(239, 68, 68, 0.06);
     overflow: hidden;
   }
 
@@ -858,28 +778,22 @@
     justify-content: space-between;
     gap: 0.5rem;
     padding: 0.4rem 0.6rem;
-    border-bottom: 1px solid rgba(239, 68, 68, 0.2);
+    border-bottom: 1px solid rgba(239, 68, 68, 0.18);
   }
 
   .dot-inspector-error-title {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
     font-size: 0.72rem;
     font-weight: 600;
     color: #dc2626;
   }
 
-  .dark .dot-inspector-error-title {
+  .dot-inspector-backdrop.dark .dot-inspector-error-title {
     color: #fca5a5;
   }
 
   .dot-inspector-copy-ai-btn,
   .dot-inspector-mini-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    padding: 0.18rem 0.48rem;
+    padding: 0.15rem 0.45rem;
     border-radius: 0.3rem;
     border: 1px solid hsl(var(--border, 24 6% 90%));
     background: hsl(var(--background, 0 0% 100%));
@@ -889,10 +803,10 @@
     cursor: pointer;
   }
 
-  .dark .dot-inspector-copy-ai-btn,
-  .dark .dot-inspector-mini-btn {
+  .dot-inspector-backdrop.dark .dot-inspector-copy-ai-btn,
+  .dot-inspector-backdrop.dark .dot-inspector-mini-btn {
     border-color: rgba(255, 255, 255, 0.15);
-    background: rgba(255, 255, 255, 0.06);
+    background: rgba(255, 255, 255, 0.05);
   }
 
   .dot-inspector-copy-ai-btn:hover,
@@ -900,8 +814,8 @@
     background: hsl(var(--accent, 30 15% 93%));
   }
 
-  .dark .dot-inspector-copy-ai-btn:hover,
-  .dark .dot-inspector-mini-btn:hover {
+  .dot-inspector-backdrop.dark .dot-inspector-copy-ai-btn:hover,
+  .dot-inspector-backdrop.dark .dot-inspector-mini-btn:hover {
     background: rgba(255, 255, 255, 0.12);
   }
 
@@ -918,7 +832,7 @@
     overflow-y: auto;
   }
 
-  .dark .dot-inspector-error-text {
+  .dot-inspector-backdrop.dark .dot-inspector-error-text {
     color: #fecaca;
   }
 
@@ -926,12 +840,12 @@
   .dot-inspector-code-panel {
     border-radius: 0.45rem;
     border: 1px solid hsl(var(--border, 24 6% 90%));
-    background: hsl(var(--muted, 30 10% 96%) / 0.55);
+    background: hsl(var(--muted, 30 10% 96%) / 0.45);
     overflow: hidden;
   }
 
-  .dark .dot-inspector-stdout,
-  .dark .dot-inspector-code-panel {
+  .dot-inspector-backdrop.dark .dot-inspector-stdout,
+  .dot-inspector-backdrop.dark .dot-inspector-code-panel {
     border-color: rgba(255, 255, 255, 0.09);
     background: #0c0a09;
   }
@@ -944,16 +858,13 @@
     border-bottom: 1px solid hsl(var(--border, 24 6% 90%));
   }
 
-  .dark .dot-inspector-section-head {
+  .dot-inspector-backdrop.dark .dot-inspector-section-head {
     border-bottom-color: rgba(255, 255, 255, 0.08);
   }
 
   .dot-inspector-section-label {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
     font-size: 0.68rem;
-    font-weight: 600;
+    font-weight: 550;
     opacity: 0.72;
   }
 
@@ -978,35 +889,39 @@
   .dot-inspector-expand-row {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.4rem;
+    gap: 0.5rem;
   }
 
   .dot-inspector-expand-btn {
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
-    padding: 0.2rem 0.45rem;
-    border-radius: 0.35rem;
-    border: 1px solid hsl(var(--border, 24 6% 90%));
+    padding: 0.18rem 0.35rem;
+    border-radius: 0.3rem;
+    border: none;
     background: transparent;
-    color: inherit;
-    font-size: 0.7rem;
+    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    font-size: 0.72rem;
     font-weight: 500;
-    opacity: 0.8;
     cursor: pointer;
-  }
-
-  .dark .dot-inspector-expand-btn {
-    border-color: rgba(255, 255, 255, 0.12);
+    transition: background 0.12s ease, color 0.12s ease;
   }
 
   .dot-inspector-expand-btn:hover {
-    opacity: 1;
+    color: hsl(var(--foreground, 24 10% 10%));
     background: hsl(var(--accent, 30 15% 93%));
   }
 
-  .dark .dot-inspector-expand-btn:hover {
+  .dot-inspector-backdrop.dark .dot-inspector-expand-btn:hover {
+    color: #fafaf9;
     background: rgba(255, 255, 255, 0.08);
+  }
+
+  .dot-inspector-disclosure {
+    font-size: 0.68rem;
+    opacity: 0.75;
+    width: 0.7rem;
+    text-align: center;
   }
 
   @media print {

@@ -17,7 +17,7 @@
          so it stays in lockstep with the rest of the dashboard's spacing scale
          instead of being its own arbitrary mb-2. -->
     <div
-      v-if="showTitle || cardSubtitle || clickFilterSpec || tools.length || chartToolbar || $slots['header-actions']"
+      v-if="showTitle || cardSubtitle || clickFilterActiveLabel || tools.length || chartToolbar || $slots['header-actions']"
       class="dot-card-header flex justify-between"
       :class="{
         'dot-card-header--chart': chartToolbar,
@@ -73,23 +73,17 @@
           />
           <template v-else>{{ cardSubtitle }}</template>
         </p>
-        <div v-if="clickFilterSpec" class="dot-click-filter-row">
+        <div v-if="clickFilterSpec && clickFilterActiveLabel" class="dot-click-filter-row">
           <button
-            v-if="clickFilterActiveLabel"
             type="button"
             class="dot-click-filter-pill"
-            data-test="click-filter-active"
+            data-test="click-filter-pill"
             :title="`Clear ${clickFilterSpec.filterName} filter`"
             @click.stop="clearClickFilter"
           >
-            <Icon icon="lucide:filter" class="h-3 w-3 shrink-0" />
             <span>Filtered: {{ clickFilterActiveLabel }}</span>
             <span class="dot-click-filter-x" aria-hidden="true">×</span>
           </button>
-          <span v-else class="dot-click-filter-hint" data-test="click-filter-hint">
-            <Icon icon="lucide:filter" class="h-2.5 w-2.5 shrink-0 opacity-65" />
-            <span>Click to filter</span>
-          </span>
         </div>
       </div>
       <!-- Card tools that act on the content (a table's drill controls) sit
@@ -836,25 +830,14 @@
     margin-top: 0.2rem;
   }
 
-  .dot-click-filter-hint {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    font-size: 0.6875rem;
-    line-height: 1.1;
-    color: hsl(var(--muted-foreground));
-    opacity: 0.72;
-    user-select: none;
-  }
-
   .dot-click-filter-pill {
     display: inline-flex;
     align-items: center;
     gap: 0.3rem;
-    padding: 0.125rem 0.5rem;
-    border-radius: 9999px;
-    border: 1px solid hsl(var(--primary) / 0.35);
-    background: hsl(var(--primary) / 0.12);
+    padding: 0.1rem 0.45rem;
+    border-radius: 0.3rem;
+    border: 1px solid hsl(var(--border, 20 5.9% 90%));
+    background: hsl(var(--muted, 60 4.8% 95.9%));
     color: hsl(var(--foreground));
     font-size: 0.6875rem;
     font-weight: 500;
@@ -864,14 +847,14 @@
   }
 
   .dot-click-filter-pill:hover {
-    background: hsl(var(--primary) / 0.2);
-    border-color: hsl(var(--primary) / 0.55);
+    background: hsl(var(--accent, 60 4.8% 95.9%));
+    border-color: hsl(var(--foreground, 24 10% 10%) / 0.25);
   }
 
   .dot-click-filter-x {
     font-size: 0.8125rem;
     line-height: 1;
-    opacity: 0.7;
+    opacity: 0.65;
     margin-left: 0.05rem;
   }
 </style>

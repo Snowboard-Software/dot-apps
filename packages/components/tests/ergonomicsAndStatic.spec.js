@@ -335,19 +335,20 @@ describe('Declarative Zero-JS Cross-Filtering (click-filter)', () => {
     })
 
     await nextTick()
-    expect(wrapper.find('[data-test="click-filter-hint"]').exists()).toBe(true)
-    expect(wrapper.find('[data-test="click-filter-active"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="click-filter-hint"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="click-filter-pill"]').exists()).toBe(false)
 
     // Simulate clicking EMEA bar via selectHandler
     wrapper.vm.clickFilterSelectHandler({ x: 'EMEA', index: 0 })
     expect(wrapper.emitted('update:paramValues')?.[0]?.[0]).toEqual({ region: 'EMEA' })
 
-    // Reflect active filter prop -> active pill appears and clears on click
+    // Reflect active filter prop -> clean plain-text chip appears and clears on click
     await wrapper.setProps({ paramValues: { region: 'EMEA' } })
     await nextTick()
-    const activePill = wrapper.find('[data-test="click-filter-active"]')
+    const activePill = wrapper.find('[data-test="click-filter-pill"]')
     expect(activePill.exists()).toBe(true)
     expect(activePill.text()).toContain('Filtered: EMEA')
+    expect(activePill.findAll('.mock-icon').length).toBe(0)
 
     // Clicking EMEA again toggles it off
     wrapper.vm.clickFilterSelectHandler({ x: 'EMEA', index: 0 })
@@ -406,7 +407,7 @@ describe('Declarative Zero-JS Cross-Filtering (click-filter)', () => {
     // Clicking the same row while active clears filter to null
     await wrapper.setProps({ paramValues: { region: 'EMEA' } })
     await nextTick()
-    expect(wrapper.find('[data-test="click-filter-active"]').text()).toContain('Filtered: EMEA')
+    expect(wrapper.find('[data-test="click-filter-pill"]').text()).toContain('Filtered: EMEA')
     await rows[0].trigger('click')
     expect(wrapper.emitted('update:paramValues')?.[1]?.[0]).toEqual({ region: null })
 
@@ -545,13 +546,14 @@ describe('Static Offline Bundle Mode & Deploy to Dot Cloud', () => {
       expect(wrapper.text()).not.toContain('Hot reload ready')
       expect(wrapper.find('a.dot-shell-btn--primary').exists()).toBe(false)
 
-      // App menu hides Deploy / Rerun, keeps Wide mode & Query Inspector
+      // App menu hides live-only actions, keeps Wide layout, Query inspector, and Print / PDF
       await wrapper.find('[data-test="app-menu-btn"]').trigger('click')
       await nextTick()
-      expect(wrapper.find('[data-test="menu-deploy-dot"]').exists()).toBe(false)
-      expect(wrapper.find('[data-test="menu-rerun"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="menu-clear-cache"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="menu-copy-link"]').exists()).toBe(false)
       expect(wrapper.find('[data-test="menu-wide-mode"]').exists()).toBe(true)
       expect(wrapper.find('[data-test="menu-query-inspector"]').exists()).toBe(true)
+      expect(wrapper.find('[data-test="menu-print"]').exists()).toBe(true)
 
       wrapper.unmount()
     } finally {
@@ -559,7 +561,7 @@ describe('Static Offline Bundle Mode & Deploy to Dot Cloud', () => {
     }
   })
 
-  it('shows Deploy to Dot Cloud in the App Menu when dot_url is configured in live mode', async () => {
+  it('renders the lean 5-item text-only App Menu and Ask Dot link when dot_url is configured in live mode', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
       const u = String(url)
       if (u.endsWith('/api/config')) {
@@ -585,11 +587,20 @@ describe('Static Offline Bundle Mode & Deploy to Dot Cloud', () => {
     await wrapper.find('[data-test="app-menu-btn"]').trigger('click')
     await nextTick()
 
-    const deployItem = wrapper.find('[data-test="menu-deploy-dot"]')
-    expect(deployItem.exists()).toBe(true)
-    expect(deployItem.text()).toContain('Deploy to Dot Cloud')
-    expect(deployItem.attributes('href')).toBe('https://app.getdot.ai')
-    expect(deployItem.attributes('target')).toBe('_blank')
+    const menuItems = wrapper.findAll('[data-test="app-menu-dropdown"] .dot-shell-menu-item')
+    expect(menuItems.map(el => el.attributes('data-test'))).toEqual([
+      'menu-clear-cache',
+      'menu-copy-link',
+      'menu-wide-mode',
+      'menu-query-inspector',
+      'menu-print',
+    ])
+    expect(wrapper.findAll('.mock-icon').length).toBe(0)
+
+    const askDot = wrapper.find('a.dot-shell-btn--primary')
+    expect(askDot.exists()).toBe(true)
+    expect(askDot.text()).toBe('Ask Dot')
+    expect(askDot.attributes('target')).toBe('_blank')
 
     wrapper.unmount()
   })

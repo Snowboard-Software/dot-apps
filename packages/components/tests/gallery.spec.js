@@ -87,19 +87,21 @@ function mockShellFetch({ apps = SAMPLE_APPS, config = { dev: false } } = {}) {
 }
 
 describe('GalleryHome.vue', () => {
-  it('renders hero header, category filter pills, accent bars, capability chips, descriptions, and footer metadata', () => {
+  it('renders minimal editorial header, underlined category tabs, typographic cards, descriptions, and middot metadata with zero icons', () => {
     const wrapper = mount(GalleryHome, {
       props: {
         apps: SAMPLE_APPS,
       },
     })
 
-    expect(wrapper.find('.dot-gallery-title').text()).toBe('Dot Apps Gallery')
+    expect(wrapper.find('.dot-gallery-title').text()).toBe('Dot Apps')
     expect(wrapper.find('.dot-gallery-subtitle').text()).toContain('zero LLM tokens required')
+    expect(wrapper.find('.dot-gallery-count-pill').exists()).toBe(false)
+    expect(wrapper.findAll('.mock-icon').length).toBe(0)
 
-    // Category filter pills: All + 4 distinct categories
+    // Underlined text category tabs: All + 4 distinct categories (no counts)
     const catButtons = wrapper.findAll('[data-test="gallery-category-pills"] button')
-    expect(catButtons.map(b => b.text().replace(/\d+$/, '').trim())).toEqual([
+    expect(catButtons.map(b => b.text().trim())).toEqual([
       'All',
       'BI & Semantic',
       'SQL & Exploration',
@@ -107,42 +109,28 @@ describe('GalleryHome.vue', () => {
       'Dot Cloud Lockfile',
     ])
 
-    // Grid renders all 4 cards
+    // Grid renders all 4 cards with pure calm typography
     const grid = wrapper.find('[data-test="gallery-grid"]')
     expect(grid.exists()).toBe(true)
 
     const card1 = wrapper.find('[data-test="gallery-card-01_malloy_revenue"]')
     expect(card1.exists()).toBe(true)
     expect(card1.attributes('href')).toBe('/app/01_malloy_revenue')
-    expect(card1.attributes('style')).toContain('--gallery-accent: #0F766E')
+    expect(card1.find('.dot-gallery-card-accent').exists()).toBe(false)
+    expect(card1.find('.dot-gallery-card-dot').exists()).toBe(false)
+    expect(card1.find('[data-test="gallery-card-caps"]').exists()).toBe(false)
     expect(card1.find('[data-test="gallery-card-category"]').text()).toBe('BI & Semantic')
-    expect(card1.findAll('[data-test="gallery-card-caps"] .dot-gallery-cap-pill').map(el => el.text())).toEqual([
-      'Malloy',
-    ])
-    expect(card1.find('[data-test="gallery-card-meta"]').text()).toBe('4 queries · 3 charts')
-    expect(card1.text()).toContain('Open')
-    expect(card1.text()).toContain('→')
+    expect(card1.find('[data-test="gallery-card-meta"]').text()).toBe('Malloy · 4 queries')
+    expect(card1.text()).not.toContain('Open →')
 
-    // Card 3 has Python, DuckDB SQL, Plotly, Markdown chips
+    // Card 3 combines query kinds & query count as clean middot text
     const card3 = wrapper.find('[data-test="gallery-card-03_python_simulator"]')
-    expect(card3.findAll('[data-test="gallery-card-caps"] .dot-gallery-cap-pill').map(el => el.text())).toEqual([
-      'Python',
-      'DuckDB SQL',
-      'Plotly',
-      'Markdown',
-    ])
-    expect(card3.find('[data-test="gallery-card-meta"]').text()).toBe('2 queries · 1 chart')
+    expect(card3.find('[data-test="gallery-card-meta"]').text()).toBe('Python · DuckDB SQL · 2 queries')
 
-    // Card 4 falls back to default theme accent color, fallback description, and shows Lockfile pill
+    // Card 4 generates fallback description and includes Lockfile in quiet middot metadata
     const card4 = wrapper.find('[data-test="gallery-card-04_locked_dot_cloud"]')
-    expect(card4.attributes('style')).toContain('--gallery-accent: #0F766E')
     expect(card4.find('.dot-gallery-card-desc').text().length).toBeGreaterThan(10)
-    expect(card4.findAll('[data-test="gallery-card-caps"] .dot-gallery-cap-pill').map(el => el.text())).toEqual([
-      'Malloy',
-      'Markdown',
-      'Lockfile',
-    ])
-    expect(card4.find('[data-test="gallery-card-meta"]').text()).toBe('1 query · 2 charts')
+    expect(card4.find('[data-test="gallery-card-meta"]').text()).toBe('Malloy · Lockfile · 1 query')
 
     wrapper.unmount()
   })

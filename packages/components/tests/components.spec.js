@@ -508,8 +508,8 @@ describe('Cycle 2 Frontend Polish & Fixes Tests', () => {
     })
   })
 
-  describe('AppShell Lockfile badge, DevErrorOverlay gating, and mobile header attributes (P1)', () => {
-    it('renders Lockfile badge for locked apps and passes showDevOverlay=false in production', async () => {
+  describe('AppShell minimal chrome, DevErrorOverlay gating, and Ask Dot attributes (P1)', () => {
+    it('renders icon-free minimal chrome and passes showDevOverlay=false in production', async () => {
       window.history.replaceState(null, '', '/app/01_locked')
       mockAppShellFetch({
         apps: [
@@ -536,32 +536,28 @@ describe('Cycle 2 Frontend Polish & Fixes Tests', () => {
       await flushPromises()
       await nextTick()
 
-      // Active app is 01_locked -> Lockfile badge is rendered
-      const lockBadge = wrapper.find('.dot-shell-lock-pill')
-      expect(lockBadge.exists()).toBe(true)
-      expect(lockBadge.text()).toContain('Lockfile')
-      expect(lockBadge.attributes('title')).toContain('.app.lock')
-
-      // Sidebar shows subtle lock icon only for locked app
-      expect(wrapper.findAll('.dot-shell-app-lock').length).toBe(1)
+      // Minimalist shell omits Lockfile topbar/sidebar badges and renders zero decorative icons
+      expect(wrapper.find('.dot-shell-lock-pill').exists()).toBe(false)
+      expect(wrapper.findAll('.dot-shell-app-lock').length).toBe(0)
+      expect(wrapper.findAll('.mock-icon').length).toBe(0)
 
       // Production config (dev: false) gates DevErrorOverlay off
       const dotApp = wrapper.findComponent(DotAppStub)
       expect(dotApp.exists()).toBe(true)
       expect(dotApp.props('showDevOverlay')).toBe(false)
 
-      // Ask Dot button exposes accessible title/aria-label and hides text on mobile via class
+      // Ask Dot button exposes accessible title/aria-label with crisp plain typography
       const askDot = wrapper.find('a.dot-shell-btn--primary')
       expect(askDot.exists()).toBe(true)
       expect(askDot.attributes('title')).toBe('Ask Dot about this view')
       expect(askDot.attributes('aria-label')).toBe('Ask Dot')
-      expect(askDot.find('.dot-shell-hide-mobile').text()).toBe('Ask Dot')
+      expect(askDot.text()).toBe('Ask Dot')
 
-      // Switching to unlocked app removes the Lockfile badge
+      // Switching apps updates active sidebar state cleanly
       const items = wrapper.findAll('.dot-shell-app-item')
       await items[1].trigger('click')
       await nextTick()
-      expect(wrapper.find('.dot-shell-lock-pill').exists()).toBe(false)
+      expect(wrapper.find('.dot-shell-app-item--active').attributes('data-app-id')).toBe('02_unlocked')
 
       wrapper.unmount()
     })
@@ -1076,8 +1072,8 @@ describe('Craft & Polish Wave Tests', () => {
     })
   })
 
-  describe('AppShell ⋮ menu, Wide mode, ⌘K Command Palette, ? Shortcuts modal, toasts, and @media print', () => {
-    it('supports ⋮ menu actions, Wide mode toggle, ⌘K palette, ? shortcuts modal, and toast clearing on switch', async () => {
+  describe('AppShell ··· menu, Wide layout, ⌘K Command Palette, toasts, and @media print', () => {
+    it('supports ··· menu actions, Wide layout toggle, ⌘K palette, and toast clearing on switch', async () => {
       window.history.replaceState(null, '', '/app/01_malloy_revenue')
       const fetchSpy = mockShellApi({
         apps: [
@@ -1130,16 +1126,19 @@ describe('Craft & Polish Wave Tests', () => {
       expect(pill.exists()).toBe(true)
       expect(pill.text()).toContain('1 query · 38ms')
 
-      // Open ⋮ menu & toggle Wide mode
+      // Open ··· menu & toggle Wide layout (lean 5-item text-only menu)
       await wrapper.find('[data-test="app-menu-btn"]').trigger('click')
       await nextTick()
       expect(wrapper.find('[data-test="app-menu-dropdown"]').exists()).toBe(true)
+      expect(wrapper.findAll('[data-test="app-menu-dropdown"] .dot-shell-menu-item').length).toBe(5)
 
       const canvasInner = wrapper.find('[data-test="shell-canvas-inner"]')
       expect(canvasInner.classes()).not.toContain('dot-shell-canvas-inner--wide')
+      expect(wrapper.find('[data-test="menu-wide-mode"]').text()).toContain('Off')
       await wrapper.find('[data-test="menu-wide-mode"]').trigger('click')
       await nextTick()
       expect(canvasInner.classes()).toContain('dot-shell-canvas-inner--wide')
+      expect(wrapper.find('[data-test="menu-wide-mode"]').text()).toContain('On')
 
       // Clear cache & rerun calls POST /api/cache/clear and refreshes
       await wrapper.find('[data-test="menu-clear-cache"]').trigger('click')
@@ -1173,10 +1172,8 @@ describe('Craft & Polish Wave Tests', () => {
       await nextTick()
       expect(wrapper.find('[data-test="query-inspector-drawer"]').exists()).toBe(false)
 
-      // ? opens Keyboard Shortcuts modal
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: '?', cancelable: true }))
-      await nextTick()
-      expect(wrapper.find('[data-test="shortcuts-modal"]').exists()).toBe(true)
+      // Zero decorative icons across shell, menu, palette, and inspector
+      expect(wrapper.findAll('.mock-icon').length).toBe(0)
 
       wrapper.unmount()
     })
