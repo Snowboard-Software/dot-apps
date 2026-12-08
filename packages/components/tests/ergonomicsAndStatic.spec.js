@@ -542,18 +542,12 @@ describe('Static Offline Bundle Mode & Deploy to Dot Cloud', () => {
 
       // Renders offline markdown with interpolated value
       expect(wrapper.text()).toContain('Total revenue: $100')
-      // Hides dev hot-reload text and server-only controls
+      // Hides dev hot-reload text, Ask Dot, Refresh, and any extra menus
       expect(wrapper.text()).not.toContain('Hot reload ready')
-      expect(wrapper.find('a.dot-shell-btn--primary').exists()).toBe(false)
-
-      // App menu hides live-only actions, keeps Wide layout, Query inspector, and Print / PDF
-      await wrapper.find('[data-test="app-menu-btn"]').trigger('click')
-      await nextTick()
-      expect(wrapper.find('[data-test="menu-clear-cache"]').exists()).toBe(false)
-      expect(wrapper.find('[data-test="menu-copy-link"]').exists()).toBe(false)
-      expect(wrapper.find('[data-test="menu-wide-mode"]').exists()).toBe(true)
-      expect(wrapper.find('[data-test="menu-query-inspector"]').exists()).toBe(true)
-      expect(wrapper.find('[data-test="menu-print"]').exists()).toBe(true)
+      expect(wrapper.find('[data-test="ask-dot-link"]').exists()).toBe(false)
+      expect(wrapper.find('button[aria-label="Refresh data"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="app-menu-btn"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="query-telemetry-pill"]').exists()).toBe(false)
 
       wrapper.unmount()
     } finally {
@@ -561,7 +555,7 @@ describe('Static Offline Bundle Mode & Deploy to Dot Cloud', () => {
     }
   })
 
-  it('renders the lean 5-item text-only App Menu and Ask Dot link when dot_url is configured in live mode', async () => {
+  it('renders minimal topbar with Ask Dot link and zero icons when dot_url is configured in live mode', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
       const u = String(url)
       if (u.endsWith('/api/config')) {
@@ -584,20 +578,11 @@ describe('Static Offline Bundle Mode & Deploy to Dot Cloud', () => {
     await flushPromises()
     await nextTick()
 
-    await wrapper.find('[data-test="app-menu-btn"]').trigger('click')
-    await nextTick()
-
-    const menuItems = wrapper.findAll('[data-test="app-menu-dropdown"] .dot-shell-menu-item')
-    expect(menuItems.map(el => el.attributes('data-test'))).toEqual([
-      'menu-clear-cache',
-      'menu-copy-link',
-      'menu-wide-mode',
-      'menu-query-inspector',
-      'menu-print',
-    ])
+    expect(wrapper.find('[data-test="app-menu-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="query-telemetry-pill"]').exists()).toBe(false)
     expect(wrapper.findAll('.mock-icon').length).toBe(0)
 
-    const askDot = wrapper.find('a.dot-shell-btn--primary')
+    const askDot = wrapper.find('[data-test="ask-dot-link"]')
     expect(askDot.exists()).toBe(true)
     expect(askDot.text()).toBe('Ask Dot')
     expect(askDot.attributes('target')).toBe('_blank')

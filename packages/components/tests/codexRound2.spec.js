@@ -12,7 +12,6 @@ vi.mock('@iconify/vue', () => ({
 import DotApp from '@/shell/DotApp.vue'
 import AppShell from '@/shell/AppShell.vue'
 import GalleryHome from '@/shell/GalleryHome.vue'
-import QueryInspectorDrawer from '@/shell/QueryInspectorDrawer.vue'
 import DevErrorOverlay from '@/shell/DevErrorOverlay.vue'
 import DashboardRenderer from '@/components/dashboard/DashboardRenderer.vue'
 import DotFilterBar from '@/components/dashboard/DotFilterBar.vue'
@@ -705,57 +704,7 @@ describe('Codex Round 2 Frontend Fixes', () => {
   })
 
   // ── 11. Modal Focus Management & Native Citation Buttons ──
-  describe('11. Modal focus management (QueryInspectorDrawer, DevErrorOverlay) & native CitedText buttons', () => {
-    it('moves focus into QueryInspectorDrawer, traps Tab/Shift+Tab, and restores focus to opener on close', async () => {
-      const opener = document.createElement('button')
-      opener.textContent = 'Open Inspector'
-      document.body.appendChild(opener)
-      opener.focus()
-      expect(document.activeElement).toBe(opener)
-
-      const wrapper = mount(QueryInspectorDrawer, {
-        attachTo: document.body,
-        props: {
-          open: false,
-          queries: [{ name: 'q1', type: 'sql', body: 'SELECT 1' }],
-          telemetry: { q1: { status: 'completed', execution_time_ms: 12, row_count: 1 } },
-        },
-        global: { stubs: { Teleport: true } },
-      })
-
-      await wrapper.setProps({ open: true })
-      await nextTick()
-      await nextTick()
-
-      const drawer = wrapper.find('.dot-inspector-drawer').element
-      expect(drawer.contains(document.activeElement)).toBe(true)
-
-      const buttons = [...drawer.querySelectorAll('button:not([disabled])')]
-      expect(buttons.length).toBeGreaterThanOrEqual(2)
-      const first = buttons[0]
-      const last = buttons[buttons.length - 1]
-
-      // Tab from last wraps to first
-      last.focus()
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
-      expect(document.activeElement).toBe(first)
-
-      // Shift+Tab from first wraps to last
-      first.focus()
-      window.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
-      )
-      expect(document.activeElement).toBe(last)
-
-      // Closing restores focus to opener
-      await wrapper.setProps({ open: false })
-      await nextTick()
-      await nextTick()
-      expect(document.activeElement).toBe(opener)
-
-      wrapper.unmount()
-      opener.remove()
-    })
+  describe('11. Modal focus management (DevErrorOverlay) & native CitedText buttons', () => {
 
     it('moves focus into DevErrorOverlay, traps Tab/Shift+Tab, and restores focus to opener on dismiss', async () => {
       const opener = document.createElement('button')

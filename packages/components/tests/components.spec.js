@@ -15,7 +15,6 @@ import HeatmapChart from '@/components/charts/HeatmapChart.vue'
 import DotChartCard from '@/components/dashboard/DotChartCard.vue'
 import DotFilterBar from '@/components/dashboard/DotFilterBar.vue'
 import DevErrorOverlay from '@/shell/DevErrorOverlay.vue'
-import QueryInspectorDrawer from '@/shell/QueryInspectorDrawer.vue'
 import AppShell from '@/shell/AppShell.vue'
 import { useStandaloneRuntime } from '@/shell/useStandaloneRuntime'
 import { readParamValuesFromQuery } from '@/utils/appParamUrl'
@@ -547,7 +546,7 @@ describe('Cycle 2 Frontend Polish & Fixes Tests', () => {
       expect(dotApp.props('showDevOverlay')).toBe(false)
 
       // Ask Dot button exposes accessible title/aria-label with crisp plain typography
-      const askDot = wrapper.find('a.dot-shell-btn--primary')
+      const askDot = wrapper.find('[data-test="ask-dot-link"]')
       expect(askDot.exists()).toBe(true)
       expect(askDot.attributes('title')).toBe('Ask Dot about this view')
       expect(askDot.attributes('aria-label')).toBe('Ask Dot')
@@ -842,7 +841,7 @@ describe('Craft & Polish Wave Tests', () => {
   })
 
   describe('Global / search shortcut (P0)', () => {
-    it('calls preventDefault() and focuses search input without typing "/" into it', async () => {
+    it('toggles sidebar with "[" and omits duplicate sidebar search input', async () => {
       mockShellApi({
         apps: [{ id: '01_malloy_revenue', title: 'Malloy Revenue Pulse' }],
         config: { dev: false },
@@ -860,23 +859,15 @@ describe('Craft & Polish Wave Tests', () => {
       await flushPromises()
       await nextTick()
 
-      const input = wrapper.find('.dot-shell-search-input').element
-      expect(document.activeElement).not.toBe(input)
+      expect(wrapper.find('.dot-shell-search-input').exists()).toBe(false)
+      expect(wrapper.find('.dot-shell-sidebar--collapsed').exists()).toBe(false)
 
-      const event = new KeyboardEvent('keydown', { key: '/', cancelable: true, bubbles: true })
+      const event = new KeyboardEvent('keydown', { key: '[', cancelable: true, bubbles: true })
       window.dispatchEvent(event)
-      await new Promise(r => setTimeout(r, 10))
       await nextTick()
 
       expect(event.defaultPrevented).toBe(true)
-      expect(document.activeElement).toBe(input)
-      expect(input.value).toBe('')
-
-      // Pressing Escape blurs the search input cleanly
-      const esc = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true, bubbles: true })
-      window.dispatchEvent(esc)
-      await nextTick()
-      expect(document.activeElement).not.toBe(input)
+      expect(wrapper.find('.dot-shell-sidebar--collapsed').exists()).toBe(true)
 
       wrapper.unmount()
     })
@@ -997,85 +988,10 @@ describe('Craft & Polish Wave Tests', () => {
     })
   })
 
-  describe('QueryInspectorDrawer waterfall, cached badge, stdout, and error copy', () => {
-    it('renders summary stats, waterfall bars, cached pill, Python stdout, and AI error copy', async () => {
-      const writeText = vi.fn().mockResolvedValue(undefined)
-      Object.defineProperty(navigator, 'clipboard', {
-        value: { writeText },
-        configurable: true,
-      })
-
-      const wrapper = mount(QueryInspectorDrawer, {
-        props: {
-          open: true,
-          appTitle: 'ARR Growth Simulator',
-          wallTimeMs: 145,
-          queries: [
-            { name: 'forecast_table', type: 'python', inputs: [], body: 'print("simulating...")' },
-            { name: 'forecast_kpis', type: 'python', inputs: ['forecast_table'], body: 'save_df(df)' },
-            { name: 'broken_sql', type: 'raw-sql', inputs: [], body: 'SELECT * FROM nope' },
-          ],
-          telemetry: {
-            forecast_table: {
-              name: 'forecast_table',
-              language: 'python',
-              status: 'completed',
-              started_offset_ms: 0,
-              execution_time_ms: 95,
-              served_from: 'memo',
-              row_count: 24,
-              stdout: 'Simulated 24 months cleanly\nARR: $4.2M',
-              compiled_query: 'print("simulating...")',
-            },
-            forecast_kpis: {
-              name: 'forecast_kpis',
-              language: 'python',
-              status: 'completed',
-              started_offset_ms: 95,
-              execution_time_ms: 40,
-              row_count: 1,
-              compiled_query: 'save_df(df)',
-            },
-            broken_sql: {
-              name: 'broken_sql',
-              language: 'raw-sql',
-              status: 'failed',
-              started_offset_ms: 10,
-              execution_time_ms: 15,
-              error: 'Catalog Error: Table "nope" does not exist',
-              compiled_query: 'SELECT * FROM nope',
-            },
-          },
-        },
-        global: {
-          stubs: { Teleport: true },
-        },
-      })
-
-      await nextTick()
-
-      const summary = wrapper.find('[data-test="inspector-summary"]').text()
-      expect(summary).toContain('3')
-      expect(summary).toContain('145ms')
-      expect(wrapper.find('[data-test="inspector-cached-pill"]').text()).toContain('cached')
-      expect(wrapper.find('[data-test="inspector-stdout"]').text()).toContain('Simulated 24 months cleanly')
-      expect(wrapper.find('[data-test="inspector-query-forecast_kpis"]').text()).toContain('← forecast_table')
-      expect(wrapper.find('[data-test="inspector-error-box"]').text()).toContain('Table "nope" does not exist')
-
-      await wrapper.find('[data-test="inspector-copy-error-ai"]').trigger('click')
-      await flushPromises()
-      expect(writeText).toHaveBeenCalledTimes(1)
-      expect(writeText.mock.calls[0][0]).toContain('broken_sql')
-      expect(writeText.mock.calls[0][0]).toContain('SELECT * FROM nope')
-
-      wrapper.unmount()
-    })
-  })
-
-  describe('AppShell ··· menu, Wide layout, ⌘K Command Palette, toasts, and @media print', () => {
-    it('supports ··· menu actions, Wide layout toggle, ⌘K palette, and toast clearing on switch', async () => {
+  describe('Minimalist AppShell chrome, refresh, toast clearing, and SSE telemetry', () => {
+    it('omits Query Inspector, ··· menu, and Command Palette while supporting refresh and toast clearing on switch', async () => {
       window.history.replaceState(null, '', '/app/01_malloy_revenue')
-      const fetchSpy = mockShellApi({
+      mockShellApi({
         apps: [
           { id: '01_malloy_revenue', rel_path: '01_malloy_revenue.app', title: 'Malloy Revenue Pulse' },
           { id: '02_sql_duckdb_analytics', rel_path: '02_sql_duckdb_analytics.app', title: 'DuckDB SQL Explorer' },
@@ -1103,47 +1019,15 @@ describe('Craft & Polish Wave Tests', () => {
       await flushPromises()
       await nextTick()
 
-      // Emit state-change with telemetry so the topbar pill appears
-      const dotApp = wrapper.findComponent(DotAppStub)
-      dotApp.vm.$emit('state-change', {
-        appId: '01_malloy_revenue',
-        title: 'Malloy Revenue Pulse',
-        hasLock: false,
-        streaming: false,
-        loadingShell: false,
-        dataAsOf: null,
-        parseErrors: [],
-        queries: [{ name: 'q1', type: 'malloy', inputs: [] }],
-        queryTelemetry: {
-          q1: { name: 'q1', language: 'malloy', status: 'completed', started_offset_ms: 0, execution_time_ms: 38, row_count: 10 },
-        },
-        runWallTimeMs: 38,
-        datasets: {},
-      })
-      await nextTick()
+      // Minimal Dot shell omits extra telemetry pills, kebab menus, inspector drawers, and command palettes
+      expect(wrapper.find('[data-test="query-telemetry-pill"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="app-menu-btn"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="query-inspector-drawer"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="command-palette"]').exists()).toBe(false)
+      expect(wrapper.findAll('.mock-icon').length).toBe(0)
 
-      const pill = wrapper.find('[data-test="query-telemetry-pill"]')
-      expect(pill.exists()).toBe(true)
-      expect(pill.text()).toContain('1 query · 38ms')
-
-      // Open ··· menu & toggle Wide layout (lean 5-item text-only menu)
-      await wrapper.find('[data-test="app-menu-btn"]').trigger('click')
-      await nextTick()
-      expect(wrapper.find('[data-test="app-menu-dropdown"]').exists()).toBe(true)
-      expect(wrapper.findAll('[data-test="app-menu-dropdown"] .dot-shell-menu-item').length).toBe(5)
-
-      const canvasInner = wrapper.find('[data-test="shell-canvas-inner"]')
-      expect(canvasInner.classes()).not.toContain('dot-shell-canvas-inner--wide')
-      expect(wrapper.find('[data-test="menu-wide-mode"]').text()).toContain('Off')
-      await wrapper.find('[data-test="menu-wide-mode"]').trigger('click')
-      await nextTick()
-      expect(canvasInner.classes()).toContain('dot-shell-canvas-inner--wide')
-      expect(wrapper.find('[data-test="menu-wide-mode"]').text()).toContain('On')
-
-      // Clear cache & rerun calls POST /api/cache/clear and refreshes
-      await wrapper.find('[data-test="menu-clear-cache"]').trigger('click')
-      await flushPromises()
-      expect(fetchSpy).toHaveBeenCalledWith('/api/cache/clear', expect.objectContaining({ method: 'POST' }))
+      // Refresh triggers DotApp refresh with forceRefresh
+      await wrapper.find('button[aria-label="Refresh data"]').trigger('click')
       expect(refreshSpy).toHaveBeenCalledWith({ forceRefresh: true })
 
       // Switching apps clears lingering toasts
@@ -1153,27 +1037,6 @@ describe('Craft & Polish Wave Tests', () => {
       await wrapper.findAll('.dot-shell-app-item')[1].trigger('click')
       await nextTick()
       expect(globalStore.toasts.length).toBe(0)
-
-      // ⌘K opens Command Palette & ArrowDown/Enter runs an item
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true }))
-      await nextTick()
-      expect(wrapper.find('[data-test="command-palette"]').exists()).toBe(true)
-
-      const paletteInput = wrapper.find('[data-test="command-palette-input"]')
-      await paletteInput.setValue('Query Inspector')
-      await nextTick()
-      await wrapper.find('.dot-shell-palette-panel').trigger('keydown', { key: 'Enter' })
-      await nextTick()
-      expect(wrapper.find('[data-test="command-palette"]').exists()).toBe(false)
-      expect(wrapper.find('[data-test="query-inspector-drawer"]').exists()).toBe(true)
-
-      // Escape closes Query Inspector drawer
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
-      await nextTick()
-      expect(wrapper.find('[data-test="query-inspector-drawer"]').exists()).toBe(false)
-
-      // Zero decorative icons across shell, menu, palette, and inspector
-      expect(wrapper.findAll('.mock-icon').length).toBe(0)
 
       wrapper.unmount()
     })
@@ -1323,7 +1186,7 @@ describe('Craft & Polish Wave Tests', () => {
       })
       await nextTick()
 
-      const askDot = wrapper.find('a.dot-shell-btn--primary')
+      const askDot = wrapper.find('[data-test="ask-dot-link"]')
       expect(askDot.exists()).toBe(true)
       expect(askDot.attributes('title')).toBe('Ask Dot about this view')
 
@@ -1395,7 +1258,7 @@ describe('Craft & Polish Wave Tests', () => {
       await flushPromises()
       await nextTick()
 
-      const askDot = wrapper.find('a.dot-shell-btn--primary')
+      const askDot = wrapper.find('[data-test="ask-dot-link"]')
       expect(askDot.exists()).toBe(true)
       expect(askDot.attributes('href')).toBe('https://app.getdot.ai')
 

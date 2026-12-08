@@ -8,7 +8,6 @@
   >
     <!-- Runtime error banner (network / stream error) -->
     <div v-if="runtimeError" class="dot-app-error-banner" role="alert" data-test="app-runtime-error">
-      <Icon icon="lucide:alert-triangle" class="h-4 w-4 shrink-0" />
       <span class="flex-1">{{ runtimeError }}</span>
       <button type="button" class="dot-app-error-retry" data-test="app-error-retry" @click="retryApp">Retry</button>
     </div>
@@ -29,7 +28,6 @@
       role="alert"
       data-test="app-parse-error"
     >
-      <Icon icon="lucide:alert-triangle" class="h-5 w-5 shrink-0 text-red-500" />
       <div class="min-w-0 flex-1">
         <p class="font-medium">
           {{ showDevOverlay ? `Unable to render ${filePath || appId}` : 'Unable to load this app' }}
@@ -89,7 +87,6 @@
 
 <script setup>
   import { computed, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from 'vue'
-  import { Icon } from '@iconify/vue'
   import DashboardRenderer from '@/components/dashboard/DashboardRenderer.vue'
   import DevErrorOverlay from './DevErrorOverlay.vue'
   import ToastStack from './ToastStack.vue'

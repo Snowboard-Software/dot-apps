@@ -49,9 +49,9 @@
       Multi-slide executive decks with keyboard arrow navigation, external Python scoring scripts, readiness gauges, conditional <code>&lt;if&gt;</code> blocker alerts, and action triggers.
     </td>
     <td width="33%" valign="top">
-      <img src="docs/screenshots/query_inspector.png" alt="Query Execution Waterfall Inspector" /><br />
-      <strong>TRANSPARENT QUERY INSPECTOR</strong><br />
-      Press <code>I</code> on any app to inspect the live DAG waterfall, compiled Malloy, generated Warehouse SQL, cache status, and captured Python <code>stdout</code>.
+      <img src="docs/screenshots/locked_dot_cloud.png" alt="Locked Dot Cloud Report replayed offline via .app.lock" /><br />
+      <strong>LOCKED DOT CLOUD REPORTS</strong><br />
+      Export any Dot Cloud <code>.app</code> + <code>.app.lock</code> report and self-host deterministic SQL replay offline with zero LLM tokens and full SHA-256 verification.
     </td>
   </tr>
 </table>
@@ -119,7 +119,7 @@ Whether a human analyst writes an app by hand or Claude Code, Codex, Cursor, or 
 - **Execute & inspect from the terminal (`dot-app run`):** Run any app, single query, on-demand drill-down, or action trigger directly in the shell with `--filter k=v` and `--json` output — no browser required.
 - **Full DAG CI validation with blind-agent diagnostics (`dot-app validate --execute`):** Statically checks HTML syntax, filter/button/`click-filter`/`{{query.col | fmt}}` references, SQL `EXPLAIN`/`DESCRIBE`, Malloy compilation, and Python AST — with structured codes (`ERR-CHART-TYPE`, `ERR-COLUMN-NOT-FOUND`, `WARN-EMPTY-RESULT`, `WARN-COLUMN-ALL-NULL`) and fuzzy *"Did you mean?"* suggestions so agents can self-heal without opening a browser.
 - **Day-2 maintenance & PR CI (`dot-app impact`, `dot-app search`, `dot-app init ci`):** Trace every app, chart, KPI, table, and `.malloy` model referencing a column before renaming it, search across a workspace, or scaffold a GitHub Actions PR check in one command.
-- **One-click `Copy error for AI`:** Every error card and Query Inspector failure formats the exact file path, line number, query, and traceback ready to paste into your agent.
+- **One-click `Copy error for AI`:** Every dev error overlay formats the exact file path, line number, query, and traceback ready to paste into your agent.
 
 ```bash
 # Install the coding-agent skill into your repo
@@ -134,16 +134,6 @@ dot-app run ./apps/revenue.app --query monthly_revenue --filter region=EMEA --js
 # Trace every app & Malloy model referencing a metric before renaming it
 dot-app impact total_revenue ./apps
 ```
-
----
-
-## Transparent Execution & Power-User Shell
-
-Every app served by `dot-app hello`, `dot-app dev`, or `dot-app serve` ships with a keyboard-first viewer shell (`⌘K` Command Palette, `I` Query Inspector, `R` rerun, `C` clear cache, `/` search, `?` shortcuts, Wide mode, Share Link with filter state, and clean Print/PDF):
-
-![Query Execution Inspector showing compiled Malloy and generated Warehouse SQL](docs/screenshots/query_inspector.png)
-
-Press **`I`** (or click the telemetry pill in the header) to inspect the live DAG waterfall across SQL, Malloy, and Python queries, cache hit/miss status, compiled Malloy, generated Warehouse SQL, row counts, and captured Python `stdout`/`stderr`.
 
 ---
 

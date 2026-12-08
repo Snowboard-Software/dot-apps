@@ -8,7 +8,7 @@
       @click="sidebarCollapsed = true"
     />
 
-    <!-- Collapsible sidebar (fixed slide-over drawer on mobile; hidden for single-app static snapshots) -->
+    <!-- Minimal collapsible sidebar (hidden for single-app static snapshots) -->
     <aside
       v-if="!hideSidebar"
       class="dot-shell-sidebar"
@@ -30,7 +30,6 @@
         </button>
       </div>
 
-      <!-- Gallery Home navigation button (multi-app workspaces) -->
       <div v-if="hasGallery" class="dot-shell-gallery-nav">
         <button
           type="button"
@@ -40,44 +39,19 @@
           :aria-current="showGallery ? 'page' : undefined"
           @click="openGallery()"
         >
-          <span class="truncate">Gallery</span>
+          <span class="truncate">Apps</span>
         </button>
       </div>
 
-      <!-- Fuzzy search -->
-      <div class="dot-shell-search-wrap">
-        <input
-          ref="searchInputRef"
-          v-model="searchQuery"
-          type="text"
-          class="dot-shell-search-input"
-          placeholder="Search…"
-          aria-label="Search apps"
-          @input="onSearchInput"
-        />
-        <button
-          v-if="searchQuery"
-          type="button"
-          class="dot-shell-search-clear"
-          aria-label="Clear search"
-          @click="searchQuery = ''"
-        >
-          ×
-        </button>
-      </div>
-
-      <!-- Grouped folder & app tree -->
       <nav class="dot-shell-nav" aria-label="Apps">
         <div v-if="loadingApps && !apps.length" class="dot-shell-nav-empty">Loading apps…</div>
         <div v-else-if="appsLoadError && !apps.length" class="dot-shell-nav-empty" role="alert">
           <span>Failed to load apps</span>
           <button type="button" class="dot-shell-nav-retry" @click="fetchApps">Retry</button>
         </div>
-        <div v-else-if="!filteredGroups.length" class="dot-shell-nav-empty">
-          {{ apps.length ? 'No matching apps' : 'No .app files found' }}
-        </div>
+        <div v-else-if="!groupedApps.length" class="dot-shell-nav-empty">No .app files found</div>
 
-        <div v-for="group in filteredGroups" :key="group.folder" class="dot-shell-folder-group">
+        <div v-for="group in groupedApps" :key="group.folder" class="dot-shell-folder-group">
           <button
             v-if="group.folder"
             type="button"
@@ -103,25 +77,11 @@
           </ul>
         </div>
       </nav>
-
-      <!-- Sidebar footer (quiet single status line) -->
-      <div class="dot-shell-sidebar-footer">
-        <span v-if="isStaticMode" class="dot-shell-status-line">Static</span>
-        <span
-          v-else-if="serverConfig.dev === true"
-          class="dot-shell-status-line"
-          :class="{ 'dot-shell-status-line--live': wsConnected }"
-        >
-          <span class="dot-shell-ws-dot" aria-hidden="true" />
-          <span class="truncate">{{ wsConnected ? 'Live' : 'Reconnecting…' }}</span>
-        </span>
-        <span v-else class="dot-shell-status-line">v{{ serverConfig.version || '0.1.0' }}</span>
-      </div>
     </aside>
 
     <!-- Main area -->
     <div class="dot-shell-main">
-      <!-- Top bar -->
+      <!-- Calm Dot-style top bar -->
       <header class="dot-shell-topbar">
         <div class="dot-shell-topbar-left">
           <button
@@ -135,14 +95,24 @@
             ›
           </button>
 
-          <div class="dot-shell-breadcrumb" :aria-label="showGallery ? 'Gallery' : 'Current app'">
+          <div class="dot-shell-breadcrumb" :aria-label="showGallery ? 'Apps' : 'Current app'">
             <template v-if="showGallery">
-              <span class="dot-shell-app-title">Gallery</span>
+              <span class="dot-shell-app-title">Apps</span>
             </template>
             <template v-else>
+              <template v-if="hasGallery">
+                <button
+                  type="button"
+                  class="dot-shell-breadcrumb-link dot-shell-hide-mobile"
+                  @click="openGallery()"
+                >
+                  Apps
+                </button>
+                <span class="dot-shell-breadcrumb-sep dot-shell-hide-mobile" aria-hidden="true">·</span>
+              </template>
               <template v-if="activeAppFolder">
                 <span class="dot-shell-breadcrumb-folder dot-shell-hide-mobile">{{ activeAppFolder }}</span>
-                <span class="dot-shell-breadcrumb-sep dot-shell-hide-mobile" aria-hidden="true">/</span>
+                <span class="dot-shell-breadcrumb-sep dot-shell-hide-mobile" aria-hidden="true">·</span>
               </template>
               <span class="dot-shell-app-title">{{ activeAppTitle || 'Dot Apps' }}</span>
             </template>
@@ -150,41 +120,25 @@
 
           <span
             v-if="isStaticMode"
-            class="dot-shell-static-label"
+            class="dot-shell-meta-label"
             data-test="static-snapshot-pill"
             :title="staticExportedTooltip"
           >
             Static snapshot
           </span>
-
+          <span v-else-if="freshnessLabel" class="dot-shell-meta-label" :title="activeState.dataAsOf || ''">
+            {{ freshnessLabel }}
+          </span>
           <span v-if="justReloaded" class="dot-shell-reloaded-label">Reloaded</span>
         </div>
 
         <div class="dot-shell-topbar-right">
-          <!-- Quiet plain-text Query Telemetry trigger -->
-          <button
-            v-if="telemetryPill"
-            type="button"
-            class="dot-shell-telemetry-trigger"
-            :class="{ 'dot-shell-telemetry-trigger--error': telemetryPill.isError }"
-            data-test="query-telemetry-pill"
-            title="Open Query Inspector (I)"
-            aria-label="Open Query Inspector"
-            @click="inspectorOpen = true"
-          >
-            {{ telemetryPill.label }}
-          </button>
-
-          <span v-if="freshnessLabel" class="dot-shell-freshness-label" :title="activeState.dataAsOf || ''">
-            {{ freshnessLabel }}
-          </span>
-
           <button
             v-if="activeAppId && !isStaticMode"
             type="button"
             class="dot-shell-text-btn"
             :disabled="activeState.streaming"
-            title="Rerun app (R)"
+            title="Refresh data (R)"
             aria-label="Refresh data"
             @click="onManualRefresh"
           >
@@ -196,7 +150,8 @@
             :href="askDotHref"
             target="_blank"
             rel="noopener noreferrer"
-            class="dot-shell-btn dot-shell-btn--primary"
+            class="dot-shell-text-btn dot-shell-text-btn--strong"
+            data-test="ask-dot-link"
             title="Ask Dot about this view"
             aria-label="Ask Dot"
           >
@@ -213,88 +168,11 @@
             {{ userStore.isDarkMode ? 'Light' : 'Dark' }}
           </button>
 
-          <!-- Essential ··· App Menu (text-only, 5 items) -->
-          <div ref="appMenuWrapRef" class="dot-shell-menu-wrap">
-            <button
-              type="button"
-              class="dot-shell-text-btn dot-shell-menu-trigger"
-              data-test="app-menu-btn"
-              aria-label="App menu"
-              aria-haspopup="menu"
-              :aria-expanded="String(appMenuOpen)"
-              title="App menu"
-              @click="appMenuOpen = !appMenuOpen"
-            >
-              ···
-            </button>
-
-            <div v-if="appMenuOpen" class="dot-shell-menu-dropdown" role="menu" data-test="app-menu-dropdown">
-              <template v-if="!isStaticMode">
-                <button
-                  type="button"
-                  class="dot-shell-menu-item"
-                  role="menuitem"
-                  data-test="menu-clear-cache"
-                  @click="runMenuAction(onClearCacheAndRerun)"
-                >
-                  <span class="flex-1">Clear cache &amp; rerun</span>
-                  <span class="dot-shell-menu-meta">C</span>
-                </button>
-
-                <button
-                  type="button"
-                  class="dot-shell-menu-item"
-                  role="menuitem"
-                  data-test="menu-copy-link"
-                  @click="runMenuAction(onCopyShareLink)"
-                >
-                  <span class="flex-1">Copy link</span>
-                </button>
-
-                <div class="dot-shell-menu-sep" role="separator" />
-              </template>
-
-              <button
-                type="button"
-                class="dot-shell-menu-item"
-                role="menuitemcheckbox"
-                :aria-checked="String(wideMode)"
-                data-test="menu-wide-mode"
-                @click="toggleWideMode"
-              >
-                <span class="flex-1">Wide layout</span>
-                <span class="dot-shell-menu-meta">{{ wideMode ? 'On' : 'Off' }}</span>
-              </button>
-
-              <button
-                type="button"
-                class="dot-shell-menu-item"
-                role="menuitem"
-                data-test="menu-query-inspector"
-                @click="runMenuAction(() => (inspectorOpen = true))"
-              >
-                <span class="flex-1">Query inspector</span>
-                <span class="dot-shell-menu-meta">I</span>
-              </button>
-
-              <button
-                type="button"
-                class="dot-shell-menu-item"
-                role="menuitem"
-                data-test="menu-print"
-                @click="runMenuAction(onPrintPdf)"
-              >
-                <span class="flex-1">Print / PDF</span>
-              </button>
-            </div>
-          </div>
-
           <span v-if="viewerEmail" class="dot-shell-viewer-label" :title="viewerEmail">
             {{ viewerEmail }}
           </span>
         </div>
 
-        <!-- Top indeterminate running progress bar -->
         <div
           v-if="activeState.streaming || activeState.loadingShell"
           class="dot-shell-progress-bar dot-progress-bar"
@@ -304,12 +182,7 @@
 
       <!-- Active app canvas -->
       <main class="dot-shell-canvas">
-        <div
-          v-if="activeAppId"
-          class="dot-shell-canvas-inner"
-          :class="{ 'dot-shell-canvas-inner--wide': wideMode }"
-          data-test="shell-canvas-inner"
-        >
+        <div v-if="activeAppId" class="dot-shell-canvas-inner" data-test="shell-canvas-inner">
           <DotApp
             ref="dotAppRef"
             :app-id="activeAppId"
@@ -325,7 +198,6 @@
           v-else-if="showGallery"
           :apps="sortedApps"
           :title="galleryTitle"
-          :wide="wideMode"
           :dark="userStore.isDarkMode"
           :href-for-app="hrefForApp"
           @select="selectApp"
@@ -340,12 +212,10 @@
           <div class="dot-shell-starter-card">
             <div class="dot-shell-starter-head">
               <h2 class="dot-shell-empty-title">Unable to load apps</h2>
-              <p class="dot-shell-empty-desc">
-                {{ appsLoadError }}
-              </p>
+              <p class="dot-shell-empty-desc">{{ appsLoadError }}</p>
               <button
                 type="button"
-                class="dot-shell-btn dot-shell-btn--primary mt-2"
+                class="dot-shell-btn mt-2"
                 data-test="apps-retry-btn"
                 @click="fetchApps"
               >
@@ -397,91 +267,18 @@
       </main>
     </div>
 
-    <!-- Query Execution Waterfall & Python stdout Inspector Drawer -->
-    <QueryInspectorDrawer
-      :open="inspectorOpen"
-      :queries="activeState.queries || []"
-      :telemetry="activeState.queryTelemetry || {}"
-      :datasets="activeState.datasets || {}"
-      :wall-time-ms="activeState.runWallTimeMs || 0"
-      :streaming="Boolean(activeState.streaming)"
-      :app-title="activeAppTitle"
-      :dark="userStore.isDarkMode"
-      @close="inspectorOpen = false"
-      @rerun="onManualRefresh"
-    />
-
-    <!-- ⌘K Command Palette Modal (pure typography) -->
-    <Teleport to="body">
-      <div
-        v-if="commandPaletteOpen"
-        class="dot-shell-modal-backdrop"
-        :class="{ dark: userStore.isDarkMode }"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Command palette"
-        data-test="command-palette"
-        @click.self="closeCommandPalette"
-      >
-        <div class="dot-shell-palette-panel" @keydown="onPaletteKeydown">
-          <div class="dot-shell-palette-input-row">
-            <input
-              ref="paletteInputRef"
-              v-model="paletteQuery"
-              type="text"
-              class="dot-shell-palette-input"
-              placeholder="Jump to app or run a command…"
-              aria-label="Search apps and commands"
-              data-test="command-palette-input"
-            />
-            <span class="dot-shell-menu-meta">Esc</span>
-          </div>
-
-          <div class="dot-shell-palette-list" role="listbox">
-            <div v-if="!paletteItems.length" class="dot-shell-palette-empty">No matching apps or commands</div>
-
-            <template v-for="(section, sIdx) in paletteSections" :key="section.label">
-              <div v-if="section.items.length" class="dot-shell-palette-group">
-                <div class="dot-shell-palette-group-label">{{ section.label }}</div>
-                <button
-                  v-for="item in section.items"
-                  :key="item.key"
-                  type="button"
-                  role="option"
-                  :aria-selected="String(item.flatIndex === paletteIndex)"
-                  class="dot-shell-palette-item"
-                  :class="{ 'dot-shell-palette-item--active': item.flatIndex === paletteIndex }"
-                  :data-test="`palette-item-${item.key}`"
-                  @mouseenter="paletteIndex = item.flatIndex"
-                  @click="executePaletteItem(item)"
-                >
-                  <span class="dot-shell-palette-item-label">{{ item.label }}</span>
-                  <span v-if="item.hint" class="dot-shell-palette-item-hint">{{ item.hint }}</span>
-                  <span v-if="item.shortcut" class="dot-shell-menu-meta">{{ item.shortcut }}</span>
-                </button>
-              </div>
-              <div v-if="sIdx === 0 && section.items.length && paletteSections[1]?.items.length" class="dot-shell-menu-sep" />
-            </template>
-          </div>
-        </div>
-      </div>
-    </Teleport>
-
     <ToastStack />
   </div>
 </template>
 
 <script setup>
-  import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+  import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
   import DotApp from './DotApp.vue'
   import GalleryHome from './GalleryHome.vue'
   import ToastStack from './ToastStack.vue'
-  import QueryInspectorDrawer from './QueryInspectorDrawer.vue'
   import { useUserStore } from '@/stores/userStore'
   import { useGlobalStore } from '@/stores/globalStore'
   import { getStaticBundle, resolveStaticAppsList, resolveStaticConfig } from '@/utils/staticBundle'
-
-  const WIDE_MODE_STORAGE_KEY = 'dot-apps:wide-mode'
 
   const props = defineProps({
     baseUrl: { type: String, default: '' },
@@ -490,9 +287,6 @@
   const userStore = useUserStore()
   const globalStore = useGlobalStore()
   const dotAppRef = ref(null)
-  const searchInputRef = ref(null)
-  const appMenuWrapRef = ref(null)
-  const paletteInputRef = ref(null)
 
   const mobileMql =
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -500,7 +294,6 @@
       : null
   const isMobile = ref(Boolean(mobileMql?.matches))
   const sidebarCollapsed = ref(isMobile.value)
-  const searchQuery = ref('')
   const collapsedFolders = ref({})
   const initialStaticBundle = getStaticBundle()
   const isStaticMode = ref(Boolean(initialStaticBundle))
@@ -523,6 +316,7 @@
   if (hideSidebar.value) {
     sidebarCollapsed.value = true
   }
+
   function createEmptyActiveState() {
     return {
       title: '',
@@ -534,37 +328,10 @@
       relPath: '',
       paramValues: {},
       queries: [],
-      queryTelemetry: {},
-      runWallTimeMs: 0,
       datasets: {},
     }
   }
   const activeState = ref(createEmptyActiveState())
-
-  function readStoredWideMode() {
-    try {
-      return typeof localStorage !== 'undefined' && localStorage.getItem(WIDE_MODE_STORAGE_KEY) === 'true'
-    } catch {
-      return false
-    }
-  }
-
-  function persistWideMode(val) {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(WIDE_MODE_STORAGE_KEY, val ? 'true' : 'false')
-      }
-    } catch {
-      /* storage may be unavailable */
-    }
-  }
-
-  const wideMode = ref(readStoredWideMode())
-  const appMenuOpen = ref(false)
-  const inspectorOpen = ref(false)
-  const commandPaletteOpen = ref(false)
-  const paletteQuery = ref('')
-  const paletteIndex = ref(0)
 
   const copiedKey = ref('')
   let copiedTimer = null
@@ -593,11 +360,10 @@
         if (copiedKey.value === key) copiedKey.value = ''
       }, 1800)
     } catch {
-      /* clipboard may be unavailable in non-secure contexts */
+      /* clipboard may be unavailable */
     }
   }
 
-  const wsConnected = ref(false)
   const justReloaded = ref(false)
   let reloadTimer = null
   let ws = null
@@ -702,52 +468,6 @@
     return `Data as of ${dateStr}, ${timeStr}`
   })
 
-  function formatTelemetryMs(ms) {
-    const n = Number(ms) || 0
-    if (n < 1000) return `${Math.round(n)}ms`
-    return `${(n / 1000).toFixed(1)}s`
-  }
-
-  const telemetryPill = computed(() => {
-    if (!activeAppId.value || activeState.value.streaming) return null
-    const tel = activeState.value.queryTelemetry || {}
-    const entries = Object.values(tel)
-    if (!entries.length) return null
-    const failed = entries.filter(e => e?.status === 'failed').length
-    if (failed > 0) {
-      return {
-        isError: true,
-        label: `${failed} ${failed === 1 ? 'error' : 'errors'}`,
-      }
-    }
-    const completed = entries.filter(e => e?.status === 'completed')
-    const count = completed.length || entries.length
-    let wallMs = Number(activeState.value.runWallTimeMs) || 0
-    if (!wallMs) {
-      for (const e of entries) {
-        const end = (Number(e?.started_offset_ms) || 0) + (Number(e?.execution_time_ms) || 0)
-        if (end > wallMs) wallMs = end
-      }
-    }
-    return {
-      isError: false,
-      label: `${count} ${count === 1 ? 'query' : 'queries'} · ${formatTelemetryMs(wallMs)}`,
-    }
-  })
-
-  // Fuzzy match: every query token must appear in order (subsequence or substring)
-  function fuzzyMatch(query, target) {
-    const q = query.trim().toLowerCase()
-    if (!q) return true
-    const text = target.toLowerCase()
-    if (text.includes(q)) return true
-    let qi = 0
-    for (let i = 0; i < text.length && qi < q.length; i++) {
-      if (text[i] === q[qi]) qi++
-    }
-    return qi === q.length
-  }
-
   function folderOf(app) {
     if (app.folder) return String(app.folder)
     const p = String(app.rel_path || app.path || app.id || '')
@@ -787,14 +507,9 @@
 
   const sortedApps = computed(() => [...apps.value].sort(compareApps))
 
-  const filteredGroups = computed(() => {
-    const q = searchQuery.value
-    const matched = apps.value.filter(app => {
-      const hay = `${app.title || ''} ${app.id || ''} ${app.rel_path || ''} ${app.path || ''} ${app.description || ''}`
-      return fuzzyMatch(q, hay)
-    })
+  const groupedApps = computed(() => {
     const map = new Map()
-    for (const app of matched) {
+    for (const app of apps.value) {
       const folder = folderOf(app)
       if (!map.has(folder)) map.set(folder, [])
       map.get(folder).push(app)
@@ -910,166 +625,6 @@
     dotAppRef.value?.refresh({ forceRefresh: true })
   }
 
-  async function onClearCacheAndRerun() {
-    if (isStaticMode.value) return
-    try {
-      await fetch(`${trimmedBase.value}/api/cache/clear`, {
-        method: 'POST',
-        credentials: 'same-origin',
-      })
-    } catch {
-      /* best-effort if server doesn't expose cache clear */
-    }
-    globalStore.notify.info('Cache cleared — rerunning…')
-    dotAppRef.value?.refresh({ forceRefresh: true })
-  }
-
-  async function onCopyShareLink() {
-    if (typeof window === 'undefined') return
-    try {
-      await navigator.clipboard?.writeText(window.location.href)
-      globalStore.notify.success('Link copied')
-    } catch {
-      globalStore.notify.error('Could not copy link')
-    }
-  }
-
-  function toggleWideMode() {
-    wideMode.value = !wideMode.value
-    persistWideMode(wideMode.value)
-  }
-
-  function onPrintPdf() {
-    appMenuOpen.value = false
-    if (typeof window !== 'undefined' && typeof window.print === 'function') {
-      window.print()
-    }
-  }
-
-  function runMenuAction(fn) {
-    appMenuOpen.value = false
-    fn?.()
-  }
-
-  // Command Palette items (pure typography)
-  const commandDefinitions = computed(() => [
-    ...(hasGallery.value
-      ? [
-          {
-            key: 'cmd-open-gallery',
-            label: 'Open Gallery',
-            run: () => openGallery(),
-          },
-        ]
-      : []),
-    ...(!isStaticMode.value
-      ? [
-          {
-            key: 'cmd-rerun',
-            label: 'Refresh data',
-            shortcut: 'R',
-            run: onManualRefresh,
-          },
-          {
-            key: 'cmd-clear-cache',
-            label: 'Clear cache & rerun',
-            shortcut: 'C',
-            run: onClearCacheAndRerun,
-          },
-          {
-            key: 'cmd-copy-link',
-            label: 'Copy link',
-            run: onCopyShareLink,
-          },
-        ]
-      : []),
-    {
-      key: 'cmd-dark-mode',
-      label: userStore.isDarkMode ? 'Switch to light mode' : 'Switch to dark mode',
-      run: () => userStore.toggleDarkMode(),
-    },
-    {
-      key: 'cmd-wide-mode',
-      label: wideMode.value ? 'Disable wide layout' : 'Enable wide layout',
-      run: toggleWideMode,
-    },
-    {
-      key: 'cmd-inspector',
-      label: 'Open Query Inspector',
-      shortcut: 'I',
-      run: () => {
-        inspectorOpen.value = true
-      },
-    },
-    {
-      key: 'cmd-print',
-      label: 'Print / PDF',
-      run: onPrintPdf,
-    },
-  ])
-
-  const paletteSections = computed(() => {
-    const q = paletteQuery.value
-    const matchedApps = sortedApps.value
-      .filter(app => fuzzyMatch(q, `${app.title || ''} ${app.id || ''} ${app.rel_path || ''}`))
-      .map(app => ({
-        key: `app-${app.id}`,
-        label: app.title || app.id,
-        hint: folderOf(app) || app.id,
-        run: () => selectApp(app.id),
-      }))
-    const matchedCmds = commandDefinitions.value.filter(cmd => fuzzyMatch(q, cmd.label))
-
-    let idx = 0
-    const appItems = matchedApps.map(item => ({ ...item, flatIndex: idx++ }))
-    const cmdItems = matchedCmds.map(item => ({ ...item, flatIndex: idx++ }))
-    return [
-      { label: 'Apps', items: appItems },
-      { label: 'Commands', items: cmdItems },
-    ]
-  })
-
-  const paletteItems = computed(() => paletteSections.value.flatMap(s => s.items))
-
-  watch(paletteQuery, () => {
-    paletteIndex.value = 0
-  })
-
-  function openCommandPalette() {
-    appMenuOpen.value = false
-    paletteQuery.value = ''
-    paletteIndex.value = 0
-    commandPaletteOpen.value = true
-    nextTick(() => paletteInputRef.value?.focus())
-  }
-
-  function closeCommandPalette() {
-    commandPaletteOpen.value = false
-  }
-
-  function executePaletteItem(item) {
-    if (!item) return
-    commandPaletteOpen.value = false
-    item.run?.()
-  }
-
-  function onPaletteKeydown(e) {
-    const list = paletteItems.value
-    if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      if (list.length) paletteIndex.value = (paletteIndex.value + 1) % list.length
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      if (list.length) paletteIndex.value = (paletteIndex.value - 1 + list.length) % list.length
-    } else if (e.key === 'Enter') {
-      e.preventDefault()
-      executePaletteItem(list[paletteIndex.value])
-    } else if (e.key === 'Escape') {
-      e.preventDefault()
-      closeCommandPalette()
-    }
-  }
-
   async function fetchApps() {
     loadingApps.value = true
     appsLoadError.value = null
@@ -1089,7 +644,7 @@
       if (fromUrl) {
         activeAppId.value = fromUrl
       } else if (!activeAppId.value && list.length === 1) {
-        const firstId = filteredGroups.value[0]?.items?.[0]?.id || list[0].id
+        const firstId = groupedApps.value[0]?.items?.[0]?.id || list[0].id
         selectApp(firstId, { pushHistory: true })
       } else if (!activeAppId.value && list.length > 1) {
         if (typeof document !== 'undefined') {
@@ -1133,10 +688,6 @@
         wsUrl = `${proto}//${window.location.host}/ws/reload`
       }
       ws = new WebSocket(wsUrl)
-      ws.onopen = () => {
-        wsConnected.value = true
-        attempt = 0
-      }
       ws.onmessage = async evt => {
         let msg = null
         try {
@@ -1153,7 +704,6 @@
         }
       }
       ws.onclose = () => {
-        wsConnected.value = false
         if (wsDisposed) return
         const delay = Math.min(1000 * 2 ** Math.min(attempt, 4), 15000)
         wsReconnectTimer = window.setTimeout(() => connectReloadSocket(attempt + 1), delay)
@@ -1166,7 +716,7 @@
         }
       }
     } catch {
-      wsConnected.value = false
+      /* reload socket is optional */
     }
   }
 
@@ -1200,23 +750,6 @@
     }
   }
 
-  function onDocumentClick(e) {
-    if (appMenuOpen.value && appMenuWrapRef.value && !appMenuWrapRef.value.contains(e.target)) {
-      appMenuOpen.value = false
-    }
-  }
-
-  let suppressLeadingSlash = false
-  let suppressSlashTimer = null
-
-  function onSearchInput() {
-    if (suppressLeadingSlash && searchQuery.value === '/') {
-      searchQuery.value = ''
-      suppressLeadingSlash = false
-      clearTimeout(suppressSlashTimer)
-    }
-  }
-
   function isEditableElement(el) {
     if (!el || typeof el !== 'object') return false
     const tag = el.tagName
@@ -1227,60 +760,10 @@
   }
 
   function onGlobalKeydown(e) {
-    // ⌘K / Ctrl+K toggles Command Palette
-    if ((e.metaKey || e.ctrlKey) && !e.altKey && String(e.key).toLowerCase() === 'k') {
-      e.preventDefault()
-      if (commandPaletteOpen.value) closeCommandPalette()
-      else openCommandPalette()
-      return
-    }
-
-    // Escape closes active modal / menu / drawer
-    if (e.key === 'Escape') {
-      if (commandPaletteOpen.value) {
-        e.preventDefault()
-        closeCommandPalette()
-      } else if (appMenuOpen.value) {
-        e.preventDefault()
-        appMenuOpen.value = false
-      } else if (inspectorOpen.value) {
-        e.preventDefault()
-        inspectorOpen.value = false
-      } else if (document.activeElement === searchInputRef.value) {
-        e.preventDefault()
-        searchQuery.value = ''
-        searchInputRef.value?.blur()
-      }
-      return
-    }
-
-    // Guard single-key shortcuts when typing in inputs/textareas/selects/contentEditable
     if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return
     if (e.metaKey || e.ctrlKey || e.altKey) return
 
-    if (commandPaletteOpen.value) return
-
-    if (e.key === '/') {
-      if (hideSidebar.value) return
-      e.preventDefault()
-      e.stopPropagation()
-      sidebarCollapsed.value = false
-      suppressLeadingSlash = true
-      clearTimeout(suppressSlashTimer)
-      suppressSlashTimer = window.setTimeout(() => {
-        suppressLeadingSlash = false
-      }, 150)
-      window.setTimeout(() => {
-        if (searchInputRef.value) {
-          searchInputRef.value.focus()
-          if (searchQuery.value === '/') {
-            searchQuery.value = ''
-            searchInputRef.value.value = ''
-          }
-          searchInputRef.value.select?.()
-        }
-      }, 0)
-    } else if (e.key === '[') {
+    if (e.key === '[') {
       if (hideSidebar.value) return
       e.preventDefault()
       sidebarCollapsed.value = !sidebarCollapsed.value
@@ -1289,21 +772,12 @@
         e.preventDefault()
         onManualRefresh()
       }
-    } else if (e.key === 'c' || e.key === 'C') {
-      if (!isStaticMode.value) {
-        e.preventDefault()
-        onClearCacheAndRerun()
-      }
-    } else if (e.key === 'i' || e.key === 'I') {
-      e.preventDefault()
-      inspectorOpen.value = !inspectorOpen.value
     }
   }
 
   onMounted(async () => {
     window.addEventListener('popstate', onPopState)
     window.addEventListener('keydown', onGlobalKeydown)
-    document.addEventListener('click', onDocumentClick)
     mobileMql?.addEventListener?.('change', onMobileChange)
 
     const bundle = getStaticBundle()
@@ -1342,43 +816,47 @@
     mobileMql?.removeEventListener?.('change', onMobileChange)
     window.removeEventListener('popstate', onPopState)
     window.removeEventListener('keydown', onGlobalKeydown)
-    document.removeEventListener('click', onDocumentClick)
   })
 </script>
 
 <style scoped>
   .dot-shell-root {
     display: flex;
-    height: 100vh;
     width: 100vw;
+    height: 100vh;
     overflow: hidden;
     background: hsl(var(--background, 0 0% 100%));
-    color: hsl(var(--foreground, 20 14.3% 4.1%));
+    color: hsl(var(--foreground, 24 10% 10%));
     font-family: Inter, system-ui, -apple-system, sans-serif;
   }
 
   .dot-shell-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 35;
-    background: rgba(12, 10, 9, 0.36);
+    z-index: 40;
+    background: rgba(12, 10, 9, 0.42);
+    backdrop-filter: blur(2px);
   }
 
-  /* ── Sidebar ── */
   .dot-shell-sidebar {
-    width: 15rem;
+    width: 224px;
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
     border-right: 1px solid hsl(var(--border, 20 5.9% 90%));
-    background: hsl(var(--muted, 60 4.8% 95.9%) / 0.32);
-    transition: width 0.16s ease, transform 0.16s ease, opacity 0.16s ease;
+    background: hsl(var(--sidebar, 40 20% 98%));
+    transition: width 0.16s ease, transform 0.2s ease, opacity 0.14s ease;
     overflow: hidden;
+  }
+
+  .dot-shell-root.dark .dot-shell-sidebar {
+    background: #141210;
+    border-right-color: rgba(255, 255, 255, 0.08);
   }
 
   .dot-shell-sidebar--collapsed {
     width: 0;
-    border-right-width: 0;
+    border-right-color: transparent;
     opacity: 0;
     pointer-events: none;
   }
@@ -1386,72 +864,49 @@
   .dot-shell-sidebar--mobile {
     position: fixed;
     top: 0;
-    bottom: 0;
     left: 0;
-    z-index: 40;
-    width: min(16.5rem, 84vw);
-    background: hsl(var(--background, 0 0% 100%));
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
-    transform: translateX(0);
+    bottom: 0;
+    z-index: 50;
+    width: 248px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
   }
 
   .dot-shell-sidebar--mobile.dot-shell-sidebar--collapsed {
-    width: min(16.5rem, 84vw);
+    width: 248px;
     transform: translateX(-100%);
     opacity: 0;
-    pointer-events: none;
-  }
-
-  @media (max-width: 768px) {
-    .dot-shell-sidebar {
-      position: fixed;
-      top: 0;
-      bottom: 0;
-      left: 0;
-      z-index: 40;
-      width: min(16.5rem, 84vw);
-      background: hsl(var(--background, 0 0% 100%));
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
-    }
-
-    .dot-shell-sidebar--collapsed {
-      width: min(16.5rem, 84vw);
-      transform: translateX(-100%);
-      opacity: 0;
-      pointer-events: none;
-    }
   }
 
   .dot-shell-brand {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 3rem;
-    padding: 0 0.65rem 0 0.95rem;
-    border-bottom: 1px solid hsl(var(--border, 20 5.9% 90%));
+    gap: 0.5rem;
+    height: 48px;
+    padding: 0 0.75rem 0 0.9rem;
     flex-shrink: 0;
   }
 
   .dot-shell-brand-name {
     font-size: 0.875rem;
     font-weight: 600;
-    letter-spacing: -0.015em;
+    letter-spacing: -0.012em;
+    white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .dot-shell-glyph-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 1.75rem;
-    height: 1.75rem;
-    border-radius: 0.375rem;
+    width: 1.65rem;
+    height: 1.65rem;
     border: none;
+    border-radius: 0.35rem;
     background: transparent;
     color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    font-size: 1.1rem;
+    font-size: 1rem;
     line-height: 1;
     cursor: pointer;
     flex-shrink: 0;
@@ -1463,13 +918,13 @@
     color: hsl(var(--foreground, 24 10% 10%));
   }
 
-  .dot-shell-glyph-btn:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 2px hsl(var(--foreground, 24 10% 10%) / 0.2);
+  .dot-shell-root.dark .dot-shell-glyph-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #fafaf9;
   }
 
   .dot-shell-gallery-nav {
-    padding: 0.5rem 0.55rem 0;
+    padding: 0.25rem 0.6rem 0.25rem;
     flex-shrink: 0;
   }
 
@@ -1477,9 +932,9 @@
     width: 100%;
     display: flex;
     align-items: center;
-    padding: 0.42rem 0.55rem;
-    border-radius: 0.375rem;
+    padding: 0.42rem 0.6rem;
     border: none;
+    border-radius: 0.4rem;
     background: transparent;
     color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
     font-size: 0.8125rem;
@@ -1487,7 +942,6 @@
     text-align: left;
     cursor: pointer;
     transition: background 0.12s ease, color 0.12s ease;
-    outline: none;
   }
 
   .dot-shell-gallery-btn:hover {
@@ -1495,68 +949,26 @@
     color: hsl(var(--foreground, 24 10% 10%));
   }
 
-  .dot-shell-gallery-btn:focus-visible {
-    outline: none;
-    box-shadow: inset 0 0 0 1.5px hsl(var(--foreground, 24 10% 10%) / 0.24);
+  .dot-shell-root.dark .dot-shell-gallery-btn:hover {
+    background: rgba(255, 255, 255, 0.06);
+    color: #fafaf9;
   }
 
   .dot-shell-gallery-btn--active {
     background: hsl(var(--accent, 60 4.8% 95.9%));
     color: hsl(var(--foreground, 24 10% 10%));
-    font-weight: 600;
+    font-weight: 560;
   }
 
-  .dot-shell-search-wrap {
-    position: relative;
-    padding: 0.55rem 0.7rem;
-    flex-shrink: 0;
-  }
-
-  .dot-shell-search-input {
-    width: 100%;
-    height: 1.9rem;
-    padding: 0 1.6rem 0 0.6rem;
-    border-radius: 0.375rem;
-    border: 1px solid hsl(var(--border, 20 5.9% 90%));
-    background: hsl(var(--background, 0 0% 100%));
-    color: inherit;
-    font-size: 0.78rem;
-    outline: none;
-    transition: border-color 0.14s ease;
-  }
-
-  .dot-shell-search-input::placeholder {
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    opacity: 0.75;
-  }
-
-  .dot-shell-search-input:focus {
-    border-color: hsl(var(--foreground, 24 10% 10%) / 0.35) !important;
-    box-shadow: none !important;
-  }
-
-  .dot-shell-search-clear {
-    position: absolute;
-    right: 0.95rem;
-    top: 50%;
-    transform: translateY(-50%);
-    border: none;
-    background: transparent;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    font-size: 0.95rem;
-    line-height: 1;
-    cursor: pointer;
-    padding: 0.1rem 0.25rem;
-  }
-
-  .dot-shell-search-clear:hover {
-    color: hsl(var(--foreground, 24 10% 10%));
+  .dot-shell-root.dark .dot-shell-gallery-btn--active {
+    background: rgba(255, 255, 255, 0.09);
+    color: #fafaf9;
   }
 
   .dot-shell-nav {
     flex: 1;
     overflow-y: auto;
-    padding: 0.2rem 0.55rem 0.75rem;
+    padding: 0.25rem 0.6rem 1rem;
   }
 
   .dot-shell-nav-empty {
@@ -1564,45 +976,49 @@
     text-align: center;
     font-size: 0.78rem;
     color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .dot-shell-nav-retry {
+    padding: 0.22rem 0.6rem;
+    border-radius: 0.35rem;
+    border: 1px solid hsl(var(--border, 20 5.9% 90%));
+    background: transparent;
+    color: inherit;
+    font-size: 0.74rem;
+    cursor: pointer;
   }
 
   .dot-shell-folder-group {
-    margin-bottom: 0.4rem;
+    margin-bottom: 0.45rem;
   }
 
   .dot-shell-folder-header {
     width: 100%;
     display: flex;
     align-items: center;
-    gap: 0.3rem;
-    padding: 0.32rem 0.45rem;
-    border-radius: 0.35rem;
+    gap: 0.35rem;
+    padding: 0.32rem 0.5rem;
     border: none;
+    border-radius: 0.35rem;
     background: transparent;
     color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    font-size: 0.75rem;
-    font-weight: 500;
+    font-size: 0.72rem;
+    font-weight: 550;
     cursor: pointer;
     text-align: left;
-    transition: color 0.12s ease, background 0.12s ease;
   }
 
   .dot-shell-folder-header:hover {
-    background: hsl(var(--accent, 60 4.8% 95.9%));
     color: hsl(var(--foreground, 24 10% 10%));
   }
 
-  .dot-shell-folder-header:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 2px hsl(var(--foreground, 24 10% 10%) / 0.2);
-  }
-
   .dot-shell-folder-caret {
-    font-size: 0.68rem;
-    opacity: 0.65;
-    width: 0.75rem;
-    text-align: center;
-    flex-shrink: 0;
+    font-size: 0.65rem;
+    opacity: 0.7;
   }
 
   .dot-shell-app-list {
@@ -1611,20 +1027,19 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.1rem;
+    gap: 1px;
   }
 
   .dot-shell-app-item {
-    position: relative;
     display: flex;
     align-items: center;
-    padding: 0.4rem 0.55rem;
-    border-radius: 0.375rem;
-    font-size: 0.8125rem;
-    color: hsl(var(--foreground, 24 10% 10%) / 0.8);
+    padding: 0.4rem 0.6rem;
+    border-radius: 0.4rem;
+    color: hsl(var(--foreground, 24 10% 10%) / 0.78);
     text-decoration: none;
+    font-size: 0.8125rem;
+    font-weight: 450;
     transition: background 0.12s ease, color 0.12s ease;
-    outline: none;
   }
 
   .dot-shell-app-item:hover {
@@ -1632,44 +1047,24 @@
     color: hsl(var(--foreground, 24 10% 10%));
   }
 
-  .dot-shell-app-item:focus-visible {
-    outline: none;
-    box-shadow: inset 0 0 0 1.5px hsl(var(--foreground, 24 10% 10%) / 0.24);
+  .dot-shell-root.dark .dot-shell-app-item {
+    color: rgba(250, 250, 249, 0.76);
+  }
+
+  .dot-shell-root.dark .dot-shell-app-item:hover {
+    background: rgba(255, 255, 255, 0.06);
+    color: #fafaf9;
   }
 
   .dot-shell-app-item--active {
     background: hsl(var(--accent, 60 4.8% 95.9%));
     color: hsl(var(--foreground, 24 10% 10%));
-    font-weight: 600;
+    font-weight: 560;
   }
 
-  .dot-shell-sidebar-footer {
-    display: flex;
-    align-items: center;
-    padding: 0.55rem 0.9rem;
-    border-top: 1px solid hsl(var(--border, 20 5.9% 90%));
-    flex-shrink: 0;
-  }
-
-  .dot-shell-status-line {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    min-width: 0;
-    font-size: 0.72rem;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-  }
-
-  .dot-shell-ws-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 9999px;
-    flex-shrink: 0;
-    background: #a8a29e;
-  }
-
-  .dot-shell-status-line--live .dot-shell-ws-dot {
-    background: #10b981;
+  .dot-shell-root.dark .dot-shell-app-item--active {
+    background: rgba(255, 255, 255, 0.09);
+    color: #fafaf9;
   }
 
   /* ── Main & Top Bar ── */
@@ -1683,7 +1078,7 @@
 
   .dot-shell-topbar {
     position: relative;
-    height: 3rem;
+    height: 48px;
     flex-shrink: 0;
     display: flex;
     align-items: center;
@@ -1694,154 +1089,100 @@
     background: hsl(var(--background, 0 0% 100%));
   }
 
-  .dot-shell-progress-bar {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 2px;
-    z-index: 5;
-    pointer-events: none;
-    background: linear-gradient(90deg, transparent, hsl(var(--foreground, 24 10% 10%) / 0.45), transparent);
-    background-size: 200% 100%;
-    animation: dot-shell-progress-slide 1.5s ease-in-out infinite;
+  .dot-shell-root.dark .dot-shell-topbar {
+    border-bottom-color: rgba(255, 255, 255, 0.08);
+    background: #11100f;
   }
 
-  @keyframes dot-shell-progress-slide {
-    0% {
-      background-position: -200% 0;
-    }
-    100% {
-      background-position: 200% 0;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .dot-shell-progress-bar {
-      animation: none;
-      background: hsl(var(--foreground, 24 10% 10%) / 0.25);
-    }
-  }
-
-  .dot-shell-topbar-left {
-    display: flex;
-    align-items: center;
-    gap: 0.65rem;
-    min-width: 0;
-    flex: 1;
-    overflow: hidden;
-  }
-
+  .dot-shell-topbar-left,
   .dot-shell-topbar-right {
     display: flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+
+  .dot-shell-topbar-right {
     flex-shrink: 0;
   }
 
   .dot-shell-breadcrumb {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    gap: 0.35rem;
+    gap: 0.4rem;
     min-width: 0;
-    overflow: hidden;
+    font-size: 0.85rem;
+  }
+
+  .dot-shell-breadcrumb-link {
+    border: none;
+    background: transparent;
+    padding: 0;
+    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    font-size: inherit;
+    font-weight: 450;
+    cursor: pointer;
+    transition: color 0.12s ease;
+  }
+
+  .dot-shell-breadcrumb-link:hover {
+    color: hsl(var(--foreground, 24 10% 10%));
+  }
+
+  .dot-shell-root.dark .dot-shell-breadcrumb-link:hover {
+    color: #fafaf9;
   }
 
   .dot-shell-breadcrumb-folder {
-    font-size: 0.8125rem;
     color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
     white-space: nowrap;
   }
 
   .dot-shell-breadcrumb-sep {
-    font-size: 0.8125rem;
     color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    opacity: 0.45;
+    opacity: 0.5;
   }
 
   .dot-shell-app-title {
-    margin: 0;
-    min-width: 0;
-    font-size: 0.875rem;
-    font-weight: 500;
-    color: hsl(var(--foreground, 24 10% 10%));
+    font-weight: 560;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
-  .dot-shell-static-label {
-    font-size: 0.75rem;
+  .dot-shell-meta-label {
+    font-size: 0.74rem;
     color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    opacity: 0.78;
     white-space: nowrap;
-    flex-shrink: 0;
+    margin-left: 0.25rem;
   }
 
   .dot-shell-reloaded-label {
-    font-size: 0.75rem;
+    font-size: 0.72rem;
     color: #059669;
     white-space: nowrap;
-    flex-shrink: 0;
   }
 
   .dot-shell-root.dark .dot-shell-reloaded-label {
     color: #34d399;
   }
 
-  /* Quiet plain-text telemetry trigger — no border, no pill box */
-  .dot-shell-telemetry-trigger {
-    border: none;
-    background: transparent;
-    padding: 0.25rem 0.35rem;
-    border-radius: 0.3rem;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    font-size: 0.75rem;
-    font-weight: 400;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-    cursor: pointer;
-    transition: color 0.12s ease, background 0.12s ease;
-  }
-
-  .dot-shell-telemetry-trigger:hover {
-    color: hsl(var(--foreground, 24 10% 10%));
-    background: hsl(var(--accent, 60 4.8% 95.9%));
-  }
-
-  .dot-shell-telemetry-trigger:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 2px hsl(var(--foreground, 24 10% 10%) / 0.2);
-  }
-
-  .dot-shell-telemetry-trigger--error {
-    color: #dc2626;
-    font-weight: 500;
-  }
-
-  .dot-shell-root.dark .dot-shell-telemetry-trigger--error {
-    color: #f87171;
-  }
-
-  .dot-shell-freshness-label {
-    font-size: 0.75rem;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    white-space: nowrap;
-  }
-
   .dot-shell-text-btn {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
     height: 1.85rem;
-    padding: 0 0.45rem;
-    border-radius: 0.35rem;
+    padding: 0 0.55rem;
     border: none;
+    border-radius: 0.375rem;
     background: transparent;
     color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    font-size: 0.78rem;
+    font-size: 0.8rem;
     font-weight: 500;
-    white-space: nowrap;
+    text-decoration: none;
     cursor: pointer;
+    white-space: nowrap;
     transition: background 0.12s ease, color 0.12s ease;
   }
 
@@ -1850,178 +1191,61 @@
     color: hsl(var(--foreground, 24 10% 10%));
   }
 
-  .dot-shell-text-btn:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 2px hsl(var(--foreground, 24 10% 10%) / 0.2);
+  .dot-shell-root.dark .dot-shell-text-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+    color: #fafaf9;
   }
 
   .dot-shell-text-btn:disabled {
-    opacity: 0.45;
+    opacity: 0.42;
     cursor: not-allowed;
   }
 
-  .dot-shell-menu-trigger {
-    letter-spacing: 0.08em;
-    font-weight: 600;
-    padding: 0 0.4rem;
-  }
-
-  .dot-shell-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 1.85rem;
-    padding: 0 0.65rem;
-    border-radius: 0.375rem;
-    border: 1px solid hsl(var(--border, 20 5.9% 90%));
-    background: transparent;
-    color: hsl(var(--foreground, 24 10% 10%));
-    font-size: 0.78rem;
-    font-weight: 500;
-    text-decoration: none;
-    cursor: pointer;
-    transition: background 0.12s ease, border-color 0.12s ease;
-    white-space: nowrap;
-  }
-
-  .dot-shell-btn:hover:not(:disabled) {
-    background: hsl(var(--accent, 60 4.8% 95.9%));
-    border-color: hsl(var(--foreground, 24 10% 10%) / 0.22);
-  }
-
-  .dot-shell-btn:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 2px hsl(var(--foreground, 24 10% 10%) / 0.2);
-  }
-
-  .dot-shell-btn:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
-
-  /* Calm editorial hairline button for Ask Dot */
-  .dot-shell-btn--primary {
-    border-color: hsl(var(--border, 20 5.9% 90%));
-    background: transparent;
+  .dot-shell-text-btn--strong {
     color: hsl(var(--foreground, 24 10% 10%));
   }
 
-  .dot-shell-btn--primary:hover {
-    background: hsl(var(--accent, 60 4.8% 95.9%));
-    border-color: hsl(var(--foreground, 24 10% 10%) / 0.25);
-  }
-
-  .dot-shell-menu-wrap {
-    position: relative;
-  }
-
-  .dot-shell-menu-dropdown {
-    position: absolute;
-    top: calc(100% + 0.35rem);
-    right: 0;
-    z-index: 60;
-    min-width: 13.5rem;
-    padding: 0.3rem;
-    border-radius: 0.5rem;
-    border: 1px solid hsl(var(--border, 20 5.9% 90%));
-    background: hsl(var(--popover, 0 0% 100%));
-    color: hsl(var(--popover-foreground, 24 10% 10%));
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.1);
-    display: flex;
-    flex-direction: column;
-    gap: 0.08rem;
-  }
-
-  .dot-shell-root.dark .dot-shell-menu-dropdown {
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
-  }
-
-  .dot-shell-nav-retry {
-    display: inline-block;
-    margin-left: 0.4rem;
-    padding: 0.1rem 0.45rem;
-    border-radius: 0.3rem;
-    border: 1px solid currentColor;
-    background: transparent;
-    color: inherit;
-    font-size: 0.7rem;
-    cursor: pointer;
-  }
-
-  .dot-shell-menu-item {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0.4rem 0.55rem;
-    border-radius: 0.35rem;
-    border: none;
-    background: transparent;
-    color: inherit;
-    font-size: 0.78rem;
-    font-weight: 450;
-    text-align: left;
-    text-decoration: none;
-    cursor: pointer;
-  }
-
-  .dot-shell-menu-item:hover:not(:disabled) {
-    background: hsl(var(--accent, 60 4.8% 95.9%));
-  }
-
-  .dot-shell-menu-item:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
-
-  .dot-shell-menu-sep {
-    height: 1px;
-    margin: 0.25rem 0.3rem;
-    background: hsl(var(--border, 20 5.9% 90%));
-  }
-
-  .dot-shell-menu-meta {
-    font-size: 0.72rem;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    font-variant-numeric: tabular-nums;
+  .dot-shell-root.dark .dot-shell-text-btn--strong {
+    color: #fafaf9;
   }
 
   .dot-shell-viewer-label {
     max-width: 11rem;
-    font-size: 0.75rem;
+    font-size: 0.74rem;
     color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  /* ── Canvas & Empty States ── */
+  .dot-shell-progress-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+  }
+
+  /* ── Canvas ── */
   .dot-shell-canvas {
     flex: 1;
     overflow-y: auto;
-    padding: 0;
-    background: hsl(var(--background, 0 0% 100%));
+    min-width: 0;
   }
 
   .dot-shell-canvas-inner {
     width: 100%;
-    max-width: 900px;
+    max-width: 1280px;
     margin: 0 auto;
-    min-height: 100%;
-    transition: max-width 0.16s ease;
   }
 
-  .dot-shell-canvas-inner--wide {
-    max-width: 100%;
-  }
-
+  /* ── Empty / Error Starter States ── */
   .dot-shell-empty-state {
-    min-height: 100%;
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 2rem 1rem;
+    min-height: 70%;
+    padding: 2rem;
   }
 
   .dot-shell-starter-card {
@@ -2030,12 +1254,20 @@
     display: flex;
     flex-direction: column;
     gap: 1rem;
+    padding: 1.5rem;
+    border-radius: 0.5rem;
+    border: 1px solid hsl(var(--border, 20 5.9% 90%));
+    background: hsl(var(--card, 0 0% 100%));
+  }
+
+  .dot-shell-root.dark .dot-shell-starter-card {
+    border-color: rgba(255, 255, 255, 0.1);
+    background: #171513;
   }
 
   .dot-shell-starter-head {
     display: flex;
     flex-direction: column;
-    align-items: center;
     gap: 0.35rem;
   }
 
@@ -2043,252 +1275,90 @@
     margin: 0;
     font-size: 1rem;
     font-weight: 600;
-    letter-spacing: -0.015em;
   }
 
   .dot-shell-empty-desc {
     margin: 0;
-    max-width: 28rem;
-    text-align: center;
     font-size: 0.84rem;
     line-height: 1.5;
     color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
   }
 
-  .dot-shell-snippet-block {
-    border-radius: 0.5rem;
+  .dot-shell-btn {
+    align-self: flex-start;
+    height: 1.95rem;
+    padding: 0 0.8rem;
+    border-radius: 0.375rem;
     border: 1px solid hsl(var(--border, 20 5.9% 90%));
-    background: hsl(var(--muted, 60 4.8% 95.9%) / 0.45);
+    background: transparent;
+    color: inherit;
+    font-size: 0.8rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .dot-shell-snippet-block {
+    border-radius: 0.45rem;
+    border: 1px solid hsl(var(--border, 20 5.9% 90%));
     overflow: hidden;
+  }
+
+  .dot-shell-root.dark .dot-shell-snippet-block {
+    border-color: rgba(255, 255, 255, 0.1);
   }
 
   .dot-shell-snippet-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0.42rem 0.75rem;
-    border-bottom: 1px solid hsl(var(--border, 20 5.9% 90%));
+    padding: 0.35rem 0.65rem;
     font-size: 0.72rem;
-    font-weight: 500;
     color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    border-bottom: 1px solid hsl(var(--border, 20 5.9% 90%));
+  }
+
+  .dot-shell-root.dark .dot-shell-snippet-header {
+    border-bottom-color: rgba(255, 255, 255, 0.08);
   }
 
   .dot-shell-copy-btn {
     border: none;
     background: transparent;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    color: inherit;
     font-size: 0.72rem;
-    font-weight: 500;
     cursor: pointer;
     padding: 0.1rem 0.3rem;
-    border-radius: 0.25rem;
-  }
-
-  .dot-shell-copy-btn:hover {
-    color: hsl(var(--foreground, 24 10% 10%));
-    background: hsl(var(--accent, 60 4.8% 95.9%));
   }
 
   .dot-shell-snippet-code {
     margin: 0;
-    padding: 0.75rem 0.875rem;
-    overflow-x: auto;
+    padding: 0.65rem 0.75rem;
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.76rem;
-    line-height: 1.55;
-  }
-
-  /* ── Command Palette (pure typography) ── */
-  .dot-shell-modal-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 9975;
-    background: rgba(12, 10, 9, 0.4);
-    backdrop-filter: blur(2px);
-    display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    padding: min(14vh, 6rem) 1rem 2rem;
-    font-family: Inter, system-ui, -apple-system, sans-serif;
-  }
-
-  .dot-shell-palette-panel {
-    width: 100%;
-    max-width: 32rem;
-    border-radius: 0.625rem;
-    border: 1px solid hsl(var(--border, 24 6% 90%));
-    background: hsl(var(--background, 0 0% 100%));
-    color: hsl(var(--foreground, 24 10% 10%));
-    box-shadow: 0 20px 52px rgba(0, 0, 0, 0.18);
-    overflow: hidden;
-  }
-
-  .dot-shell-modal-backdrop.dark .dot-shell-palette-panel {
-    background: #171412;
-    color: #f5f5f4;
-    border-color: rgba(255, 255, 255, 0.12);
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62);
-  }
-
-  .dot-shell-palette-input-row {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    padding: 0.75rem 0.95rem;
-    border-bottom: 1px solid hsl(var(--border, 24 6% 90%));
-  }
-
-  .dot-shell-modal-backdrop.dark .dot-shell-palette-input-row {
-    border-bottom-color: rgba(255, 255, 255, 0.09);
-  }
-
-  .dot-shell-palette-input {
-    flex: 1;
-    border: none !important;
-    background: transparent;
-    color: inherit;
-    font-size: 0.875rem;
-    outline: none !important;
-    box-shadow: none !important;
-  }
-
-  .dot-shell-palette-list {
-    max-height: min(55vh, 24rem);
-    overflow-y: auto;
-    padding: 0.4rem;
-  }
-
-  .dot-shell-palette-empty {
-    padding: 2rem 1rem;
-    text-align: center;
-    font-size: 0.8rem;
-    opacity: 0.55;
-  }
-
-  .dot-shell-palette-group {
-    display: flex;
-    flex-direction: column;
-    gap: 0.08rem;
-  }
-
-  .dot-shell-palette-group-label {
-    padding: 0.35rem 0.55rem 0.2rem;
-    font-size: 0.7rem;
-    font-weight: 500;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-  }
-
-  .dot-shell-palette-item {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    gap: 0.55rem;
-    padding: 0.46rem 0.6rem;
-    border-radius: 0.375rem;
-    border: none;
-    background: transparent;
-    color: inherit;
-    font-size: 0.8125rem;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .dot-shell-palette-item--active {
-    background: hsl(var(--accent, 30 15% 93%));
-  }
-
-  .dot-shell-modal-backdrop.dark .dot-shell-palette-item--active {
-    background: rgba(255, 255, 255, 0.09);
-  }
-
-  .dot-shell-palette-item-label {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-weight: 500;
-  }
-
-  .dot-shell-palette-item-hint {
-    font-size: 0.72rem;
-    opacity: 0.55;
-    max-width: 10rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    font-size: 0.74rem;
+    line-height: 1.5;
+    overflow-x: auto;
   }
 
   @media (max-width: 640px) {
-    .dot-shell-topbar {
-      gap: 6px;
-      padding: 0 10px;
-    }
-
-    .dot-shell-topbar-left,
-    .dot-shell-topbar-right {
-      gap: 0.35rem;
-    }
-
-    .dot-shell-freshness-label,
-    .dot-shell-telemetry-trigger,
     .dot-shell-hide-mobile,
+    .dot-shell-meta-label,
     .dot-shell-viewer-label {
       display: none;
     }
-
-    .dot-shell-btn {
-      padding: 0 0.5rem;
-    }
   }
 
   @media print {
     .dot-shell-sidebar,
     .dot-shell-topbar,
-    .dot-shell-backdrop,
-    .dot-shell-progress-bar,
-    .dot-shell-menu-dropdown,
-    .dot-shell-modal-backdrop {
+    .dot-toast-stack {
       display: none !important;
     }
 
     .dot-shell-root,
     .dot-shell-main,
-    .dot-shell-canvas,
-    .dot-shell-canvas-inner {
-      display: block !important;
+    .dot-shell-canvas {
       height: auto !important;
-      width: auto !important;
-      max-width: none !important;
       overflow: visible !important;
-      padding: 0 !important;
-    }
-  }
-</style>
-
-<style>
-  @media print {
-    .dot-shell-sidebar,
-    .dot-shell-topbar,
-    .dot-shell-backdrop,
-    .dot-shell-progress-bar,
-    .dot-toast-stack,
-    .dot-shell-modal-backdrop,
-    .dot-inspector-backdrop,
-    .dot-dev-overlay-backdrop {
-      display: none !important;
-    }
-
-    .dot-shell-root,
-    .dot-shell-main,
-    .dot-shell-canvas,
-    .dot-shell-canvas-inner {
-      display: block !important;
-      height: auto !important;
-      width: auto !important;
-      max-width: none !important;
-      overflow: visible !important;
-      padding: 0 !important;
     }
   }
 </style>

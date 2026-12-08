@@ -87,7 +87,7 @@ function mockShellFetch({ apps = SAMPLE_APPS, config = { dev: false } } = {}) {
 }
 
 describe('GalleryHome.vue', () => {
-  it('renders minimal editorial header, underlined category tabs, typographic cards, descriptions, and middot metadata with zero icons', () => {
+  it('renders minimal editorial header, typographic cards, descriptions, and middot metadata with zero icons and no category tabs', () => {
     const wrapper = mount(GalleryHome, {
       props: {
         apps: SAMPLE_APPS,
@@ -95,19 +95,10 @@ describe('GalleryHome.vue', () => {
     })
 
     expect(wrapper.find('.dot-gallery-title').text()).toBe('Dot Apps')
-    expect(wrapper.find('.dot-gallery-subtitle').text()).toContain('zero LLM tokens required')
+    expect(wrapper.find('.dot-gallery-subtitle').text()).toContain('Declarative SQL, Malloy & Python')
     expect(wrapper.find('.dot-gallery-count-pill').exists()).toBe(false)
+    expect(wrapper.find('[data-test="gallery-category-pills"]').exists()).toBe(false)
     expect(wrapper.findAll('.mock-icon').length).toBe(0)
-
-    // Underlined text category tabs: All + 4 distinct categories (no counts)
-    const catButtons = wrapper.findAll('[data-test="gallery-category-pills"] button')
-    expect(catButtons.map(b => b.text().trim())).toEqual([
-      'All',
-      'BI & Semantic',
-      'SQL & Exploration',
-      'Python & Simulation',
-      'Dot Cloud Lockfile',
-    ])
 
     // Grid renders all 4 cards with pure calm typography
     const grid = wrapper.find('[data-test="gallery-grid"]')
@@ -119,13 +110,13 @@ describe('GalleryHome.vue', () => {
     expect(card1.find('.dot-gallery-card-accent').exists()).toBe(false)
     expect(card1.find('.dot-gallery-card-dot').exists()).toBe(false)
     expect(card1.find('[data-test="gallery-card-caps"]').exists()).toBe(false)
-    expect(card1.find('[data-test="gallery-card-category"]').text()).toBe('BI & Semantic')
+    expect(card1.find('[data-test="gallery-card-category"]').exists()).toBe(false)
     expect(card1.find('[data-test="gallery-card-meta"]').text()).toBe('Malloy · 4 queries')
     expect(card1.text()).not.toContain('Open →')
 
     // Card 3 combines query kinds & query count as clean middot text
     const card3 = wrapper.find('[data-test="gallery-card-03_python_simulator"]')
-    expect(card3.find('[data-test="gallery-card-meta"]').text()).toBe('Python · DuckDB SQL · 2 queries')
+    expect(card3.find('[data-test="gallery-card-meta"]').text()).toBe('Python · SQL · 2 queries')
 
     // Card 4 generates fallback description and includes Lockfile in quiet middot metadata
     const card4 = wrapper.find('[data-test="gallery-card-04_locked_dot_cloud"]')
@@ -135,20 +126,19 @@ describe('GalleryHome.vue', () => {
     wrapper.unmount()
   })
 
-  it('filters cards by live search query and category pills, and supports resetting filters', async () => {
+  it('filters cards by live search query and supports clearing search', async () => {
     const wrapper = mount(GalleryHome, {
       props: {
         apps: SAMPLE_APPS,
       },
     })
 
-    // Search by capability ("plotly") -> matches cards 2 and 3
+    // Search by keyword ("python") -> matches card 3
     const searchInput = wrapper.find('[data-test="gallery-search"]')
-    await searchInput.setValue('plotly')
+    await searchInput.setValue('python')
     await nextTick()
 
-    expect(wrapper.findAll('.dot-gallery-card').length).toBe(2)
-    expect(wrapper.find('[data-test="gallery-card-02_sql_duckdb_analytics"]').exists()).toBe(true)
+    expect(wrapper.findAll('.dot-gallery-card').length).toBe(1)
     expect(wrapper.find('[data-test="gallery-card-03_python_simulator"]').exists()).toBe(true)
 
     // Clear search
@@ -156,13 +146,7 @@ describe('GalleryHome.vue', () => {
     await nextTick()
     expect(wrapper.findAll('.dot-gallery-card').length).toBe(4)
 
-    // Filter by category pill ("Python & Simulation")
-    await wrapper.find('[data-test="gallery-category-python-simulation"]').trigger('click')
-    await nextTick()
-    expect(wrapper.findAll('.dot-gallery-card').length).toBe(1)
-    expect(wrapper.find('[data-test="gallery-card-03_python_simulator"]').exists()).toBe(true)
-
-    // Combine with non-matching search -> empty state + reset button
+    // Non-matching search -> empty state + clear button
     await searchInput.setValue('nonexistent-xyz')
     await nextTick()
     expect(wrapper.find('[data-test="gallery-grid"]').exists()).toBe(false)
@@ -322,7 +306,7 @@ describe('AppShell Gallery routing & navigation', () => {
     wQuery.unmount()
   })
 
-  it('includes "Open Gallery" in the ⌘K Command Palette for multi-app workspaces', async () => {
+  it('navigates back to Gallery via the top-bar Apps breadcrumb link', async () => {
     window.history.replaceState(null, '', '/app/01_malloy_revenue')
     mockShellFetch({ apps: SAMPLE_APPS, config: { dev: false } })
 
@@ -339,15 +323,11 @@ describe('AppShell Gallery routing & navigation', () => {
     await nextTick()
     expect(wrapper.findComponent(DotAppStub).exists()).toBe(true)
 
-    // Open ⌘K Command Palette and execute "Open Gallery"
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true }))
-    await nextTick()
+    const breadcrumbLink = wrapper.find('.dot-shell-breadcrumb-link')
+    expect(breadcrumbLink.exists()).toBe(true)
+    expect(breadcrumbLink.text()).toBe('Apps')
 
-    const openGalleryItem = wrapper.find('[data-test="palette-item-cmd-open-gallery"]')
-    expect(openGalleryItem.exists()).toBe(true)
-    expect(openGalleryItem.text()).toContain('Open Gallery')
-
-    await openGalleryItem.trigger('click')
+    await breadcrumbLink.trigger('click')
     await nextTick()
 
     expect(wrapper.find('[data-test="gallery-home"]').exists()).toBe(true)
