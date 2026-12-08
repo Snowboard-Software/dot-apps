@@ -154,7 +154,10 @@ set_message(f"audited {params.get('region')}")
 
 def test_02_dockerfile_copies_all_wheel_inputs_and_builds_static_viewer():
     dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
-    assert "npm run build && npm run build:static" in dockerfile
+    pkg_json = json.loads((REPO_ROOT / "packages" / "components" / "package.json").read_text(encoding="utf-8"))
+    assert "bun install --frozen-lockfile" in dockerfile
+    assert "bun run build" in dockerfile
+    assert "vite.static.config.js" in pkg_json["scripts"]["build"]
     # Final stage must copy examples/, skills/, and llms.txt BEFORE installing `.`
     install_idx = dockerfile.index("uv pip install")
     assert dockerfile.index("COPY examples ./examples") < install_idx
