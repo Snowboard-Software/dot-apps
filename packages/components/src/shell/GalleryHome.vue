@@ -173,15 +173,21 @@
 <style scoped>
   .dot-gallery {
     width: 100%;
-    max-width: 1040px;
+    max-width: 1080px;
     margin: 0 auto;
-    padding: 2.5rem 2rem 3.5rem;
-    color: hsl(var(--foreground, 24 10% 10%));
+    padding: 0.25rem 1.75rem 3.5rem;
+    color: #1c1917;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .dot-gallery.dark {
+    color: #fafaf9;
   }
 
   .dot-gallery-header {
     display: flex;
-    align-items: flex-end;
+    align-items: center;
     justify-content: space-between;
     gap: 1rem;
     flex-wrap: wrap;
@@ -191,33 +197,34 @@
   .dot-gallery-heading-copy {
     display: flex;
     flex-direction: column;
-    gap: 0.3rem;
+    gap: 0.2rem;
   }
 
   .dot-gallery-title {
     margin: 0;
-    font-size: 1.4rem;
+    font-size: 1.25rem;
     font-weight: 600;
-    letter-spacing: -0.02em;
-    line-height: 1.25;
-    color: hsl(var(--foreground, 24 10% 10%));
+    letter-spacing: -0.018em;
+    line-height: 1.3;
+    color: #1c1917;
   }
 
   .dot-gallery.dark .dot-gallery-title {
-    color: #fafaf9;
+    color: #ffffff;
   }
 
   .dot-gallery-subtitle {
     margin: 0;
-    font-size: 0.875rem;
+    font-size: 0.84rem;
     line-height: 1.5;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    color: #78716c;
   }
 
   .dot-gallery.dark .dot-gallery-subtitle {
     color: #a8a29e;
   }
 
+  /* ── Pill Search Input (matches Dot prod AppListPage.vue) ── */
   .dot-gallery-search-wrap {
     position: relative;
     width: 13.5rem;
@@ -226,38 +233,46 @@
 
   .dot-gallery-search-input {
     width: 100%;
-    height: 1.95rem;
-    padding: 0 1.6rem 0 0.65rem;
-    border-radius: 0.375rem;
-    border: 1px solid hsl(var(--border, 20 5.9% 90%));
-    background: transparent;
-    color: inherit;
-    font-size: 0.8rem;
+    height: 2rem;
+    padding: 0 1.85rem 0 0.875rem;
+    border-radius: 9999px;
+    border: 1px solid #e7e5e4;
+    background: #ffffff;
+    color: #1c1917;
+    font-size: 0.8125rem;
     outline: none;
-    transition: border-color 0.14s ease;
+    transition:
+      border-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+      background-color 150ms cubic-bezier(0.23, 1, 0.32, 1);
   }
 
   .dot-gallery-search-input::placeholder {
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    opacity: 0.75;
+    color: #a8a29e;
   }
 
   .dot-gallery-search-input:focus {
-    border-color: hsl(var(--foreground, 24 10% 10%) / 0.38);
+    border-color: #d6d3d1;
+    background: #faf9f7;
   }
 
   .dot-gallery.dark .dot-gallery-search-input {
-    border-color: rgba(255, 255, 255, 0.12);
-    color: #f5f5f4;
+    border-color: #292524;
+    background: #141210;
+    color: #fafaf9;
+  }
+
+  .dot-gallery.dark .dot-gallery-search-input::placeholder {
+    color: #78716c;
   }
 
   .dot-gallery.dark .dot-gallery-search-input:focus {
-    border-color: rgba(255, 255, 255, 0.32);
+    border-color: #44403c;
+    background: #1c1917;
   }
 
   .dot-gallery-search-clear {
     position: absolute;
-    right: 0.3rem;
+    right: 0.4rem;
     top: 50%;
     transform: translateY(-50%);
     display: inline-flex;
@@ -266,26 +281,26 @@
     width: 1.35rem;
     height: 1.35rem;
     border: none;
-    border-radius: 0.25rem;
+    border-radius: 9999px;
     background: transparent;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    color: #a8a29e;
     font-size: 0.95rem;
     line-height: 1;
     cursor: pointer;
   }
 
   .dot-gallery-search-clear:hover {
-    color: hsl(var(--foreground, 24 10% 10%));
+    color: #1c1917;
   }
 
   .dot-gallery.dark .dot-gallery-search-clear:hover {
-    color: #fafaf9;
+    color: #ffffff;
   }
 
   .dot-gallery-grid {
     display: grid;
     grid-template-columns: 1fr;
-    gap: 0.875rem;
+    gap: 1.125rem;
   }
 
   @media (min-width: 640px) {
@@ -300,58 +315,69 @@
     }
   }
 
+  /* ── Warm-Stone Rounded-XL Cards (matches Dot prod surfaces) ── */
   .dot-gallery-card {
     display: flex;
     flex-direction: column;
     gap: 0.45rem;
     min-width: 0;
-    padding: 1.15rem 1.25rem;
-    border-radius: 0.5rem;
-    border: 1px solid hsl(var(--border, 20 5.9% 90%));
-    background: hsl(var(--card, 0 0% 100%));
+    padding: 1.3rem 1.4rem;
+    border-radius: 0.75rem;
+    border: 1px solid #e7e5e4;
+    background: #ffffff;
     color: inherit;
     text-decoration: none;
-    transition: border-color 0.14s ease, background 0.14s ease;
+    transition:
+      border-color 160ms cubic-bezier(0.23, 1, 0.32, 1),
+      background-color 160ms cubic-bezier(0.23, 1, 0.32, 1),
+      box-shadow 160ms cubic-bezier(0.23, 1, 0.32, 1),
+      transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
   }
 
   .dot-gallery-card:hover {
-    border-color: hsl(var(--foreground, 24 10% 10%) / 0.24);
-    background: hsl(var(--muted, 60 4.8% 95.9%) / 0.35);
+    border-color: #d6d3d1;
+    background: #faf9f7;
+    box-shadow: 0 2px 10px rgba(28, 25, 23, 0.04);
+  }
+
+  .dot-gallery-card:active {
+    transform: scale(0.99);
   }
 
   .dot-gallery-card:focus-visible {
     outline: none;
-    box-shadow: 0 0 0 2px hsl(var(--foreground, 24 10% 10%) / 0.22);
+    box-shadow: 0 0 0 2px rgba(232, 150, 10, 0.35);
   }
 
   .dot-gallery.dark .dot-gallery-card {
-    border-color: rgba(255, 255, 255, 0.1);
-    background: #171513;
+    border-color: #292524;
+    background: #141210;
   }
 
   .dot-gallery.dark .dot-gallery-card:hover {
-    border-color: rgba(255, 255, 255, 0.22);
-    background: #1e1b18;
+    border-color: #44403c;
+    background: #1c1917;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32);
   }
 
   .dot-gallery-card-title {
     margin: 0;
-    font-size: 0.95rem;
-    font-weight: 560;
-    letter-spacing: -0.012em;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    letter-spacing: -0.014em;
     line-height: 1.35;
-    color: hsl(var(--foreground, 24 10% 10%));
+    color: #1c1917;
   }
 
   .dot-gallery.dark .dot-gallery-card-title {
-    color: #fafaf9;
+    color: #ffffff;
   }
 
   .dot-gallery-card-desc {
     margin: 0;
     font-size: 0.83rem;
-    line-height: 1.5;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    line-height: 1.52;
+    color: #78716c;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -364,11 +390,10 @@
 
   .dot-gallery-card-meta {
     margin-top: auto;
-    padding-top: 0.65rem;
-    font-size: 0.74rem;
+    padding-top: 0.75rem;
+    font-size: 0.75rem;
     line-height: 1.3;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    opacity: 0.8;
+    color: #a8a29e;
     font-variant-numeric: tabular-nums;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -376,7 +401,7 @@
   }
 
   .dot-gallery.dark .dot-gallery-card-meta {
-    color: #a8a29e;
+    color: #78716c;
   }
 
   .dot-gallery-empty {
@@ -384,50 +409,51 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 0.5rem;
-    padding: 3rem 1.5rem;
-    border-radius: 0.5rem;
-    border: 1px dashed hsl(var(--border, 20 5.9% 90%));
+    gap: 0.6rem;
+    padding: 3.5rem 1.5rem;
+    border-radius: 0.75rem;
+    border: 1px solid #e7e5e4;
     text-align: center;
   }
 
   .dot-gallery.dark .dot-gallery-empty {
-    border-color: rgba(255, 255, 255, 0.14);
+    border-color: #292524;
   }
 
   .dot-gallery-empty-title {
     margin: 0;
     font-size: 0.875rem;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    color: #78716c;
   }
 
   .dot-gallery-reset-btn {
-    height: 1.85rem;
-    padding: 0 0.7rem;
-    border-radius: 0.375rem;
-    border: 1px solid hsl(var(--border, 20 5.9% 90%));
+    height: 2rem;
+    padding: 0 0.875rem;
+    border-radius: 9999px;
+    border: 1px solid #e7e5e4;
     background: transparent;
     color: inherit;
-    font-size: 0.78rem;
+    font-size: 0.8rem;
     font-weight: 500;
     cursor: pointer;
+    transition: background-color 140ms cubic-bezier(0.23, 1, 0.32, 1);
   }
 
   .dot-gallery-reset-btn:hover {
-    background: hsl(var(--accent, 60 4.8% 95.9%));
+    background: #f5f4f2;
   }
 
   .dot-gallery.dark .dot-gallery-reset-btn {
-    border-color: rgba(255, 255, 255, 0.16);
+    border-color: #292524;
   }
 
   .dot-gallery.dark .dot-gallery-reset-btn:hover {
-    background: rgba(255, 255, 255, 0.06);
+    background: #292524;
   }
 
   @media (max-width: 640px) {
     .dot-gallery {
-      padding: 1.5rem 1rem 2.5rem;
+      padding: 0.5rem 1rem 2.5rem;
     }
 
     .dot-gallery-search-wrap {

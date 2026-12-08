@@ -1026,9 +1026,13 @@ describe('Craft & Polish Wave Tests', () => {
       expect(wrapper.find('[data-test="command-palette"]').exists()).toBe(false)
       expect(wrapper.findAll('.mock-icon').length).toBe(0)
 
-      // Refresh triggers DotApp refresh with forceRefresh
-      await wrapper.find('button[aria-label="Refresh data"]').trigger('click')
+      // Opening the Dot-style freshness pill reveals Refresh now and triggers DotApp refresh
+      await wrapper.find('[data-test="app-data-age-btn"]').trigger('click')
+      await nextTick()
+      expect(wrapper.find('[data-test="app-data-age-popover"]').exists()).toBe(true)
+      await wrapper.find('[data-test="app-refresh-now-btn"]').trigger('click')
       expect(refreshSpy).toHaveBeenCalledWith({ forceRefresh: true })
+      expect(wrapper.find('[data-test="app-data-age-popover"]').exists()).toBe(false)
 
       // Switching apps clears lingering toasts
       const globalStore = useGlobalStore()

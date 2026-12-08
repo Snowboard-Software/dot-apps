@@ -51,37 +51,40 @@
         </div>
         <div v-else-if="!groupedApps.length" class="dot-shell-nav-empty">No .app files found</div>
 
-        <div v-for="group in groupedApps" :key="group.folder" class="dot-shell-folder-group">
-          <button
-            v-if="group.folder"
-            type="button"
-            class="dot-shell-folder-header"
-            @click="toggleFolder(group.folder)"
-          >
-            <span class="dot-shell-folder-caret" aria-hidden="true">{{ collapsedFolders[group.folder] ? '▸' : '▾' }}</span>
-            <span class="truncate">{{ group.folder }}</span>
-          </button>
+        <template v-else>
+          <div v-if="hasGallery" class="dot-shell-nav-divider" aria-hidden="true" />
+          <div v-for="group in groupedApps" :key="group.folder" class="dot-shell-folder-group">
+            <button
+              v-if="group.folder"
+              type="button"
+              class="dot-shell-folder-header"
+              @click="toggleFolder(group.folder)"
+            >
+              <span class="dot-shell-folder-caret" aria-hidden="true">{{ collapsedFolders[group.folder] ? '▸' : '▾' }}</span>
+              <span class="truncate">{{ group.folder }}</span>
+            </button>
 
-          <ul v-show="!group.folder || !collapsedFolders[group.folder]" class="dot-shell-app-list">
-            <li v-for="app in group.items" :key="app.id">
-              <a
-                :href="hrefForApp(app.id)"
-                class="dot-shell-app-item"
-                :class="{ 'dot-shell-app-item--active': app.id === activeAppId }"
-                :data-app-id="app.id"
-                @click.prevent="selectApp(app.id)"
-              >
-                <span class="truncate">{{ app.title || app.id }}</span>
-              </a>
-            </li>
-          </ul>
-        </div>
+            <ul v-show="!group.folder || !collapsedFolders[group.folder]" class="dot-shell-app-list">
+              <li v-for="app in group.items" :key="app.id">
+                <a
+                  :href="hrefForApp(app.id)"
+                  class="dot-shell-app-item"
+                  :class="{ 'dot-shell-app-item--active': app.id === activeAppId }"
+                  :data-app-id="app.id"
+                  @click.prevent="selectApp(app.id)"
+                >
+                  <span class="truncate">{{ app.title || app.id }}</span>
+                </a>
+              </li>
+            </ul>
+          </div>
+        </template>
       </nav>
     </aside>
 
     <!-- Main area -->
     <div class="dot-shell-main">
-      <!-- Calm Dot-style top bar -->
+      <!-- Borderless Dot-prod top row -->
       <header class="dot-shell-topbar">
         <div class="dot-shell-topbar-left">
           <button
@@ -95,106 +98,143 @@
             ›
           </button>
 
-          <div class="dot-shell-breadcrumb" :aria-label="showGallery ? 'Apps' : 'Current app'">
-            <template v-if="showGallery">
-              <span class="dot-shell-app-title">Apps</span>
+          <div v-if="!showGallery" class="dot-shell-breadcrumb" aria-label="Current app">
+            <template v-if="hasGallery">
+              <button
+                type="button"
+                class="dot-shell-breadcrumb-link dot-shell-hide-mobile"
+                @click="openGallery()"
+              >
+                Apps
+              </button>
+              <span class="dot-shell-breadcrumb-sep dot-shell-hide-mobile" aria-hidden="true">·</span>
             </template>
-            <template v-else>
-              <template v-if="hasGallery">
-                <button
-                  type="button"
-                  class="dot-shell-breadcrumb-link dot-shell-hide-mobile"
-                  @click="openGallery()"
-                >
-                  Apps
-                </button>
-                <span class="dot-shell-breadcrumb-sep dot-shell-hide-mobile" aria-hidden="true">·</span>
-              </template>
-              <template v-if="activeAppFolder">
-                <span class="dot-shell-breadcrumb-folder dot-shell-hide-mobile">{{ activeAppFolder }}</span>
-                <span class="dot-shell-breadcrumb-sep dot-shell-hide-mobile" aria-hidden="true">·</span>
-              </template>
-              <div v-if="activeAppId && canOpenTitleMenu" ref="titleMenuWrapRef" class="dot-shell-title-menu-wrap">
-                <button
-                  ref="titleMenuBtnRef"
-                  type="button"
-                  class="dot-shell-title-btn"
-                  data-test="app-title-menu-btn"
-                  aria-haspopup="menu"
-                  :aria-expanded="titleMenuOpen ? 'true' : 'false'"
-                  @click="toggleTitleMenu"
-                >
-                  <span class="dot-shell-app-title">{{ activeAppTitle || 'Dot Apps' }}</span>
-                  <span class="dot-shell-title-caret" aria-hidden="true">▾</span>
-                </button>
+            <template v-if="activeAppFolder">
+              <span class="dot-shell-breadcrumb-folder dot-shell-hide-mobile">{{ activeAppFolder }}</span>
+              <span class="dot-shell-breadcrumb-sep dot-shell-hide-mobile" aria-hidden="true">·</span>
+            </template>
+            <div
+              v-if="activeAppId && canOpenTitleMenu"
+              ref="titleMenuWrapRef"
+              class="dot-shell-title-menu-wrap"
+              @mouseenter="openTitleMenuHover"
+              @mouseleave="scheduleCloseTitleMenu"
+            >
+              <button
+                ref="titleMenuBtnRef"
+                type="button"
+                class="dot-shell-title-btn"
+                data-test="app-title-menu-btn"
+                aria-haspopup="menu"
+                :aria-expanded="titleMenuOpen ? 'true' : 'false'"
+                @click="toggleTitleMenu"
+              >
+                <span class="dot-shell-app-title">{{ activeAppTitle || 'Dot Apps' }}</span>
+                <span class="dot-shell-title-caret" aria-hidden="true">▾</span>
+              </button>
 
-                <div
-                  v-if="titleMenuOpen"
-                  class="dot-shell-title-menu"
-                  role="menu"
-                  data-test="app-title-menu"
+              <div
+                v-if="titleMenuOpen"
+                class="dot-shell-title-menu"
+                role="menu"
+                data-test="app-title-menu"
+                @mouseenter="cancelCloseTitleMenu"
+                @mouseleave="scheduleCloseTitleMenu"
+              >
+                <button
+                  v-if="showSourceMenuItem"
+                  type="button"
+                  role="menuitem"
+                  class="dot-shell-title-menu-item"
+                  data-test="title-menu-source"
+                  @click="openSourceModal('source')"
                 >
-                  <button
-                    v-if="showSourceMenuItem"
-                    type="button"
-                    role="menuitem"
-                    class="dot-shell-title-menu-item"
-                    data-test="title-menu-source"
-                    @click="openSourceModal('source')"
-                  >
-                    <span class="dot-shell-title-menu-label">Source code</span>
-                    <span class="dot-shell-title-menu-ext">.app</span>
-                  </button>
-                  <button
-                    v-if="showSqlMenuItem"
-                    type="button"
-                    role="menuitem"
-                    class="dot-shell-title-menu-item"
-                    data-test="title-menu-sql"
-                    @click="openSourceModal('sql')"
-                  >
-                    <span class="dot-shell-title-menu-label">Compiled SQL</span>
-                    <span class="dot-shell-title-menu-ext">{{ sqlMenuItemExt }}</span>
-                  </button>
-                </div>
+                  <span class="dot-shell-title-menu-label">Source code</span>
+                  <span class="dot-shell-title-menu-ext">.app</span>
+                </button>
+                <button
+                  v-if="showSqlMenuItem"
+                  type="button"
+                  role="menuitem"
+                  class="dot-shell-title-menu-item"
+                  data-test="title-menu-sql"
+                  @click="openSourceModal('sql')"
+                >
+                  <span class="dot-shell-title-menu-label">Compiled SQL</span>
+                  <span class="dot-shell-title-menu-ext">{{ sqlMenuItemExt }}</span>
+                </button>
               </div>
-              <span v-else class="dot-shell-app-title">{{ activeAppTitle || 'Dot Apps' }}</span>
-            </template>
+            </div>
+            <span v-else class="dot-shell-app-title">{{ activeAppTitle || 'Dot Apps' }}</span>
           </div>
 
           <span
-            v-if="isStaticMode"
-            class="dot-shell-meta-label"
+            v-if="isStaticMode && !showGallery"
+            class="dot-shell-meta-pill"
             data-test="static-snapshot-pill"
             :title="staticExportedTooltip"
           >
             Static snapshot
           </span>
-          <span v-else-if="freshnessLabel" class="dot-shell-meta-label" :title="activeState.dataAsOf || ''">
-            {{ freshnessLabel }}
-          </span>
+
+          <!-- Dot-prod data freshness pill & hover/click Refresh popover -->
+          <div
+            v-else-if="activeAppId && !isStaticMode"
+            ref="freshnessMenuWrapRef"
+            class="dot-shell-freshness-wrap"
+            @mouseenter="openFreshnessMenuHover"
+            @mouseleave="scheduleCloseFreshnessMenu"
+          >
+            <button
+              type="button"
+              class="dot-shell-freshness-btn"
+              data-test="app-data-age-btn"
+              aria-haspopup="menu"
+              :aria-expanded="freshnessMenuOpen ? 'true' : 'false'"
+              :title="activeState.dataAsOf || 'Refresh data'"
+              @click="toggleFreshnessMenu"
+            >
+              {{ activeState.streaming ? 'Updating…' : freshnessLabel || 'Live' }}
+            </button>
+
+            <div
+              v-if="freshnessMenuOpen"
+              class="dot-shell-freshness-menu"
+              role="menu"
+              data-test="app-data-age-popover"
+              @mouseenter="cancelCloseFreshnessMenu"
+              @mouseleave="scheduleCloseFreshnessMenu"
+            >
+              <div class="dot-shell-freshness-actions">
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="dot-shell-title-menu-item"
+                  data-test="app-refresh-now-btn"
+                  aria-label="Refresh data"
+                  :disabled="activeState.streaming"
+                  @click="onRefreshFromMenu"
+                >
+                  <span class="dot-shell-title-menu-label">{{ activeState.streaming ? 'Refreshing…' : 'Refresh now' }}</span>
+                  <span class="dot-shell-title-menu-ext">R</span>
+                </button>
+              </div>
+              <div v-if="freshnessDetailLabel" class="dot-shell-freshness-footer">
+                {{ freshnessDetailLabel }}
+              </div>
+            </div>
+          </div>
+
           <span v-if="justReloaded" class="dot-shell-reloaded-label">Reloaded</span>
         </div>
 
         <div class="dot-shell-topbar-right">
-          <button
-            v-if="activeAppId && !isStaticMode"
-            type="button"
-            class="dot-shell-text-btn"
-            :disabled="activeState.streaming"
-            title="Refresh data (R)"
-            aria-label="Refresh data"
-            @click="onManualRefresh"
-          >
-            Refresh
-          </button>
-
           <a
             v-if="serverConfig.dot_url && !isStaticMode"
             :href="askDotHref"
             target="_blank"
             rel="noopener noreferrer"
-            class="dot-shell-text-btn dot-shell-text-btn--strong"
+            class="dot-shell-toolbar-btn dot-shell-toolbar-btn--strong"
             data-test="ask-dot-link"
             title="Ask Dot about this view"
             aria-label="Ask Dot"
@@ -204,7 +244,7 @@
 
           <button
             type="button"
-            class="dot-shell-text-btn"
+            class="dot-shell-toolbar-btn"
             :aria-label="userStore.isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'"
             :title="userStore.isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'"
             @click="userStore.toggleDarkMode()"
@@ -241,7 +281,7 @@
         <GalleryHome
           v-else-if="showGallery"
           :apps="sortedApps"
-          :title="galleryTitle"
+          :title="galleryHeading"
           :dark="userStore.isDarkMode"
           :href-for-app="hrefForApp"
           @select="selectApp"
@@ -465,6 +505,10 @@
     const t = String(serverConfig.value?.title || '').trim()
     return t || 'Dot Apps'
   })
+  const galleryHeading = computed(() => {
+    const t = String(serverConfig.value?.title || '').trim()
+    return t || 'Apps'
+  })
   if (hideSidebar.value) {
     sidebarCollapsed.value = true
   }
@@ -539,6 +583,12 @@
   const titleMenuOpen = ref(false)
   const titleMenuWrapRef = ref(null)
   const titleMenuBtnRef = ref(null)
+  let titleMenuCloseTimer = null
+  let titleMenuOpenedByHoverAt = 0
+  const freshnessMenuOpen = ref(false)
+  const freshnessMenuWrapRef = ref(null)
+  let freshnessMenuCloseTimer = null
+  let freshnessMenuOpenedByHoverAt = 0
   const sourceModalMode = ref(null) // 'source' | 'sql' | null
   const sourceModalPanelRef = ref(null)
   const sourceCache = ref({})
@@ -780,9 +830,35 @@
     return sourceModalMode.value === 'sql' ? info.compiledSql || '' : info.source || ''
   })
 
+  function cancelCloseTitleMenu() {
+    clearTimeout(titleMenuCloseTimer)
+  }
+
+  function openTitleMenuHover() {
+    if (!canOpenTitleMenu.value || !activeAppId.value) return
+    clearTimeout(titleMenuCloseTimer)
+    freshnessMenuOpen.value = false
+    if (!titleMenuOpen.value) {
+      titleMenuOpen.value = true
+      titleMenuOpenedByHoverAt = Date.now()
+      if (!isStaticMode.value) {
+        ensureAppSource(activeAppId.value)
+      }
+    }
+  }
+
+  function scheduleCloseTitleMenu() {
+    clearTimeout(titleMenuCloseTimer)
+    titleMenuCloseTimer = window.setTimeout(() => {
+      titleMenuOpen.value = false
+    }, 260)
+  }
+
   function closeTitleMenu({ restoreFocus = false } = {}) {
+    clearTimeout(titleMenuCloseTimer)
     if (!titleMenuOpen.value) return
     titleMenuOpen.value = false
+    titleMenuOpenedByHoverAt = 0
     if (restoreFocus) {
       titleMenuBtnRef.value?.focus?.()
     }
@@ -790,17 +866,71 @@
 
   function toggleTitleMenu() {
     if (!canOpenTitleMenu.value || !activeAppId.value) return
+    clearTimeout(titleMenuCloseTimer)
+    freshnessMenuOpen.value = false
+    // If hover just opened the menu right before this click, keep it open instead of toggling shut
+    if (titleMenuOpen.value && Date.now() - titleMenuOpenedByHoverAt < 500) {
+      titleMenuOpenedByHoverAt = 0
+      return
+    }
     const next = !titleMenuOpen.value
     titleMenuOpen.value = next
+    titleMenuOpenedByHoverAt = 0
     if (next && !isStaticMode.value) {
       ensureAppSource(activeAppId.value)
     }
   }
 
+  function cancelCloseFreshnessMenu() {
+    clearTimeout(freshnessMenuCloseTimer)
+  }
+
+  function openFreshnessMenuHover() {
+    if (!activeAppId.value || isStaticMode.value) return
+    clearTimeout(freshnessMenuCloseTimer)
+    titleMenuOpen.value = false
+    if (!freshnessMenuOpen.value) {
+      freshnessMenuOpen.value = true
+      freshnessMenuOpenedByHoverAt = Date.now()
+    }
+  }
+
+  function scheduleCloseFreshnessMenu() {
+    clearTimeout(freshnessMenuCloseTimer)
+    freshnessMenuCloseTimer = window.setTimeout(() => {
+      freshnessMenuOpen.value = false
+    }, 260)
+  }
+
+  function toggleFreshnessMenu() {
+    if (!activeAppId.value || isStaticMode.value) return
+    clearTimeout(freshnessMenuCloseTimer)
+    titleMenuOpen.value = false
+    if (freshnessMenuOpen.value && Date.now() - freshnessMenuOpenedByHoverAt < 500) {
+      freshnessMenuOpenedByHoverAt = 0
+      return
+    }
+    freshnessMenuOpen.value = !freshnessMenuOpen.value
+    freshnessMenuOpenedByHoverAt = 0
+  }
+
+  function closeFreshnessMenu() {
+    clearTimeout(freshnessMenuCloseTimer)
+    freshnessMenuOpen.value = false
+    freshnessMenuOpenedByHoverAt = 0
+  }
+
+  function onRefreshFromMenu() {
+    closeFreshnessMenu()
+    onManualRefresh()
+  }
+
   function openSourceModal(mode) {
     const appId = activeAppId.value
     if (!appId) return
+    clearTimeout(titleMenuCloseTimer)
     titleMenuOpen.value = false
+    freshnessMenuOpen.value = false
     titleMenuBtnRef.value?.focus?.()
     sourceCopied.value = false
     clearTimeout(sourceCopiedTimer)
@@ -833,10 +963,18 @@
   }
 
   function onDocumentPointerDown(e) {
-    if (!titleMenuOpen.value) return
-    const wrap = titleMenuWrapRef.value
-    if (wrap && e.target && wrap.contains(e.target)) return
-    titleMenuOpen.value = false
+    if (titleMenuOpen.value) {
+      const wrap = titleMenuWrapRef.value
+      if (!wrap || !e.target || !wrap.contains(e.target)) {
+        closeTitleMenu()
+      }
+    }
+    if (freshnessMenuOpen.value) {
+      const fWrap = freshnessMenuWrapRef.value
+      if (!fWrap || !e.target || !fWrap.contains(e.target)) {
+        closeFreshnessMenu()
+      }
+    }
   }
 
   const staticExportedTooltip = computed(() => {
@@ -925,6 +1063,14 @@
     return `Data as of ${dateStr}, ${timeStr}`
   })
 
+  const freshnessDetailLabel = computed(() => {
+    const ts = activeState.value.dataAsOf
+    if (!ts) return 'Click to recompute queries'
+    const d = new Date(ts)
+    if (Number.isNaN(d.getTime())) return `Data fetched ${ts}`
+    return `Data fetched ${d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`
+  })
+
   function folderOf(app) {
     if (app.folder) return String(app.folder)
     const p = String(app.rel_path || app.path || app.id || '')
@@ -998,6 +1144,7 @@
   function openGallery({ pushHistory = true } = {}) {
     if (!hasGallery.value) return
     closeTitleMenu()
+    closeFreshnessMenu()
     closeSourceModal()
     if (activeAppId.value) {
       globalStore.clearToasts()
@@ -1200,6 +1347,7 @@
       if (id !== activeAppId.value) {
         globalStore.clearToasts()
         closeTitleMenu()
+        closeFreshnessMenu()
         closeSourceModal()
         activeAppId.value = id
       } else if (!isStaticMode.value) {
@@ -1209,6 +1357,7 @@
       if (activeAppId.value) {
         globalStore.clearToasts()
         closeTitleMenu()
+        closeFreshnessMenu()
         closeSourceModal()
         activeState.value = createEmptyActiveState()
         activeAppId.value = null
@@ -1247,6 +1396,11 @@
       if (titleMenuOpen.value) {
         e.preventDefault()
         closeTitleMenu({ restoreFocus: true })
+        return
+      }
+      if (freshnessMenuOpen.value) {
+        e.preventDefault()
+        closeFreshnessMenu()
         return
       }
     }
@@ -1303,6 +1457,8 @@
     clearTimeout(reloadTimer)
     clearTimeout(copiedTimer)
     clearTimeout(sourceCopiedTimer)
+    clearTimeout(titleMenuCloseTimer)
+    clearTimeout(freshnessMenuCloseTimer)
     clearTimeout(wsReconnectTimer)
     try {
       ws?.close()
@@ -1319,42 +1475,53 @@
 
 <style scoped>
   .dot-shell-root {
+    --dot-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --dot-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
     display: flex;
     width: 100vw;
     height: 100vh;
     overflow: hidden;
-    background: hsl(var(--background, 0 0% 100%));
-    color: hsl(var(--foreground, 24 10% 10%));
+    background: #ffffff;
+    color: #1c1917;
     font-family: Inter, system-ui, -apple-system, sans-serif;
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .dot-shell-root.dark {
+    background: #0c0a09;
+    color: #fafaf9;
   }
 
   .dot-shell-backdrop {
     position: fixed;
     inset: 0;
     z-index: 40;
-    background: rgba(12, 10, 9, 0.42);
+    background: rgba(12, 10, 9, 0.45);
     backdrop-filter: blur(2px);
   }
 
+  /* ── Borderless Warm-Stone Sidebar (matches Dot prod SideNavigation.vue) ── */
   .dot-shell-sidebar {
-    width: 224px;
+    width: 260px;
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    border-right: 1px solid hsl(var(--border, 20 5.9% 90%));
-    background: hsl(var(--sidebar, 40 20% 98%));
-    transition: width 0.16s ease, transform 0.2s ease, opacity 0.14s ease;
+    background: #f5f4f2;
+    transition:
+      width 200ms var(--dot-ease-drawer),
+      transform 200ms var(--dot-ease-drawer),
+      opacity 160ms var(--dot-ease-out);
     overflow: hidden;
   }
 
   .dot-shell-root.dark .dot-shell-sidebar {
-    background: #141210;
-    border-right-color: rgba(255, 255, 255, 0.08);
+    background: #1c1917;
   }
 
   .dot-shell-sidebar--collapsed {
     width: 0;
-    border-right-color: transparent;
     opacity: 0;
     pointer-events: none;
   }
@@ -1365,12 +1532,12 @@
     left: 0;
     bottom: 0;
     z-index: 50;
-    width: 248px;
+    width: 260px;
     box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
   }
 
   .dot-shell-sidebar--mobile.dot-shell-sidebar--collapsed {
-    width: 248px;
+    width: 260px;
     transform: translateX(-100%);
     opacity: 0;
   }
@@ -1381,48 +1548,67 @@
     justify-content: space-between;
     gap: 0.5rem;
     height: 48px;
-    padding: 0 0.75rem 0 0.9rem;
+    padding: 0 0.75rem 0 1.15rem;
     flex-shrink: 0;
   }
 
   .dot-shell-brand-name {
-    font-size: 0.875rem;
+    font-size: 0.9rem;
     font-weight: 600;
-    letter-spacing: -0.012em;
+    letter-spacing: -0.015em;
+    color: #1c1917;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .dot-shell-root.dark .dot-shell-brand-name {
+    color: #fafaf9;
   }
 
   .dot-shell-glyph-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 1.65rem;
-    height: 1.65rem;
+    width: 2rem;
+    height: 2rem;
     border: none;
-    border-radius: 0.35rem;
+    border-radius: 9999px;
     background: transparent;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    font-size: 1rem;
+    color: #78716c;
+    font-size: 1.15rem;
     line-height: 1;
+    opacity: 0.72;
     cursor: pointer;
     flex-shrink: 0;
-    transition: background 0.12s ease, color 0.12s ease;
+    transition:
+      background-color 150ms var(--dot-ease-out),
+      color 150ms var(--dot-ease-out),
+      opacity 150ms var(--dot-ease-out),
+      transform 120ms var(--dot-ease-out);
   }
 
   .dot-shell-glyph-btn:hover {
-    background: hsl(var(--accent, 60 4.8% 95.9%));
-    color: hsl(var(--foreground, 24 10% 10%));
+    background: #e7e5e4;
+    color: #1c1917;
+    opacity: 1;
+  }
+
+  .dot-shell-glyph-btn:active {
+    transform: scale(0.95);
+  }
+
+  .dot-shell-root.dark .dot-shell-glyph-btn {
+    color: #a8a29e;
   }
 
   .dot-shell-root.dark .dot-shell-glyph-btn:hover {
-    background: rgba(255, 255, 255, 0.08);
+    background: #292524;
     color: #fafaf9;
   }
 
   .dot-shell-gallery-nav {
-    padding: 0.25rem 0.6rem 0.25rem;
+    padding: 0.15rem 0.625rem 0.35rem;
     flex-shrink: 0;
   }
 
@@ -1430,50 +1616,67 @@
     width: 100%;
     display: flex;
     align-items: center;
-    padding: 0.42rem 0.6rem;
+    padding: 0.5rem 0.75rem;
     border: none;
-    border-radius: 0.4rem;
+    border-radius: 0.75rem;
     background: transparent;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    font-size: 0.8125rem;
-    font-weight: 500;
+    color: #292524;
+    font-size: 0.875rem;
+    font-weight: 400;
     text-align: left;
     cursor: pointer;
-    transition: background 0.12s ease, color 0.12s ease;
+    transition:
+      background-color 150ms var(--dot-ease-out),
+      color 150ms var(--dot-ease-out);
   }
 
   .dot-shell-gallery-btn:hover {
-    background: hsl(var(--accent, 60 4.8% 95.9%));
-    color: hsl(var(--foreground, 24 10% 10%));
+    background: #e7e5e4;
+    color: #1c1917;
+  }
+
+  .dot-shell-root.dark .dot-shell-gallery-btn {
+    color: #e7e5e4;
   }
 
   .dot-shell-root.dark .dot-shell-gallery-btn:hover {
-    background: rgba(255, 255, 255, 0.06);
-    color: #fafaf9;
+    background: #292524;
+    color: #ffffff;
   }
 
   .dot-shell-gallery-btn--active {
-    background: hsl(var(--accent, 60 4.8% 95.9%));
-    color: hsl(var(--foreground, 24 10% 10%));
-    font-weight: 560;
+    background: #e7e5e4;
+    color: #1c1917;
+    font-weight: 600;
   }
 
   .dot-shell-root.dark .dot-shell-gallery-btn--active {
-    background: rgba(255, 255, 255, 0.09);
-    color: #fafaf9;
+    background: #292524;
+    color: #ffffff;
+    font-weight: 600;
   }
 
   .dot-shell-nav {
     flex: 1;
     overflow-y: auto;
-    padding: 0.25rem 0.6rem 1rem;
+    padding: 0 0.625rem 1.25rem;
+  }
+
+  .dot-shell-nav-divider {
+    height: 1px;
+    margin: 0.25rem 0.65rem 0.6rem;
+    background: rgba(28, 25, 23, 0.07);
+  }
+
+  .dot-shell-root.dark .dot-shell-nav-divider {
+    background: rgba(255, 255, 255, 0.07);
   }
 
   .dot-shell-nav-empty {
-    padding: 1.5rem 0.6rem;
+    padding: 1.5rem 0.75rem;
     text-align: center;
-    font-size: 0.78rem;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    font-size: 0.8125rem;
+    color: #78716c;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1481,17 +1684,17 @@
   }
 
   .dot-shell-nav-retry {
-    padding: 0.22rem 0.6rem;
-    border-radius: 0.35rem;
-    border: 1px solid hsl(var(--border, 20 5.9% 90%));
+    padding: 0.28rem 0.75rem;
+    border-radius: 9999px;
+    border: 1px solid #d6d3d1;
     background: transparent;
     color: inherit;
-    font-size: 0.74rem;
+    font-size: 0.75rem;
     cursor: pointer;
   }
 
   .dot-shell-folder-group {
-    margin-bottom: 0.45rem;
+    margin-bottom: 0.5rem;
   }
 
   .dot-shell-folder-header {
@@ -1499,24 +1702,32 @@
     display: flex;
     align-items: center;
     gap: 0.35rem;
-    padding: 0.32rem 0.5rem;
+    padding: 0.38rem 0.75rem;
     border: none;
-    border-radius: 0.35rem;
+    border-radius: 0.5rem;
     background: transparent;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    font-size: 0.72rem;
-    font-weight: 550;
+    color: #a8a29e;
+    font-size: 0.75rem;
+    font-weight: 500;
     cursor: pointer;
     text-align: left;
   }
 
   .dot-shell-folder-header:hover {
-    color: hsl(var(--foreground, 24 10% 10%));
+    color: #57534e;
+  }
+
+  .dot-shell-root.dark .dot-shell-folder-header {
+    color: #78716c;
+  }
+
+  .dot-shell-root.dark .dot-shell-folder-header:hover {
+    color: #d6d3d1;
   }
 
   .dot-shell-folder-caret {
     font-size: 0.65rem;
-    opacity: 0.7;
+    opacity: 0.75;
   }
 
   .dot-shell-app-list {
@@ -1525,53 +1736,62 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: 2px;
   }
 
   .dot-shell-app-item {
     display: flex;
     align-items: center;
-    padding: 0.4rem 0.6rem;
-    border-radius: 0.4rem;
-    color: hsl(var(--foreground, 24 10% 10%) / 0.78);
+    padding: 0.48rem 0.75rem;
+    border-radius: 0.75rem;
+    color: #44403c;
     text-decoration: none;
-    font-size: 0.8125rem;
-    font-weight: 450;
-    transition: background 0.12s ease, color 0.12s ease;
+    font-size: 0.875rem;
+    font-weight: 400;
+    line-height: 1.35;
+    transition:
+      background-color 150ms var(--dot-ease-out),
+      color 150ms var(--dot-ease-out);
   }
 
   .dot-shell-app-item:hover {
-    background: hsl(var(--accent, 60 4.8% 95.9%));
-    color: hsl(var(--foreground, 24 10% 10%));
+    background: #e7e5e4;
+    color: #1c1917;
   }
 
   .dot-shell-root.dark .dot-shell-app-item {
-    color: rgba(250, 250, 249, 0.76);
+    color: #d6d3d1;
   }
 
   .dot-shell-root.dark .dot-shell-app-item:hover {
-    background: rgba(255, 255, 255, 0.06);
-    color: #fafaf9;
+    background: #292524;
+    color: #ffffff;
   }
 
   .dot-shell-app-item--active {
-    background: hsl(var(--accent, 60 4.8% 95.9%));
-    color: hsl(var(--foreground, 24 10% 10%));
-    font-weight: 560;
+    background: #e7e5e4;
+    color: #1c1917;
+    font-weight: 600;
   }
 
   .dot-shell-root.dark .dot-shell-app-item--active {
-    background: rgba(255, 255, 255, 0.09);
-    color: #fafaf9;
+    background: #292524;
+    color: #ffffff;
+    font-weight: 600;
   }
 
-  /* ── Main & Top Bar ── */
+  /* ── Main & Borderless Top Row (matches Dot prod AppPage.vue) ── */
   .dot-shell-main {
     flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    background: #ffffff;
+  }
+
+  .dot-shell-root.dark .dot-shell-main {
+    background: #0c0a09;
   }
 
   .dot-shell-topbar {
@@ -1582,22 +1802,16 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
-    padding: 0 1rem;
-    border-bottom: 1px solid hsl(var(--border, 20 5.9% 90%));
-    background: hsl(var(--background, 0 0% 100%));
-  }
-
-  .dot-shell-root.dark .dot-shell-topbar {
-    border-bottom-color: rgba(255, 255, 255, 0.08);
-    background: #11100f;
+    gap: 0.5rem;
+    padding: 0 1.25rem;
+    background: transparent;
   }
 
   .dot-shell-topbar-left,
   .dot-shell-topbar-right {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.35rem;
     min-width: 0;
   }
 
@@ -1608,49 +1822,67 @@
   .dot-shell-breadcrumb {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
+    gap: 0.45rem;
     min-width: 0;
-    font-size: 0.85rem;
+    padding-left: 0.25rem;
+    font-size: 0.875rem;
   }
 
   .dot-shell-breadcrumb-link {
     border: none;
     background: transparent;
     padding: 0;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    color: #a8a29e;
     font-size: inherit;
-    font-weight: 450;
+    font-weight: 400;
     cursor: pointer;
-    transition: color 0.12s ease;
+    transition: color 140ms var(--dot-ease-out);
   }
 
   .dot-shell-breadcrumb-link:hover {
-    color: hsl(var(--foreground, 24 10% 10%));
+    color: #57534e;
+  }
+
+  .dot-shell-root.dark .dot-shell-breadcrumb-link {
+    color: #78716c;
   }
 
   .dot-shell-root.dark .dot-shell-breadcrumb-link:hover {
-    color: #fafaf9;
+    color: #d6d3d1;
   }
 
   .dot-shell-breadcrumb-folder {
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    color: #a8a29e;
     white-space: nowrap;
   }
 
+  .dot-shell-root.dark .dot-shell-breadcrumb-folder {
+    color: #78716c;
+  }
+
   .dot-shell-breadcrumb-sep {
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    opacity: 0.5;
+    color: #a8a29e;
+  }
+
+  .dot-shell-root.dark .dot-shell-breadcrumb-sep {
+    color: #57534e;
   }
 
   .dot-shell-app-title {
-    font-weight: 560;
+    font-weight: 500;
     letter-spacing: -0.01em;
+    color: #292524;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .dot-shell-title-menu-wrap {
+  .dot-shell-root.dark .dot-shell-app-title {
+    color: #e7e5e4;
+  }
+
+  .dot-shell-title-menu-wrap,
+  .dot-shell-freshness-wrap {
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -1664,59 +1896,111 @@
     max-width: 55vw;
     min-width: 0;
     margin: 0 -0.375rem;
-    padding: 0.2rem 0.42rem;
+    padding: 0.2rem 0.45rem;
     border: none;
-    border-radius: 0.375rem;
+    border-radius: 0.5rem;
     background: transparent;
     color: inherit;
     font: inherit;
     cursor: pointer;
-    transition: background 0.12s ease, color 0.12s ease;
+    transition: background-color 140ms var(--dot-ease-out);
   }
 
   .dot-shell-title-btn:hover,
   .dot-shell-title-btn[aria-expanded='true'] {
-    background: hsl(var(--accent, 60 4.8% 95.9%));
+    background: #f5f4f2;
   }
 
   .dot-shell-root.dark .dot-shell-title-btn:hover,
   .dot-shell-root.dark .dot-shell-title-btn[aria-expanded='true'] {
-    background: rgba(255, 255, 255, 0.08);
+    background: #292524;
   }
 
   .dot-shell-title-btn:focus-visible {
     outline: none;
-    box-shadow: 0 0 0 2px hsl(var(--foreground, 24 10% 10%) / 0.2);
+    box-shadow: 0 0 0 2px rgba(232, 150, 10, 0.35);
   }
 
   .dot-shell-title-caret {
     flex-shrink: 0;
     font-size: 0.7rem;
     line-height: 1;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    opacity: 0.65;
+    color: #a8a29e;
+  }
+
+  .dot-shell-root.dark .dot-shell-title-caret {
+    color: #78716c;
+  }
+
+  /* ── Shared Dot-Prod Popover Family (Title Menu & Freshness Popover) ── */
+  @keyframes dot-popover-in {
+    from {
+      opacity: 0;
+      transform: translateY(-3px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes dot-modal-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .dot-shell-title-menu,
+  .dot-shell-freshness-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 60;
+    width: 15rem;
+    border-radius: 0.75rem;
+    border: 1px solid #e7e5e4;
+    background: #ffffff;
+    box-shadow: 0 4px 20px rgba(28, 25, 23, 0.08);
+    overflow: hidden;
+    animation: dot-popover-in 140ms var(--dot-ease-out);
+    transform-origin: top left;
   }
 
   .dot-shell-title-menu {
-    position: absolute;
-    top: calc(100% + 4px);
     left: -0.375rem;
-    z-index: 60;
-    min-width: 13.75rem;
-    padding: 0.3rem;
-    border-radius: 0.5rem;
-    border: 1px solid hsl(var(--border, 20 5.9% 90%));
-    background: hsl(var(--popover, 0 0% 100%));
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+    padding: 0.375rem;
     display: flex;
     flex-direction: column;
     gap: 1px;
   }
 
-  .dot-shell-root.dark .dot-shell-title-menu {
-    border-color: rgba(255, 255, 255, 0.12);
-    background: #1a1816;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  .dot-shell-root.dark .dot-shell-title-menu,
+  .dot-shell-root.dark .dot-shell-freshness-menu {
+    border-color: #292524;
+    background: #1c1917;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  }
+
+  .dot-shell-freshness-actions {
+    padding: 0.375rem;
+  }
+
+  .dot-shell-freshness-footer {
+    border-top: 1px solid #e7e5e4;
+    padding: 0.5rem 0.875rem;
+    font-size: 0.6875rem;
+    line-height: 1.5;
+    color: #78716c;
+  }
+
+  .dot-shell-root.dark .dot-shell-freshness-footer {
+    border-top-color: #292524;
+    color: #a8a29e;
   }
 
   .dot-shell-title-menu-item {
@@ -1725,33 +2009,40 @@
     justify-content: space-between;
     gap: 0.75rem;
     width: 100%;
-    padding: 0.4rem 0.55rem;
+    padding: 0.42rem 0.55rem;
     border: none;
-    border-radius: 0.375rem;
+    border-radius: 0.5rem;
     background: transparent;
-    color: hsl(var(--foreground, 24 10% 10%) / 0.85);
-    font-size: 0.78rem;
+    color: #57534e;
+    font-size: 0.75rem;
     font-weight: 500;
     text-align: left;
     cursor: pointer;
-    transition: background 0.12s ease, color 0.12s ease;
+    transition:
+      background-color 140ms var(--dot-ease-out),
+      color 140ms var(--dot-ease-out);
   }
 
-  .dot-shell-title-menu-item:hover,
+  .dot-shell-title-menu-item:hover:not(:disabled),
   .dot-shell-title-menu-item:focus-visible {
     outline: none;
-    background: hsl(var(--accent, 60 4.8% 95.9%));
-    color: hsl(var(--foreground, 24 10% 10%));
+    background: #f5f4f2;
+    color: #1c1917;
+  }
+
+  .dot-shell-title-menu-item:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 
   .dot-shell-root.dark .dot-shell-title-menu-item {
-    color: rgba(250, 250, 249, 0.82);
+    color: #d6d3d1;
   }
 
-  .dot-shell-root.dark .dot-shell-title-menu-item:hover,
+  .dot-shell-root.dark .dot-shell-title-menu-item:hover:not(:disabled),
   .dot-shell-root.dark .dot-shell-title-menu-item:focus-visible {
-    background: rgba(255, 255, 255, 0.08);
-    color: #fafaf9;
+    background: #292524;
+    color: #ffffff;
   }
 
   .dot-shell-title-menu-label {
@@ -1762,14 +2053,140 @@
   .dot-shell-title-menu-ext {
     flex-shrink: 0;
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.69rem;
+    font-size: 0.65rem;
     font-weight: 400;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    opacity: 0.78;
+    color: #a8a29e;
   }
 
   .dot-shell-root.dark .dot-shell-title-menu-ext {
+    color: #78716c;
+  }
+
+  /* ── Freshness Pill (matches Dot prod AppPage.vue) ── */
+  .dot-shell-freshness-btn,
+  .dot-shell-meta-pill {
+    margin-left: 0.25rem;
+    padding: 0.18rem 0.55rem;
+    border: none;
+    border-radius: 9999px;
+    background: transparent;
     color: #a8a29e;
+    font-size: 0.6875rem;
+    font-weight: 400;
+    line-height: 1.4;
+    white-space: nowrap;
+    transition:
+      background-color 140ms var(--dot-ease-out),
+      color 140ms var(--dot-ease-out);
+  }
+
+  .dot-shell-freshness-btn {
+    cursor: pointer;
+  }
+
+  .dot-shell-freshness-btn:hover,
+  .dot-shell-freshness-btn[aria-expanded='true'] {
+    background: #f5f4f2;
+    color: #57534e;
+  }
+
+  .dot-shell-root.dark .dot-shell-freshness-btn,
+  .dot-shell-root.dark .dot-shell-meta-pill {
+    color: #78716c;
+  }
+
+  .dot-shell-root.dark .dot-shell-freshness-btn:hover,
+  .dot-shell-root.dark .dot-shell-freshness-btn[aria-expanded='true'] {
+    background: #292524;
+    color: #d6d3d1;
+  }
+
+  .dot-shell-reloaded-label {
+    font-size: 0.6875rem;
+    color: #059669;
+    white-space: nowrap;
+    margin-left: 0.15rem;
+  }
+
+  .dot-shell-root.dark .dot-shell-reloaded-label {
+    color: #34d399;
+  }
+
+  /* ── Dot-Prod Pill Toolbar Buttons (.toolbar-btn) ── */
+  .dot-shell-toolbar-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 2rem;
+    padding: 0 0.75rem;
+    border: none;
+    border-radius: 9999px;
+    background: transparent;
+    color: #78716c;
+    font-size: 0.875rem;
+    font-weight: 400;
+    text-decoration: none;
+    cursor: pointer;
+    white-space: nowrap;
+    transition:
+      background-color 140ms var(--dot-ease-out),
+      color 140ms var(--dot-ease-out),
+      transform 120ms var(--dot-ease-out);
+  }
+
+  .dot-shell-toolbar-btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .dot-shell-toolbar-btn:hover:not(:disabled) {
+    background: #f5f4f2;
+    color: #292524;
+  }
+
+  .dot-shell-toolbar-btn:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px rgba(232, 150, 10, 0.35);
+  }
+
+  .dot-shell-root.dark .dot-shell-toolbar-btn {
+    color: #a8a29e;
+  }
+
+  .dot-shell-root.dark .dot-shell-toolbar-btn:hover:not(:disabled) {
+    background: #292524;
+    color: #e7e5e4;
+  }
+
+  .dot-shell-toolbar-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .dot-shell-toolbar-btn--strong {
+    color: #292524;
+    font-weight: 500;
+  }
+
+  .dot-shell-root.dark .dot-shell-toolbar-btn--strong {
+    color: #e7e5e4;
+  }
+
+  .dot-shell-viewer-label {
+    max-width: 11rem;
+    padding-right: 0.35rem;
+    font-size: 0.75rem;
+    color: #a8a29e;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dot-shell-progress-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 2px;
   }
 
   /* ── Quiet Read-Only Source / Compiled SQL Modal ── */
@@ -1781,13 +2198,14 @@
     align-items: center;
     justify-content: center;
     padding: 1.5rem;
-    background: rgba(12, 10, 9, 0.38);
+    background: rgba(12, 10, 9, 0.42);
     backdrop-filter: blur(2px);
     font-family: Inter, system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
 
   .dot-source-modal-backdrop.dark {
-    background: rgba(0, 0, 0, 0.62);
+    background: rgba(0, 0, 0, 0.65);
   }
 
   .dot-source-modal-panel {
@@ -1796,20 +2214,21 @@
     max-height: 82vh;
     display: flex;
     flex-direction: column;
-    border-radius: 0.625rem;
-    border: 1px solid hsl(var(--border, 20 5.9% 90%));
-    background: hsl(var(--background, 0 0% 100%));
-    color: hsl(var(--foreground, 24 10% 10%));
-    box-shadow: 0 20px 56px rgba(0, 0, 0, 0.16);
+    border-radius: 1rem;
+    border: 1px solid #e7e5e4;
+    background: #ffffff;
+    color: #1c1917;
+    box-shadow: 0 24px 64px rgba(28, 25, 23, 0.16);
     overflow: hidden;
     outline: none;
+    animation: dot-modal-in 160ms cubic-bezier(0.23, 1, 0.32, 1);
   }
 
   .dot-source-modal-backdrop.dark .dot-source-modal-panel {
-    border-color: rgba(255, 255, 255, 0.12);
-    background: #171513;
+    border-color: #292524;
+    background: #1c1917;
     color: #fafaf9;
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.58);
   }
 
   .dot-source-modal-header {
@@ -1817,13 +2236,13 @@
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    padding: 0.75rem 1.1rem;
-    border-bottom: 1px solid hsl(var(--border, 20 5.9% 90%));
+    padding: 0.85rem 1.25rem;
+    border-bottom: 1px solid #e7e5e4;
     flex-shrink: 0;
   }
 
   .dot-source-modal-backdrop.dark .dot-source-modal-header {
-    border-bottom-color: rgba(255, 255, 255, 0.08);
+    border-bottom-color: #292524;
   }
 
   .dot-source-modal-heading {
@@ -1834,8 +2253,8 @@
   }
 
   .dot-source-modal-title {
-    font-size: 0.875rem;
-    font-weight: 560;
+    font-size: 0.9rem;
+    font-weight: 600;
     letter-spacing: -0.01em;
     white-space: nowrap;
   }
@@ -1843,7 +2262,7 @@
   .dot-source-modal-subtitle {
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 0.72rem;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    color: #78716c;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1863,21 +2282,23 @@
   .dot-source-modal-btn {
     display: inline-flex;
     align-items: center;
-    height: 1.75rem;
-    padding: 0 0.55rem;
+    height: 1.85rem;
+    padding: 0 0.7rem;
     border: none;
-    border-radius: 0.375rem;
+    border-radius: 9999px;
     background: transparent;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    font-size: 0.78rem;
+    color: #78716c;
+    font-size: 0.8rem;
     font-weight: 500;
     cursor: pointer;
-    transition: background 0.12s ease, color 0.12s ease;
+    transition:
+      background-color 140ms cubic-bezier(0.23, 1, 0.32, 1),
+      color 140ms cubic-bezier(0.23, 1, 0.32, 1);
   }
 
   .dot-source-modal-btn:hover:not(:disabled) {
-    background: hsl(var(--accent, 60 4.8% 95.9%));
-    color: hsl(var(--foreground, 24 10% 10%));
+    background: #f5f4f2;
+    color: #1c1917;
   }
 
   .dot-source-modal-backdrop.dark .dot-source-modal-btn {
@@ -1885,7 +2306,7 @@
   }
 
   .dot-source-modal-backdrop.dark .dot-source-modal-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.08);
+    background: #292524;
     color: #fafaf9;
   }
 
@@ -1898,16 +2319,21 @@
     flex: 1;
     overflow: auto;
     min-height: 0;
+    background: #faf9f7;
+  }
+
+  .dot-source-modal-backdrop.dark .dot-source-modal-body {
+    background: #141210;
   }
 
   .dot-source-modal-pre {
     margin: 0;
-    padding: 1rem 1.15rem;
+    padding: 1.1rem 1.25rem;
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 0.76rem;
-    line-height: 1.6;
+    line-height: 1.65;
     white-space: pre;
-    color: hsl(var(--foreground, 24 10% 10%));
+    color: #292524;
   }
 
   .dot-source-modal-backdrop.dark .dot-source-modal-pre {
@@ -1916,9 +2342,9 @@
 
   .dot-source-modal-status {
     margin: 0;
-    padding: 1.25rem 1.15rem;
+    padding: 1.25rem;
     font-size: 0.8125rem;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    color: #78716c;
   }
 
   .dot-source-modal-backdrop.dark .dot-source-modal-status {
@@ -1933,92 +2359,52 @@
     color: #fca5a5;
   }
 
-  .dot-shell-meta-label {
-    font-size: 0.74rem;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    opacity: 0.78;
-    white-space: nowrap;
-    margin-left: 0.25rem;
-  }
-
-  .dot-shell-reloaded-label {
-    font-size: 0.72rem;
-    color: #059669;
-    white-space: nowrap;
-  }
-
-  .dot-shell-root.dark .dot-shell-reloaded-label {
-    color: #34d399;
-  }
-
-  .dot-shell-text-btn {
-    display: inline-flex;
-    align-items: center;
-    height: 1.85rem;
-    padding: 0 0.55rem;
-    border: none;
-    border-radius: 0.375rem;
-    background: transparent;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    font-size: 0.8rem;
-    font-weight: 500;
-    text-decoration: none;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: background 0.12s ease, color 0.12s ease;
-  }
-
-  .dot-shell-text-btn:hover:not(:disabled) {
-    background: hsl(var(--accent, 60 4.8% 95.9%));
-    color: hsl(var(--foreground, 24 10% 10%));
-  }
-
-  .dot-shell-root.dark .dot-shell-text-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.08);
-    color: #fafaf9;
-  }
-
-  .dot-shell-text-btn:disabled {
-    opacity: 0.42;
-    cursor: not-allowed;
-  }
-
-  .dot-shell-text-btn--strong {
-    color: hsl(var(--foreground, 24 10% 10%));
-  }
-
-  .dot-shell-root.dark .dot-shell-text-btn--strong {
-    color: #fafaf9;
-  }
-
-  .dot-shell-viewer-label {
-    max-width: 11rem;
-    font-size: 0.74rem;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .dot-shell-progress-bar {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 2px;
-  }
-
-  /* ── Canvas ── */
+  /* ── Canvas & Dot-Prod Scrollbars ── */
   .dot-shell-canvas {
     flex: 1;
     overflow-y: auto;
     min-width: 0;
   }
 
+  .dot-shell-nav::-webkit-scrollbar,
+  .dot-shell-canvas::-webkit-scrollbar,
+  .dot-source-modal-body::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .dot-shell-nav::-webkit-scrollbar-track,
+  .dot-shell-canvas::-webkit-scrollbar-track,
+  .dot-source-modal-body::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .dot-shell-nav::-webkit-scrollbar-thumb,
+  .dot-shell-canvas::-webkit-scrollbar-thumb,
+  .dot-source-modal-body::-webkit-scrollbar-thumb {
+    background: rgba(115, 112, 112, 0.2);
+    border-radius: 6px;
+  }
+
+  .dot-shell-nav::-webkit-scrollbar-thumb:hover,
+  .dot-shell-canvas::-webkit-scrollbar-thumb:hover,
+  .dot-source-modal-body::-webkit-scrollbar-thumb:hover {
+    background: rgba(115, 112, 112, 0.4);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .dot-shell-title-menu,
+    .dot-shell-freshness-menu,
+    .dot-source-modal-panel {
+      animation: none;
+    }
+  }
+
   .dot-shell-canvas-inner {
     width: 100%;
     max-width: 1280px;
     margin: 0 auto;
+    padding: 0.25rem 0.5rem 0;
   }
 
   /* ── Empty / Error Starter States ── */
@@ -2037,14 +2423,14 @@
     flex-direction: column;
     gap: 1rem;
     padding: 1.5rem;
-    border-radius: 0.5rem;
-    border: 1px solid hsl(var(--border, 20 5.9% 90%));
-    background: hsl(var(--card, 0 0% 100%));
+    border-radius: 0.75rem;
+    border: 1px solid #e7e5e4;
+    background: #ffffff;
   }
 
   .dot-shell-root.dark .dot-shell-starter-card {
-    border-color: rgba(255, 255, 255, 0.1);
-    background: #171513;
+    border-color: #292524;
+    background: #1c1917;
   }
 
   .dot-shell-starter-head {
@@ -2063,15 +2449,15 @@
     margin: 0;
     font-size: 0.84rem;
     line-height: 1.5;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    color: #78716c;
   }
 
   .dot-shell-btn {
     align-self: flex-start;
-    height: 1.95rem;
-    padding: 0 0.8rem;
-    border-radius: 0.375rem;
-    border: 1px solid hsl(var(--border, 20 5.9% 90%));
+    height: 2rem;
+    padding: 0 0.9rem;
+    border-radius: 9999px;
+    border: 1px solid #e7e5e4;
     background: transparent;
     color: inherit;
     font-size: 0.8rem;
@@ -2080,27 +2466,27 @@
   }
 
   .dot-shell-snippet-block {
-    border-radius: 0.45rem;
-    border: 1px solid hsl(var(--border, 20 5.9% 90%));
+    border-radius: 0.75rem;
+    border: 1px solid #e7e5e4;
     overflow: hidden;
   }
 
   .dot-shell-root.dark .dot-shell-snippet-block {
-    border-color: rgba(255, 255, 255, 0.1);
+    border-color: #292524;
   }
 
   .dot-shell-snippet-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0.35rem 0.65rem;
+    padding: 0.4rem 0.75rem;
     font-size: 0.72rem;
-    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
-    border-bottom: 1px solid hsl(var(--border, 20 5.9% 90%));
+    color: #78716c;
+    border-bottom: 1px solid #e7e5e4;
   }
 
   .dot-shell-root.dark .dot-shell-snippet-header {
-    border-bottom-color: rgba(255, 255, 255, 0.08);
+    border-bottom-color: #292524;
   }
 
   .dot-shell-copy-btn {
@@ -2109,12 +2495,12 @@
     color: inherit;
     font-size: 0.72rem;
     cursor: pointer;
-    padding: 0.1rem 0.3rem;
+    padding: 0.1rem 0.35rem;
   }
 
   .dot-shell-snippet-code {
     margin: 0;
-    padding: 0.65rem 0.75rem;
+    padding: 0.7rem 0.85rem;
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 0.74rem;
     line-height: 1.5;
@@ -2123,7 +2509,8 @@
 
   @media (max-width: 640px) {
     .dot-shell-hide-mobile,
-    .dot-shell-meta-label,
+    .dot-shell-meta-pill,
+    .dot-shell-freshness-wrap,
     .dot-shell-viewer-label {
       display: none;
     }
@@ -2133,6 +2520,7 @@
     .dot-shell-sidebar,
     .dot-shell-topbar,
     .dot-shell-title-menu,
+    .dot-shell-freshness-menu,
     .dot-source-modal-backdrop,
     .dot-toast-stack {
       display: none !important;

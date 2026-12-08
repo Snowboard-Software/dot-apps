@@ -247,6 +247,10 @@ describe('Quiet App Title Menu & Read-Only Source/SQL Modal', () => {
     expect(titleBtn.text()).toContain('▾')
     expect(wrapper.find('[data-test="app-title-menu"]').exists()).toBe(false)
 
+    // Hovering then immediately clicking keeps the menu open (no hover+click toggle-shut race)
+    await wrapper.find('.dot-shell-title-menu-wrap').trigger('mouseenter')
+    await nextTick()
+    expect(wrapper.find('[data-test="app-title-menu"]').exists()).toBe(true)
     await titleBtn.trigger('click')
     await flushPromises()
     await nextTick()
@@ -329,8 +333,10 @@ describe('Quiet App Title Menu & Read-Only Source/SQL Modal', () => {
     await nextTick()
     expect(wrapper.find('[data-test="source-code-modal"]').exists()).toBe(false)
 
-    // Clicking Refresh invalidates per-app source cache so next open refetches
-    await wrapper.find('button[aria-label="Refresh data"]').trigger('click')
+    // Clicking Refresh now inside the freshness popover invalidates per-app source cache
+    await wrapper.find('[data-test="app-data-age-btn"]').trigger('click')
+    await nextTick()
+    await wrapper.find('[data-test="app-refresh-now-btn"]').trigger('click')
     await nextTick()
     await titleBtn.trigger('click')
     await flushPromises()
