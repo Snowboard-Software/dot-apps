@@ -3,15 +3,15 @@
 # -----------------------------------------------------------------------------
 # Stage 1: Build the standalone SPA / native BI components bundle
 # -----------------------------------------------------------------------------
-FROM node:20-slim AS ui-builder
+FROM oven/bun:1-slim AS ui-builder
 
 WORKDIR /src/packages/components
 
-COPY packages/components/package*.json ./
-RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+COPY packages/components/package.json packages/components/bun.lock ./
+RUN bun install --frozen-lockfile
 
 COPY packages/components/ ./
-RUN npm run build && npm run build:static && \
+RUN bun run build && \
     mkdir -p /ui-dist && \
     if [ -d dist ]; then \
       cp -a dist/. /ui-dist/; \
