@@ -169,7 +169,7 @@ def _print_server_banner(
         meta += " · Hot reload: on"
     typer.echo(f"  {_c('Runtime:', dim=True)}   {meta}")
     if dev_mode:
-        typer.echo(f"  {_c('Shortcuts:', dim=True)} R rerun · C clear cache · ⌘K palette · I inspector · ? help")
+        typer.echo(f"  {_c('Shortcuts:', dim=True)} R refresh · [ sidebar")
     if extra_note:
         typer.echo(f"  {_c('Note:', fg='yellow')}      {extra_note}")
     typer.echo("")
