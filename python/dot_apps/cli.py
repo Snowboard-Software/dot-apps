@@ -208,17 +208,23 @@ def cmd_hello(
     import uvicorn
 
     from dot_apps.auth import AuthConfig
-    from dot_apps.connectors.malloy_executor import _locate_malloy_engine_script
+    from dot_apps.connectors.malloy_executor import is_malloy_engine_available
     from dot_apps.runtime import AppRuntimeEngine
     from dot_apps.server import create_app
 
     chosen_port = _pick_available_port(host, port)
-    malloy_ready = bool(shutil.which("node") and _locate_malloy_engine_script())
-    landing_path = "" if malloy_ready else "/app/02_sql_duckdb_analytics"
+    malloy_ready = is_malloy_engine_available()
+    has_malloy_lock_fallback = (examples_dir / "01_malloy_revenue.app.lock").is_file()
+    landing_path = "" if (malloy_ready or has_malloy_lock_fallback) else "/app/02_sql_duckdb_analytics"
     extra_note = (
         None
         if malloy_ready
-        else "Node/malloy-engine not detected — opening DuckDB SQL Explorer first (install Node 20+ for Malloy)."
+        else (
+            "Node/malloy-engine not detected — running Malloy showcase via verified SQL lockfile fallback "
+            "(install Node 20+ for live Malloy compilation)."
+            if has_malloy_lock_fallback
+            else "Node/malloy-engine not detected — opening DuckDB SQL Explorer first (install Node 20+ for Malloy)."
+        )
     )
 
     with tempfile.TemporaryDirectory(prefix="dot-apps-hello-") as tmp_cache:
@@ -613,23 +619,54 @@ def _validate_cli_filters(doc: Any, param_values: dict[str, Any]) -> list[str]:
 
 @cli.command("export")
 def cmd_export(
-    app_file: Path = typer.Argument(..., help="Path to a .app file"),
-    output: Path = typer.Option(Path("export.pdf"), "--output", "-o", help="Output .html, .pdf, or .json path"),
+    app_file: Path = typer.Argument(..., help="Path to a .app file or workspace directory"),
+    output: Path | None = typer.Option(
+        None,
+        "--output",
+        "-o",
+        help="Output .html, .pdf, or .json path (or output directory for workspace export)",
+    ),
     fmt: str = typer.Option("auto", "--format", help="Output format: auto | html | json | pdf"),
     connections: Path | None = typer.Option(None, "--connections", "-c", help="Path to connections.yaml"),
     filters: list[str] = typer.Option([], "--filter", "-f", help="Filter override as key=value"),
     allow_partial: bool = typer.Option(False, "--allow-partial", help="Still succeed when one or more queries fail"),
+    title: str | None = typer.Option(None, "--title", help="Optional gallery title for workspace static export"),
 ) -> None:
-    """Export an app snapshot as a self-contained static HTML report, JSON data, or headless PDF."""
+    """Export a single app snapshot (HTML/JSON/PDF) or a full workspace directory as a static gallery site."""
+    if app_file.is_dir():
+        chosen_fmt = fmt.strip().lower()
+        if chosen_fmt not in {"auto", "html"}:
+            raise typer.BadParameter("Workspace directory export only supports --format auto or html")
+        if filters:
+            raise typer.BadParameter("--filter is only supported for single-app exports, not workspace exports")
+
+        from dot_apps.export import export_workspace
+
+        target_out = output if output is not None else Path("site")
+        try:
+            index_path, bundle = export_workspace(
+                app_file,
+                target_out,
+                connections_path=connections,
+                title=title,
+                allow_partial=allow_partial,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            typer.echo(f"ERROR: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+        typer.echo(f"Exported static gallery site ({len(bundle['apps'])} app(s)) -> {index_path}")
+        return
+
     if not app_file.is_file() or app_file.suffix != ".app":
         typer.echo(f"ERROR: App file not found or not a .app file: {app_file}", err=True)
         raise typer.Exit(code=1)
 
+    resolved_output = output if output is not None else Path("export.pdf")
     chosen_fmt = fmt.strip().lower()
     if chosen_fmt not in {"auto", "html", "json", "pdf"}:
         raise typer.BadParameter("format must be one of: auto, html, json, pdf")
     if chosen_fmt == "auto":
-        ext = output.suffix.lower()
+        ext = resolved_output.suffix.lower()
         if ext in {".html", ".htm"}:
             chosen_fmt = "html"
         elif ext == ".json":
@@ -705,7 +742,7 @@ def cmd_export(
                     typer.echo(f"ERROR [{name}]: {datasets[name].get('error') or 'Query failed'}", err=True)
                 raise typer.Exit(code=1)
 
-            output.parent.mkdir(parents=True, exist_ok=True)
+            resolved_output.parent.mkdir(parents=True, exist_ok=True)
             if chosen_fmt == "json":
                 json_payload: dict[str, Any] = {
                     "id": app_id,
@@ -716,7 +753,7 @@ def cmd_export(
                 }
                 if loaded.parse_errors:
                     json_payload["parse_errors"] = [e.model_dump(mode="json") for e in loaded.parse_errors]
-                output.write_text(
+                resolved_output.write_text(
                     json.dumps(
                         json_payload,
                         indent=2,
@@ -724,7 +761,7 @@ def cmd_export(
                     ),
                     encoding="utf-8",
                 )
-                typer.echo(f"Exported JSON snapshot -> {output}")
+                typer.echo(f"Exported JSON snapshot -> {resolved_output}")
                 return
 
             if chosen_fmt == "html":
@@ -734,9 +771,10 @@ def cmd_export(
                     artifacts=artifacts,
                     param_values=param_values,
                     workspace_root=engine.workspace_root,
+                    registry=engine._get_registry(),
                 )
-                output.write_text(html_doc, encoding="utf-8")
-                typer.echo(f"Exported standalone HTML report -> {output}")
+                resolved_output.write_text(html_doc, encoding="utf-8")
+                typer.echo(f"Exported standalone HTML report -> {resolved_output}")
                 return
 
             # PDF export via Playwright if installed
@@ -777,9 +815,9 @@ def cmd_export(
                     page = browser.new_page(viewport={"width": 1280, "height": 900})
                     page.goto(url, wait_until="networkidle", timeout=30000)
                     page.wait_for_timeout(1000)
-                    page.pdf(path=str(output), format="A4", print_background=True)
+                    page.pdf(path=str(resolved_output), format="A4", print_background=True)
                     browser.close()
-                typer.echo(f"Exported PDF -> {output}")
+                typer.echo(f"Exported PDF -> {resolved_output}")
             finally:
                 server.should_exit = True
         finally:

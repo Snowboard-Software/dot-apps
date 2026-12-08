@@ -27,10 +27,16 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from dot_apps import __version__
 from dot_apps.auth import AuthConfig, install_oidc_routes, resolve_viewer, viewer_owner_key
 from dot_apps.connectors import close_sql_pools
+from dot_apps.lock import lock_path_for
 from dot_apps.parser.app_viewer_scope import ViewerScopeError
 from dot_apps.parser.json_utils import to_jsonable
 from dot_apps.python_runner import shutdown_python_pool
-from dot_apps.runtime import AppRuntimeEngine
+from dot_apps.runtime import (
+    DEFAULTS_FILENAME,
+    AppRuntimeEngine,
+    format_compiled_sql,
+    serialize_app_entry,
+)
 from dot_apps.runtime import uploads as _uploads_mod
 from dot_apps.runtime.engine import resolve_confined_asset_root
 from dot_apps.runtime.uploads import MAX_UPLOAD_BYTES
@@ -376,30 +382,7 @@ def create_app(
     async def api_list_apps(request: Request) -> dict[str, Any]:
         _viewer(request)
         entries = await asyncio.to_thread(engine.list_apps)
-        return {
-            "apps": [
-                {
-                    "id": e.app_id,
-                    "title": e.title,
-                    "folder": e.folder,
-                    "rel_path": e.rel_path,
-                    "owner": e.owner,
-                    "refresh": e.refresh,
-                    "has_lock": e.has_lock,
-                    "mtime": e.mtime,
-                    "error_count": len(e.parse_errors),
-                    "description": e.description,
-                    "category": e.category,
-                    "theme_color": e.theme_color,
-                    "query_kinds": list(e.query_kinds),
-                    "has_plotly": e.has_plotly,
-                    "has_markdown": e.has_markdown,
-                    "query_count": e.query_count,
-                    "chart_count": e.chart_count,
-                }
-                for e in entries
-            ]
-        }
+        return {"apps": [serialize_app_entry(e) for e in entries]}
 
     @app.get("/api/apps/{app_id:path}/shell")
     async def api_app_shell(app_id: str, request: Request) -> dict[str, Any]:
@@ -422,6 +405,31 @@ def create_app(
         if engine.dev_mode:
             payload["source_lines"] = loaded.source.splitlines()
         return payload
+
+    @app.get("/api/apps/{app_id:path}/source")
+    async def api_app_source(app_id: str, request: Request) -> dict[str, Any]:
+        viewer = _viewer(request)
+        try:
+            loaded = await asyncio.to_thread(engine.load_app, app_id, viewer=viewer)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ViewerScopeError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+        lock_path = lock_path_for(loaded.entry.path)
+        lock_filename = lock_path.name if lock_path.is_file() else None
+        compiled_sql = await asyncio.to_thread(
+            format_compiled_sql,
+            loaded,
+            registry=engine._get_registry(),
+        )
+        return {
+            "app_id": loaded.entry.app_id,
+            "filename": loaded.entry.path.name,
+            "source": loaded.source,
+            "lock_filename": lock_filename,
+            "compiled_sql": compiled_sql,
+        }
 
     @app.post("/api/apps/{app_id:path}/runtime/stream")
     async def api_app_runtime_stream(app_id: str, body: RuntimeRequest, request: Request) -> StreamingResponse:
@@ -752,6 +760,15 @@ async def _watch_workspace(engine: AppRuntimeEngine, hub: _ReloadHub) -> None:
         conn_parent = engine.connections_path.resolve().parent
         if not conn_parent.is_relative_to(engine.base_dir):
             watch_paths.append(conn_parent)
+    if engine.workspace_root != engine.base_dir and not engine.workspace_root.is_relative_to(engine.base_dir):
+        cur = engine.base_dir.parent
+        while cur.is_relative_to(engine.workspace_root):
+            cand = cur / DEFAULTS_FILENAME
+            if cand.is_file() and cand not in watch_paths:
+                watch_paths.append(cand)
+            if cur == engine.workspace_root or cur.parent == cur:
+                break
+            cur = cur.parent
     async for changes in awatch(*watch_paths):
         relevant = []
         for _change, raw_path in changes:

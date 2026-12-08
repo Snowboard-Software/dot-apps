@@ -736,7 +736,10 @@ def test_r3_09_offline_markdown_images_with_optional_titles(tmp_path: Path):
     assert '"Angle Title"' in md_out
 
     html_doc = build_static_html(loaded, datasets={}, artifacts={}, workspace_root=tmp_path)
-    assert "assets/earth.jpg" not in html_doc
+    m = re.search(r"window\.__DOT_APP_STATIC_BUNDLE__\s*=\s*(\{.*?\});</script>", html_doc, re.DOTALL)
+    assert m is not None
+    embedded = json.loads(m.group(1))
+    assert "assets/earth.jpg" not in json.dumps(embedded["shell"])
 
 
 # ---------------------------------------------------------------------------

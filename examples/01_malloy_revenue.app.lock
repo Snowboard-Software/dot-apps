@@ -1,0 +1,159 @@
+# Generated lockfile for zero-LLM deterministic execution
+queries:
+- name: headline
+  kind: malloy_fallback
+  connector_type: duckdb
+  connection: warehouse
+  dialect: duckdb
+  lead_table: orders
+  params:
+  - name: region
+    type: multi_select
+    column: region
+  - name: segment
+    type: select
+    column: segment
+  - name: period
+    type: date_range
+    column: order_date
+  compiled: |-
+    SELECT
+      SUM(revenue) AS total_revenue,
+      SUM(target_revenue) AS total_target,
+      (SUM(revenue) - SUM(cost)) / NULLIF(SUM(revenue), 0) AS gross_margin,
+      CAST(SUM(won_deals) AS DOUBLE) / NULLIF(SUM(deals), 0) AS win_rate,
+      SUM(revenue) / NULLIF(SUM(won_deals), 0) AS avg_deal_size
+    FROM orders
+    WHERE ($region IS NULL OR region IN ($region))
+      AND ($segment IS NULL OR segment = $segment)
+      AND ($period IS NULL OR order_date >= $period)
+      AND ($period_end IS NULL OR order_date < $period_end)
+  digest: 3c425363c93d02f4
+  source: malloy-fallback
+- name: monthly_revenue
+  kind: malloy_fallback
+  connector_type: duckdb
+  connection: warehouse
+  dialect: duckdb
+  lead_table: orders
+  params:
+  - name: region
+    type: multi_select
+    column: region
+  - name: segment
+    type: select
+    column: segment
+  - name: period
+    type: date_range
+    column: order_date
+  compiled: |-
+    SELECT
+      CAST(DATE_TRUNC('month', order_date) AS DATE) AS order_month,
+      SUM(revenue) AS revenue,
+      SUM(target_revenue) AS target,
+      (SUM(revenue) - SUM(cost)) / NULLIF(SUM(revenue), 0) AS gross_margin,
+      CAST(SUM(won_deals) AS DOUBLE) / NULLIF(SUM(deals), 0) AS win_rate,
+      SUM(revenue) / NULLIF(SUM(won_deals), 0) AS avg_deal_size
+    FROM orders
+    WHERE ($region IS NULL OR region IN ($region))
+      AND ($segment IS NULL OR segment = $segment)
+      AND ($period IS NULL OR order_date >= $period)
+      AND ($period_end IS NULL OR order_date < $period_end)
+    GROUP BY 1
+    ORDER BY order_month ASC
+  digest: bfa9716eca5040fc
+  source: malloy-fallback
+- name: monthly_by_product
+  kind: malloy_fallback
+  connector_type: duckdb
+  connection: warehouse
+  dialect: duckdb
+  lead_table: orders
+  params:
+  - name: region
+    type: multi_select
+    column: region
+  - name: segment
+    type: select
+    column: segment
+  - name: period
+    type: date_range
+    column: order_date
+  compiled: |-
+    SELECT
+      CAST(DATE_TRUNC('month', order_date) AS DATE) AS order_month,
+      product,
+      SUM(revenue) AS revenue
+    FROM orders
+    WHERE ($region IS NULL OR region IN ($region))
+      AND ($segment IS NULL OR segment = $segment)
+      AND ($period IS NULL OR order_date >= $period)
+      AND ($period_end IS NULL OR order_date < $period_end)
+    GROUP BY 1, 2
+    ORDER BY order_month ASC, product ASC
+  digest: f8be674f082ae817
+  source: malloy-fallback
+- name: region_segment_pivot
+  kind: malloy_fallback
+  connector_type: duckdb
+  connection: warehouse
+  dialect: duckdb
+  lead_table: orders
+  params:
+  - name: region
+    type: multi_select
+    column: region
+  - name: segment
+    type: select
+    column: segment
+  - name: period
+    type: date_range
+    column: order_date
+  compiled: |-
+    SELECT
+      region,
+      segment,
+      product,
+      SUM(revenue) AS actual,
+      SUM(target_revenue) AS target,
+      SUM(revenue - cost) AS profit
+    FROM orders
+    WHERE ($region IS NULL OR region IN ($region))
+      AND ($segment IS NULL OR segment = $segment)
+      AND ($period IS NULL OR order_date >= $period)
+      AND ($period_end IS NULL OR order_date < $period_end)
+    GROUP BY 1, 2, 3
+    ORDER BY actual DESC
+  digest: 25b5f29227a62b09
+  source: malloy-fallback
+- name: quarterly_pivot
+  kind: malloy_fallback
+  connector_type: duckdb
+  connection: warehouse
+  dialect: duckdb
+  lead_table: orders
+  params:
+  - name: region
+    type: multi_select
+    column: region
+  - name: segment
+    type: select
+    column: segment
+  - name: period
+    type: date_range
+    column: order_date
+  compiled: |-
+    SELECT
+      region,
+      segment,
+      CAST(DATE_TRUNC('month', order_date) AS DATE) AS order_month,
+      SUM(revenue) AS actual
+    FROM orders
+    WHERE ($region IS NULL OR region IN ($region))
+      AND ($segment IS NULL OR segment = $segment)
+      AND ($period IS NULL OR order_date >= $period)
+      AND ($period_end IS NULL OR order_date < $period_end)
+    GROUP BY 1, 2, 3
+    ORDER BY order_month ASC
+  digest: 55efcd0b38c658e4
+  source: malloy-fallback

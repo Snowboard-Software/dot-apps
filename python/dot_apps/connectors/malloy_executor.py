@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import threading
@@ -161,6 +162,27 @@ def _drain_stream(stream: Any, ring: collections.deque[str], *, is_stderr: bool)
             stream.close()
 
 
+class MalloyEngineUnavailableError(RuntimeError):
+    """Raised when Node.js or `malloy-engine` is disabled or unavailable."""
+
+
+def is_malloy_engine_disabled() -> bool:
+    """Return True when `DOT_APPS_DISABLE_MALLOY_ENGINE` disables local/remote Malloy execution."""
+    return (os.environ.get("DOT_APPS_DISABLE_MALLOY_ENGINE") or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def is_malloy_engine_available(engine: MalloyEngineManager | None = None) -> bool:
+    """Return True when Malloy can be compiled/executed via an explicit URL or local Node + malloy-engine."""
+    if is_malloy_engine_disabled():
+        return False
+    explicit = (
+        engine._explicit_url if engine is not None else (os.environ.get("MALLOY_ENGINE_URL") or "").strip().rstrip("/")
+    )
+    if explicit:
+        return True
+    return bool(shutil.which("node") and _locate_malloy_engine_script())
+
+
 class MalloyEngineManager:
     """Manages lifecycle of a local loopback `malloy-engine` process (or external URL) + HTTP pool."""
 
@@ -183,14 +205,23 @@ class MalloyEngineManager:
 
     def ensure_url(self) -> str:
         with self._lock:
+            if is_malloy_engine_disabled():
+                raise MalloyEngineUnavailableError("malloy-engine is disabled via DOT_APPS_DISABLE_MALLOY_ENGINE.")
             if self._explicit_url:
                 return self._explicit_url
             if self._url and self._proc and self._proc.poll() is None:
                 return self._url
 
+            node_bin = shutil.which("node")
+            if not node_bin:
+                raise MalloyEngineUnavailableError(
+                    "Node.js runtime not found in PATH. Install Node 20+ or set MALLOY_ENGINE_URL."
+                )
             script = _locate_malloy_engine_script()
             if script is None:
-                raise RuntimeError("malloy-engine not found. Set MALLOY_ENGINE_URL or install packages/malloy-engine.")
+                raise MalloyEngineUnavailableError(
+                    "malloy-engine not found. Set MALLOY_ENGINE_URL or install packages/malloy-engine."
+                )
             port = _find_free_port()
             env = {
                 **os.environ,
@@ -199,14 +230,19 @@ class MalloyEngineManager:
                 "MALLOY_DUCKDB_ALLOW_LOCAL_FILES": os.environ.get("MALLOY_DUCKDB_ALLOW_LOCAL_FILES", "1"),
             }
             self._stderr_ring.clear()
-            proc = subprocess.Popen(
-                ["node", str(script)],
-                cwd=str(script.parent.parent),
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
+            try:
+                proc = subprocess.Popen(
+                    [node_bin, str(script)],
+                    cwd=str(script.parent.parent),
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+            except FileNotFoundError as exc:
+                raise MalloyEngineUnavailableError(
+                    "Node.js runtime not found in PATH. Install Node 20+ or set MALLOY_ENGINE_URL."
+                ) from exc
             self._proc = proc
             if proc.stdout:
                 threading.Thread(
@@ -719,6 +755,8 @@ def execute_malloy(
 ) -> tuple[list[ColumnDef], list[dict[str, Any]], int, bool, str | None]:
     """Compile or run a Malloy query; returns (columns, rows, row_count, truncated, warehouse_sql)."""
     mgr = engine or _DEFAULT_ENGINE
+    if not is_malloy_engine_available(mgr):
+        mgr.ensure_url()
     files, entry_path, secrets = _collect_malloy_files(
         search_root,
         model_path,

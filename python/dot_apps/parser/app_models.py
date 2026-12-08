@@ -96,6 +96,8 @@ class DotParam(CanonicalParam):
     # are enforced by default unless the author opts in with `editable="true"`.
     enforced: bool = False
     editable: bool = False
+    # True when inherited from a workspace `_defaults.app` file (kept off wire).
+    inherited: bool = Field(default=False, exclude=True)
 
 
 class DotConfig(BaseModel):

@@ -113,6 +113,7 @@ artifacts = ["python/dot_apps/static/**"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "examples/01_malloy_revenue.app" = "dot_apps/_examples/01_malloy_revenue.app"
+"examples/01_malloy_revenue.app.lock" = "dot_apps/_examples/01_malloy_revenue.app.lock"
 "examples/02_sql_duckdb_analytics.app" = "dot_apps/_examples/02_sql_duckdb_analytics.app"
 "examples/03_interactive_python_simulator.app" = "dot_apps/_examples/03_interactive_python_simulator.app"
 "examples/04_locked_dot_cloud.app" = "dot_apps/_examples/04_locked_dot_cloud.app"

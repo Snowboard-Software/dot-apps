@@ -480,21 +480,31 @@ export function useStandaloneRuntime({ baseUrl = () => '', syncUrl = true } = {}
     const staticBundle = getStaticBundle()
     if (staticBundle) {
       const entry = resolveStaticAppEntry(staticBundle, id)
-      const data = entry?.shell || {}
-      const doc = entry?.document || null
+      if (!entry) {
+        const msg = `App "${id}" is not available in this static bundle`
+        shellError.value = msg
+        runtimeError.value = msg
+        loadingShell.value = false
+        streaming.value = false
+        return
+      }
+      const data = entry.shell || {}
+      const doc = entry.document || null
       shell.value = data
       documentAst.value = doc
-      filePath.value = entry?.relPath || `${id}.app`
+      filePath.value = entry.relPath || `${id}.app`
 
       const rawErrors = data?.parse_errors || data?.errors || []
       parseErrors.value = Array.isArray(rawErrors) ? rawErrors : []
 
       const rawLines = data?.source_lines
-      if (Array.isArray(rawLines)) {
+      if (Array.isArray(rawLines) && rawLines.length) {
         sourceLines.value = rawLines
-      } else if (typeof rawLines === 'string') {
+      } else if (typeof rawLines === 'string' && rawLines) {
         sourceLines.value = rawLines.split(/\r?\n/)
-      } else if (typeof data?.source === 'string') {
+      } else if (typeof entry.source === 'string' && entry.source) {
+        sourceLines.value = entry.source.split(/\r?\n/)
+      } else if (typeof data?.source === 'string' && data.source) {
         sourceLines.value = data.source.split(/\r?\n/)
       } else {
         sourceLines.value = []

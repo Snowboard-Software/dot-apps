@@ -59,7 +59,7 @@
     >
       <DashboardRenderer
         v-for="(child, index) in documentAst.body.children || []"
-        :key="child.id || index"
+        :key="`${appId}:${child.id || index}`"
         :node="child"
         :datasets="datasets"
         :artifacts="artifacts"

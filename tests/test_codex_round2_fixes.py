@@ -173,10 +173,13 @@ def test_r2_02_rls_option_queries_fail_closed_when_scope_unapplicable(tmp_path: 
     assert res_null.rows == []
     assert "ERR-RLS-OPTION-SCOPE" in (res_null.error or "")
 
-    # README accurately describes server-enforced viewer-bound filter scope
-    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    assert "query authors must reference" in readme.lower()
-    assert "fail closed" in readme.lower()
+    # Documentation accurately describes server-enforced viewer-bound filter scope
+    docs_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    cfg_doc = REPO_ROOT / "docs" / "configuration.md"
+    if cfg_doc.is_file():
+        docs_text += "\n" + cfg_doc.read_text(encoding="utf-8")
+    assert "query authors must reference" in docs_text.lower()
+    assert "fail closed" in docs_text.lower()
 
 
 # ---------------------------------------------------------------------------

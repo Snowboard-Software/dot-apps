@@ -36,6 +36,7 @@
     "basic-ftp": "^6.2.3",
     "glob": "^14.0.7",
     "minimatch": "^11.0.10",
+    "snowflake-sdk": "^3.3.0",
     "toml": "^5.0.1"
   }
 }

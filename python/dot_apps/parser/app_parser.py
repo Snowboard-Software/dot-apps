@@ -757,7 +757,49 @@ def _migrate_v1_in_memory(source: str) -> str:
     return source
 
 
-def parse_dot_html(source: str, _migrated: bool = False) -> tuple[DotDocument, list[CompilationError]]:
+def _merge_workspace_defaults(config: DotConfig, defaults: DotConfig) -> None:
+    """Merge shared workspace `<theme>`, `auto-cross-filter`, and `<filter>` definitions underneath an app's config.
+
+    - App `<theme>` attributes override `_defaults.app` attributes field-by-field.
+    - `auto_cross_filter` inherits from `_defaults.app` unless overridden by the app's `<meta name="auto-cross-filter">`.
+    - File-level `<filter>` definitions from `_defaults.app` whose `name` is not already
+      declared by the app are prepended and tagged `inherited=True`.
+    """
+    base_theme = defaults.theme
+    app_theme = config.theme
+    config.theme = DotTheme(
+        preset=app_theme.preset if app_theme.preset is not None else base_theme.preset,
+        color=app_theme.color if app_theme.color is not None else base_theme.color,
+        space=app_theme.space if app_theme.space is not None else base_theme.space,
+        style=app_theme.style if app_theme.style is not None else base_theme.style,
+        radius=app_theme.radius if app_theme.radius is not None else base_theme.radius,
+        base=app_theme.base if app_theme.base is not None else base_theme.base,
+        font=app_theme.font if app_theme.font is not None else base_theme.font,
+        card_style=app_theme.card_style if app_theme.card_style is not None else base_theme.card_style,
+        title_size=app_theme.title_size if app_theme.title_size is not None else base_theme.title_size,
+        inherit_org_brand=bool(app_theme.inherit_org_brand or base_theme.inherit_org_brand),
+        ui={**base_theme.ui, **app_theme.ui},
+        viz={**base_theme.viz, **app_theme.viz},
+    )
+    config.auto_cross_filter = defaults.auto_cross_filter
+
+    if defaults.params:
+        merged_params: dict[str, DotParam] = {}
+        for key, pdef in defaults.params.items():
+            if pdef.section is not None:
+                continue
+            if key not in config.params:
+                merged_params[key] = pdef.model_copy(update={"inherited": True})
+        merged_params.update(config.params)
+        config.params = merged_params
+
+
+def parse_dot_html(
+    source: str,
+    _migrated: bool = False,
+    *,
+    defaults: DotDocument | DotConfig | None = None,
+) -> tuple[DotDocument, list[CompilationError]]:
     """Parse a `.app` string into a DotDocument + list of errors."""
     errors: list[CompilationError] = []
     for line_no, msg in find_unclosed_query_lines(source):
@@ -783,11 +825,28 @@ def parse_dot_html(source: str, _migrated: bool = False) -> tuple[DotDocument, l
         description,
         category,
     ) = _extract_meta(soup)
+    present_meta_names = {
+        _tag_attr_str(m, "name").strip().lower() for m in soup.find_all("meta") if _tag_attr_str(m, "name").strip()
+    }
+    defaults_config: DotConfig | None = defaults.config if isinstance(defaults, DotDocument) else defaults
+    if isinstance(defaults, DotDocument):
+        if "connection" not in present_meta_names and defaults.default_connection:
+            default_connection = defaults.default_connection
+        if "model" not in present_meta_names and defaults.default_model:
+            default_model = defaults.default_model
+        if "lead-table" not in present_meta_names and defaults.default_lead_table:
+            default_lead_table = defaults.default_lead_table
+        if "refresh" not in present_meta_names and defaults.refresh:
+            refresh = defaults.refresh
+        if not owner and not owner_meta_tags(soup) and defaults.owner:
+            owner = defaults.owner
 
     config = DotConfig()
     _extract_theme(soup, config, errors)
     _validate_sections(soup, errors)
     _extract_filters(soup, config, errors)
+    if defaults_config is not None:
+        _merge_workspace_defaults(config, defaults_config)
     if auto_cross_filter is not None:
         config.auto_cross_filter = auto_cross_filter
 
@@ -841,7 +900,7 @@ def parse_dot_html(source: str, _migrated: bool = False) -> tuple[DotDocument, l
     if not doc.queries and not _migrated:
         migrated = _migrate_v1_in_memory(source)
         if migrated != source:
-            return parse_dot_html(migrated, _migrated=True)
+            return parse_dot_html(migrated, _migrated=True, defaults=defaults)
     _derive_required_columns(doc)
 
     # Assign every card a unique id so card_ids can't collide downstream.

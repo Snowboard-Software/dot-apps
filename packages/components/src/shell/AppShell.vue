@@ -114,7 +114,51 @@
                 <span class="dot-shell-breadcrumb-folder dot-shell-hide-mobile">{{ activeAppFolder }}</span>
                 <span class="dot-shell-breadcrumb-sep dot-shell-hide-mobile" aria-hidden="true">·</span>
               </template>
-              <span class="dot-shell-app-title">{{ activeAppTitle || 'Dot Apps' }}</span>
+              <div v-if="activeAppId && canOpenTitleMenu" ref="titleMenuWrapRef" class="dot-shell-title-menu-wrap">
+                <button
+                  ref="titleMenuBtnRef"
+                  type="button"
+                  class="dot-shell-title-btn"
+                  data-test="app-title-menu-btn"
+                  aria-haspopup="menu"
+                  :aria-expanded="titleMenuOpen ? 'true' : 'false'"
+                  @click="toggleTitleMenu"
+                >
+                  <span class="dot-shell-app-title">{{ activeAppTitle || 'Dot Apps' }}</span>
+                  <span class="dot-shell-title-caret" aria-hidden="true">▾</span>
+                </button>
+
+                <div
+                  v-if="titleMenuOpen"
+                  class="dot-shell-title-menu"
+                  role="menu"
+                  data-test="app-title-menu"
+                >
+                  <button
+                    v-if="showSourceMenuItem"
+                    type="button"
+                    role="menuitem"
+                    class="dot-shell-title-menu-item"
+                    data-test="title-menu-source"
+                    @click="openSourceModal('source')"
+                  >
+                    <span class="dot-shell-title-menu-label">Source code</span>
+                    <span class="dot-shell-title-menu-ext">.app</span>
+                  </button>
+                  <button
+                    v-if="showSqlMenuItem"
+                    type="button"
+                    role="menuitem"
+                    class="dot-shell-title-menu-item"
+                    data-test="title-menu-sql"
+                    @click="openSourceModal('sql')"
+                  >
+                    <span class="dot-shell-title-menu-label">Compiled SQL</span>
+                    <span class="dot-shell-title-menu-ext">{{ sqlMenuItemExt }}</span>
+                  </button>
+                </div>
+              </div>
+              <span v-else class="dot-shell-app-title">{{ activeAppTitle || 'Dot Apps' }}</span>
             </template>
           </div>
 
@@ -267,6 +311,63 @@
       </main>
     </div>
 
+    <Teleport to="body">
+      <div
+        v-if="sourceModalOpen"
+        class="dot-source-modal-backdrop"
+        :class="{ dark: userStore.isDarkMode }"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="sourceModalHeading"
+        data-test="source-code-modal"
+        @click.self="closeSourceModal"
+        @keydown.esc.stop.prevent="closeSourceModal"
+      >
+        <div ref="sourceModalPanelRef" class="dot-source-modal-panel" tabindex="-1">
+          <div class="dot-source-modal-header">
+            <div class="dot-source-modal-heading">
+              <span class="dot-source-modal-title">{{ sourceModalHeading }}</span>
+              <span v-if="sourceModalSubtitle" class="dot-source-modal-subtitle">{{ sourceModalSubtitle }}</span>
+            </div>
+            <div class="dot-source-modal-actions">
+              <button
+                type="button"
+                class="dot-source-modal-btn"
+                data-test="source-modal-copy"
+                :disabled="sourceModalLoading || !sourceModalContent"
+                @click="copySourceModal"
+              >
+                {{ sourceCopied ? 'Copied' : 'Copy' }}
+              </button>
+              <button
+                type="button"
+                class="dot-source-modal-btn"
+                data-test="source-modal-close"
+                @click="closeSourceModal"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+
+          <div class="dot-source-modal-body">
+            <p v-if="sourceModalLoading" class="dot-source-modal-status">Loading…</p>
+            <p v-else-if="sourceModalError" class="dot-source-modal-status dot-source-modal-status--error" role="alert">
+              {{ sourceModalError }}
+            </p>
+            <pre
+              v-else-if="sourceModalContent"
+              class="dot-source-modal-pre"
+              data-test="source-modal-code"
+            ><code>{{ sourceModalContent }}</code></pre>
+            <p v-else class="dot-source-modal-status">
+              {{ sourceModalMode === 'sql' ? 'No compiled SQL available.' : 'No source code available.' }}
+            </p>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
     <ToastStack />
   </div>
 </template>
@@ -276,9 +377,17 @@
   import DotApp from './DotApp.vue'
   import GalleryHome from './GalleryHome.vue'
   import ToastStack from './ToastStack.vue'
+  import { useModalFocus } from '@/composables/useModalFocus'
   import { useUserStore } from '@/stores/userStore'
   import { useGlobalStore } from '@/stores/globalStore'
-  import { getStaticBundle, resolveStaticAppsList, resolveStaticConfig } from '@/utils/staticBundle'
+  import { encodeAppPath } from '@/utils/appAssetUrl'
+  import {
+    getStaticBundle,
+    isStaticGalleryBundle,
+    resolveStaticAppEntry,
+    resolveStaticAppsList,
+    resolveStaticConfig,
+  } from '@/utils/staticBundle'
 
   const props = defineProps({
     baseUrl: { type: String, default: '' },
@@ -287,6 +396,51 @@
   const userStore = useUserStore()
   const globalStore = useGlobalStore()
   const dotAppRef = ref(null)
+
+  function decodePathSegments(raw) {
+    return String(raw || '')
+      .split('/')
+      .map(seg => {
+        try {
+          return decodeURIComponent(seg)
+        } catch {
+          return seg
+        }
+      })
+      .join('/')
+  }
+
+  function parseAppIdFromUrl({ preferHash = false } = {}) {
+    if (typeof window === 'undefined') return null
+    const hashMatch = window.location.hash.match(/^#\/?app\/(.+?)\/?$/)
+    if (preferHash && hashMatch) {
+      return decodePathSegments(hashMatch[1])
+    }
+    const path = window.location.pathname
+    const pathMatch = path.match(/^\/app\/(.+?)\/?$/)
+    if (!preferHash && pathMatch) {
+      return decodePathSegments(pathMatch[1])
+    }
+    const sp = new URLSearchParams(window.location.search)
+    if (sp.get('app')) return sp.get('app')
+    if (hashMatch) return decodePathSegments(hashMatch[1])
+    if (preferHash && pathMatch) return decodePathSegments(pathMatch[1])
+    return null
+  }
+
+  function resolveInitialStaticAppId(bundle, appsList) {
+    if (!bundle) return null
+    const fromUrl = parseAppIdFromUrl({ preferHash: true })
+    if (fromUrl) {
+      if (!appsList.length || appsList.some(a => a.id === fromUrl)) {
+        return fromUrl
+      }
+    }
+    if (isStaticGalleryBundle(bundle)) {
+      return null
+    }
+    return bundle.active_app_id || bundle.activeAppId || appsList[0]?.id || null
+  }
 
   const mobileMql =
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -302,9 +456,7 @@
   const appsLoadError = ref(null)
   const serverConfig = ref(initialStaticBundle ? resolveStaticConfig(initialStaticBundle) : {})
   const activeAppId = ref(
-    initialStaticBundle
-      ? initialStaticBundle.active_app_id || initialStaticBundle.activeAppId || apps.value[0]?.id || null
-      : null
+    initialStaticBundle ? resolveInitialStaticAppId(initialStaticBundle, apps.value) : null
   )
   const hideSidebar = computed(() => isStaticMode.value && apps.value.length <= 1)
   const hasGallery = computed(() => apps.value.length > 1 && !hideSidebar.value)
@@ -376,11 +528,316 @@
   const activeApp = computed(() => apps.value.find(a => a.id === activeAppId.value) || null)
 
   const activeAppTitle = computed(() => {
-    if (activeState.value.title) return activeState.value.title
+    const stateMatches = !activeState.value.appId || activeState.value.appId === activeAppId.value
+    if (stateMatches && activeState.value.title) return activeState.value.title
     return activeApp.value?.title || activeAppId.value || ''
   })
 
   const activeAppFolder = computed(() => (activeApp.value ? folderOf(activeApp.value) : ''))
+
+  // ── Quiet App Title Menu & Read-Only Source / Compiled SQL Modal ──
+  const titleMenuOpen = ref(false)
+  const titleMenuWrapRef = ref(null)
+  const titleMenuBtnRef = ref(null)
+  const sourceModalMode = ref(null) // 'source' | 'sql' | null
+  const sourceModalPanelRef = ref(null)
+  const sourceCache = ref({})
+  const sourceLoadingAppId = ref(null)
+  const sourceErrorByApp = ref({})
+  const sourceCopied = ref(false)
+  let sourceCopiedTimer = null
+  const inFlightSourceFetches = new Map()
+
+  const sourceModalOpen = computed(() => Boolean(sourceModalMode.value))
+  useModalFocus(sourceModalOpen, sourceModalPanelRef)
+
+  function formatCompiledSqlValue(val) {
+    if (!val) return ''
+    if (typeof val === 'string') return val.trim() ? val : ''
+    if (typeof val === 'object') {
+      if (typeof val.sql === 'string') return val.sql
+      if (typeof val.content === 'string') return val.content
+      if (typeof val.compiled_sql === 'string') return val.compiled_sql
+      const entries = val.queries && typeof val.queries === 'object' ? val.queries : val
+      const sections = []
+      for (const [k, v] of Object.entries(entries)) {
+        const sqlText =
+          typeof v === 'string'
+            ? v
+            : v && typeof v === 'object'
+              ? v.sql || v.compiled_sql || v.compiled_query || ''
+              : ''
+        if (sqlText && String(sqlText).trim()) {
+          sections.push(`-- ${k}\n${String(sqlText).trim()}`)
+        }
+      }
+      if (sections.length) return sections.join('\n\n')
+      try {
+        return JSON.stringify(val, null, 2)
+      } catch {
+        return ''
+      }
+    }
+    return ''
+  }
+
+  function normalizeSourcePayload(payload) {
+    if (!payload || typeof payload !== 'object') {
+      return { source: '', compiledSql: '', relPath: '', lockPath: '', hasLock: false }
+    }
+    let source = ''
+    if (typeof payload.source === 'string') {
+      source = payload.source
+    } else if (typeof payload.raw_source === 'string') {
+      source = payload.raw_source
+    } else if (typeof payload.content === 'string') {
+      source = payload.content
+    } else if (Array.isArray(payload.source_lines)) {
+      source = payload.source_lines.join('\n')
+    }
+    const compiledSql = formatCompiledSqlValue(
+      payload.compiled_sql ??
+        payload.compiledSql ??
+        payload.lock_source ??
+        payload.lock_content ??
+        payload.lockfile ??
+        payload.lock_sql ??
+        payload.lock ??
+        null
+    )
+    const relPath = String(payload.rel_path || payload.path || payload.filename || '')
+    const explicitLock = payload.lock_path ?? payload.lock_filename
+    const hasExplicitLockField =
+      Object.prototype.hasOwnProperty.call(payload, 'lock_path') ||
+      Object.prototype.hasOwnProperty.call(payload, 'lock_filename')
+    const hasLock = typeof payload.has_lock === 'boolean' ? payload.has_lock : Boolean(explicitLock)
+    const lockPath =
+      typeof explicitLock === 'string' && explicitLock.trim()
+        ? explicitLock.trim()
+        : !hasExplicitLockField && hasLock && relPath
+          ? `${relPath}.lock`
+          : ''
+    return { source, compiledSql, relPath, lockPath, hasLock }
+  }
+
+  function invalidateSourceCache(appId = null) {
+    if (!appId) {
+      sourceCache.value = {}
+      sourceErrorByApp.value = {}
+      inFlightSourceFetches.clear()
+      return
+    }
+    if (Object.prototype.hasOwnProperty.call(sourceCache.value, appId)) {
+      const next = { ...sourceCache.value }
+      delete next[appId]
+      sourceCache.value = next
+    }
+    if (Object.prototype.hasOwnProperty.call(sourceErrorByApp.value, appId)) {
+      const nextErr = { ...sourceErrorByApp.value }
+      delete nextErr[appId]
+      sourceErrorByApp.value = nextErr
+    }
+    inFlightSourceFetches.delete(appId)
+  }
+
+  async function ensureAppSource(appId, { force = false } = {}) {
+    if (!appId || isStaticMode.value) return null
+    if (!force && sourceCache.value[appId]) return sourceCache.value[appId]
+    if (!force && inFlightSourceFetches.has(appId)) {
+      return inFlightSourceFetches.get(appId)
+    }
+
+    const promise = (async () => {
+      sourceLoadingAppId.value = appId
+      if (sourceErrorByApp.value[appId]) {
+        const nextErr = { ...sourceErrorByApp.value }
+        delete nextErr[appId]
+        sourceErrorByApp.value = nextErr
+      }
+      try {
+        const res = await fetch(`${trimmedBase.value}/api/apps/${encodeAppPath(appId)}/source`, {
+          credentials: 'same-origin',
+        })
+        const payload = await res.json().catch(() => null)
+        if (!res.ok) {
+          throw new Error(payload?.detail || payload?.error || `Failed to load source (HTTP ${res.status})`)
+        }
+        const normalized = normalizeSourcePayload(payload)
+        sourceCache.value = { ...sourceCache.value, [appId]: normalized }
+        return normalized
+      } catch (err) {
+        sourceErrorByApp.value = {
+          ...sourceErrorByApp.value,
+          [appId]: err?.message || 'Unable to load source code.',
+        }
+        return null
+      } finally {
+        if (inFlightSourceFetches.get(appId) === promise) {
+          inFlightSourceFetches.delete(appId)
+        }
+        if (sourceLoadingAppId.value === appId) {
+          sourceLoadingAppId.value = null
+        }
+      }
+    })()
+
+    inFlightSourceFetches.set(appId, promise)
+    return promise
+  }
+
+  const activeStaticSource = computed(() => {
+    if (!isStaticMode.value || !activeAppId.value) return null
+    const bundle = getStaticBundle()
+    if (!bundle) return null
+    const entry = resolveStaticAppEntry(bundle, activeAppId.value)
+    if (!entry) return null
+    const hasLock = Boolean(entry.hasLock)
+    const lockPath = entry.lockPath || (hasLock && entry.relPath ? `${entry.relPath}.lock` : '')
+    return {
+      source: entry.source || '',
+      compiledSql: entry.compiledSql || '',
+      relPath: entry.relPath || '',
+      lockPath,
+      hasLock,
+    }
+  })
+
+  const activeLiveSource = computed(() => {
+    if (isStaticMode.value || !activeAppId.value) return null
+    return sourceCache.value[activeAppId.value] || null
+  })
+
+  const activeHasLock = computed(() => {
+    if (!activeAppId.value) return false
+    if (isStaticMode.value) return Boolean(activeStaticSource.value?.hasLock)
+    if (activeLiveSource.value) return Boolean(activeLiveSource.value.hasLock)
+    const stateMatches = !activeState.value.appId || activeState.value.appId === activeAppId.value
+    if (stateMatches && activeState.value.hasLock) return true
+    return Boolean(activeApp.value?.has_lock)
+  })
+
+  const hasKnownSqlQueries = computed(() => {
+    const kinds = Array.isArray(activeApp.value?.query_kinds) ? activeApp.value.query_kinds : []
+    if (kinds.includes('raw-sql') || kinds.includes('sql')) return true
+    const stateMatches = !activeState.value.appId || activeState.value.appId === activeAppId.value
+    if (stateMatches && Array.isArray(activeState.value.queries)) {
+      return activeState.value.queries.some(
+        q =>
+          q &&
+          !String(q.name || '').startsWith('_opts_') &&
+          (q.kind === 'sql' || q.type === 'raw-sql' || q.type === 'sql')
+      )
+    }
+    return false
+  })
+
+  const showSourceMenuItem = computed(() => {
+    if (!activeAppId.value) return false
+    if (isStaticMode.value) return Boolean(activeStaticSource.value?.source)
+    return true
+  })
+
+  const showSqlMenuItem = computed(() => {
+    if (!activeAppId.value) return false
+    if (isStaticMode.value) return Boolean(activeStaticSource.value?.compiledSql)
+    if (activeLiveSource.value) return Boolean(activeLiveSource.value.compiledSql)
+    return Boolean(activeHasLock.value || hasKnownSqlQueries.value)
+  })
+
+  const sqlMenuItemExt = computed(() => {
+    const info = isStaticMode.value ? activeStaticSource.value : activeLiveSource.value
+    if (info?.lockPath || activeHasLock.value) return '.app.lock'
+    return '.sql'
+  })
+
+  const canOpenTitleMenu = computed(() => Boolean(showSourceMenuItem.value || showSqlMenuItem.value))
+
+  const sourceModalHeading = computed(() => (sourceModalMode.value === 'sql' ? 'Compiled SQL' : 'Source code'))
+
+  const sourceModalSubtitle = computed(() => {
+    const info = isStaticMode.value ? activeStaticSource.value : activeLiveSource.value
+    const rel = info?.relPath || activeState.value.relPath || activeApp.value?.rel_path || ''
+    if (sourceModalMode.value === 'sql') {
+      if (info?.lockPath) return info.lockPath
+      if (activeHasLock.value) return rel ? `${rel}.lock` : '.app.lock'
+      return '.sql'
+    }
+    return rel || '.app'
+  })
+
+  const sourceModalLoading = computed(
+    () => !isStaticMode.value && Boolean(activeAppId.value) && sourceLoadingAppId.value === activeAppId.value && !activeLiveSource.value
+  )
+
+  const sourceModalError = computed(() => {
+    if (isStaticMode.value || !activeAppId.value) return ''
+    return sourceErrorByApp.value[activeAppId.value] || ''
+  })
+
+  const sourceModalContent = computed(() => {
+    const info = isStaticMode.value ? activeStaticSource.value : activeLiveSource.value
+    if (!info) return ''
+    return sourceModalMode.value === 'sql' ? info.compiledSql || '' : info.source || ''
+  })
+
+  function closeTitleMenu({ restoreFocus = false } = {}) {
+    if (!titleMenuOpen.value) return
+    titleMenuOpen.value = false
+    if (restoreFocus) {
+      titleMenuBtnRef.value?.focus?.()
+    }
+  }
+
+  function toggleTitleMenu() {
+    if (!canOpenTitleMenu.value || !activeAppId.value) return
+    const next = !titleMenuOpen.value
+    titleMenuOpen.value = next
+    if (next && !isStaticMode.value) {
+      ensureAppSource(activeAppId.value)
+    }
+  }
+
+  function openSourceModal(mode) {
+    const appId = activeAppId.value
+    if (!appId) return
+    titleMenuOpen.value = false
+    titleMenuBtnRef.value?.focus?.()
+    sourceCopied.value = false
+    clearTimeout(sourceCopiedTimer)
+    sourceModalMode.value = mode
+    if (!isStaticMode.value) {
+      ensureAppSource(appId)
+    }
+  }
+
+  function closeSourceModal() {
+    if (!sourceModalMode.value) return
+    sourceModalMode.value = null
+    sourceCopied.value = false
+    clearTimeout(sourceCopiedTimer)
+  }
+
+  async function copySourceModal() {
+    const text = sourceModalContent.value
+    if (!text) return
+    try {
+      await navigator.clipboard?.writeText(text)
+      sourceCopied.value = true
+      clearTimeout(sourceCopiedTimer)
+      sourceCopiedTimer = window.setTimeout(() => {
+        sourceCopied.value = false
+      }, 1800)
+    } catch {
+      /* clipboard may be unavailable */
+    }
+  }
+
+  function onDocumentPointerDown(e) {
+    if (!titleMenuOpen.value) return
+    const wrap = titleMenuWrapRef.value
+    if (wrap && e.target && wrap.contains(e.target)) return
+    titleMenuOpen.value = false
+  }
 
   const staticExportedTooltip = computed(() => {
     const raw = serverConfig.value?.exported_at || activeState.value.dataAsOf || ''
@@ -534,38 +991,14 @@
   }
 
   function hrefForApp(id) {
-    const encoded = id
-      .split('/')
-      .map(seg => encodeURIComponent(seg))
-      .join('/')
-    return `/app/${encoded}`
-  }
-
-  function parseAppIdFromUrl() {
-    if (typeof window === 'undefined') return null
-    const path = window.location.pathname
-    const pathMatch = path.match(/^\/app\/(.+?)\/?$/)
-    if (pathMatch) {
-      return pathMatch[1]
-        .split('/')
-        .map(seg => {
-          try {
-            return decodeURIComponent(seg)
-          } catch {
-            return seg
-          }
-        })
-        .join('/')
-    }
-    const sp = new URLSearchParams(window.location.search)
-    if (sp.get('app')) return sp.get('app')
-    const hashMatch = window.location.hash.match(/^#\/?app\/(.+?)\/?$/)
-    if (hashMatch) return decodeURIComponent(hashMatch[1])
-    return null
+    const encoded = encodeAppPath(id)
+    return isStaticMode.value ? `#/app/${encoded}` : `/app/${encoded}`
   }
 
   function openGallery({ pushHistory = true } = {}) {
     if (!hasGallery.value) return
+    closeTitleMenu()
+    closeSourceModal()
     if (activeAppId.value) {
       globalStore.clearToasts()
       activeState.value = createEmptyActiveState()
@@ -577,7 +1010,19 @@
     if (typeof document !== 'undefined') {
       document.title = galleryTitle.value
     }
-    if (!isStaticMode.value && pushHistory && typeof window !== 'undefined' && window.history?.pushState) {
+    if (isStaticMode.value) {
+      if (pushHistory && typeof window !== 'undefined') {
+        if (window.location.hash && window.location.hash !== '#/' && window.location.hash !== '#') {
+          try {
+            window.location.hash = '#/'
+          } catch {
+            /* ignore restricted origins */
+          }
+        }
+      }
+      return
+    }
+    if (pushHistory && typeof window !== 'undefined' && window.history?.pushState) {
       if (window.location.pathname !== '/' || window.location.search) {
         try {
           window.history.pushState({ view: 'gallery' }, '', '/')
@@ -593,12 +1038,27 @@
     const changed = activeAppId.value !== id
     if (changed) {
       globalStore.clearToasts()
+      closeTitleMenu()
+      closeSourceModal()
     }
     activeAppId.value = id
     if (isMobile.value) {
       sidebarCollapsed.value = true
     }
-    if (!isStaticMode.value && pushHistory && typeof window !== 'undefined' && window.history?.pushState) {
+    if (isStaticMode.value) {
+      if (pushHistory && typeof window !== 'undefined') {
+        const targetHash = hrefForApp(id)
+        if (window.location.hash !== targetHash) {
+          try {
+            window.location.hash = targetHash
+          } catch {
+            /* ignore restricted origins */
+          }
+        }
+      }
+      return
+    }
+    if (pushHistory && typeof window !== 'undefined' && window.history?.pushState) {
       const target = hrefForApp(id)
       if (window.location.pathname !== target) {
         try {
@@ -608,7 +1068,8 @@
         }
       }
     }
-    if (!changed && !isStaticMode.value) {
+    if (!changed) {
+      invalidateSourceCache(id)
       dotAppRef.value?.refresh({ forceRefresh: true })
     }
   }
@@ -622,6 +1083,9 @@
 
   function onManualRefresh() {
     if (isStaticMode.value) return
+    if (activeAppId.value) {
+      invalidateSourceCache(activeAppId.value)
+    }
     dotAppRef.value?.refresh({ forceRefresh: true })
   }
 
@@ -696,9 +1160,13 @@
           return
         }
         if (msg?.type === 'reload') {
+          invalidateSourceCache()
           await fetchApps()
           if (activeAppId.value) {
             await dotAppRef.value?.reloadFromDisk()
+            if (sourceModalOpen.value) {
+              ensureAppSource(activeAppId.value, { force: true })
+            }
           }
           flashReloaded()
         }
@@ -721,24 +1189,34 @@
   }
 
   function onPopState() {
-    const id = parseAppIdFromUrl()
+    const id = parseAppIdFromUrl({ preferHash: isStaticMode.value })
     if (id) {
+      if (isStaticMode.value && apps.value.length && !apps.value.some(a => a.id === id)) {
+        if (hasGallery.value) {
+          openGallery({ pushHistory: false })
+        }
+        return
+      }
       if (id !== activeAppId.value) {
         globalStore.clearToasts()
+        closeTitleMenu()
+        closeSourceModal()
         activeAppId.value = id
-      } else {
+      } else if (!isStaticMode.value) {
         dotAppRef.value?.syncParamsFromUrl?.()
       }
     } else if (hasGallery.value) {
       if (activeAppId.value) {
         globalStore.clearToasts()
+        closeTitleMenu()
+        closeSourceModal()
         activeState.value = createEmptyActiveState()
         activeAppId.value = null
       }
       if (typeof document !== 'undefined') {
         document.title = galleryTitle.value
       }
-    } else if (activeAppId.value) {
+    } else if (activeAppId.value && !isStaticMode.value) {
       dotAppRef.value?.syncParamsFromUrl?.()
     }
   }
@@ -760,6 +1238,19 @@
   }
 
   function onGlobalKeydown(e) {
+    if (e.key === 'Escape') {
+      if (sourceModalOpen.value) {
+        e.preventDefault()
+        closeSourceModal()
+        return
+      }
+      if (titleMenuOpen.value) {
+        e.preventDefault()
+        closeTitleMenu({ restoreFocus: true })
+        return
+      }
+    }
+    if (sourceModalOpen.value) return
     if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return
     if (e.metaKey || e.ctrlKey || e.altKey) return
 
@@ -777,7 +1268,9 @@
 
   onMounted(async () => {
     window.addEventListener('popstate', onPopState)
+    window.addEventListener('hashchange', onPopState)
     window.addEventListener('keydown', onGlobalKeydown)
+    document.addEventListener('pointerdown', onDocumentPointerDown)
     mobileMql?.addEventListener?.('change', onMobileChange)
 
     const bundle = getStaticBundle()
@@ -786,8 +1279,10 @@
       serverConfig.value = resolveStaticConfig(bundle)
       apps.value = resolveStaticAppsList(bundle)
       loadingApps.value = false
-      if (!activeAppId.value && apps.value.length > 0) {
-        activeAppId.value = bundle.active_app_id || bundle.activeAppId || apps.value[0].id
+      const initialStaticId = resolveInitialStaticAppId(bundle, apps.value)
+      activeAppId.value = initialStaticId
+      if (!initialStaticId && typeof document !== 'undefined') {
+        document.title = galleryTitle.value
       }
       if (hideSidebar.value) {
         sidebarCollapsed.value = true
@@ -807,6 +1302,7 @@
     wsDisposed = true
     clearTimeout(reloadTimer)
     clearTimeout(copiedTimer)
+    clearTimeout(sourceCopiedTimer)
     clearTimeout(wsReconnectTimer)
     try {
       ws?.close()
@@ -815,7 +1311,9 @@
     }
     mobileMql?.removeEventListener?.('change', onMobileChange)
     window.removeEventListener('popstate', onPopState)
+    window.removeEventListener('hashchange', onPopState)
     window.removeEventListener('keydown', onGlobalKeydown)
+    document.removeEventListener('pointerdown', onDocumentPointerDown)
   })
 </script>
 
@@ -1078,6 +1576,7 @@
 
   .dot-shell-topbar {
     position: relative;
+    z-index: 30;
     height: 48px;
     flex-shrink: 0;
     display: flex;
@@ -1149,6 +1648,289 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .dot-shell-title-menu-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .dot-shell-title-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    max-width: 55vw;
+    min-width: 0;
+    margin: 0 -0.375rem;
+    padding: 0.2rem 0.42rem;
+    border: none;
+    border-radius: 0.375rem;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
+  }
+
+  .dot-shell-title-btn:hover,
+  .dot-shell-title-btn[aria-expanded='true'] {
+    background: hsl(var(--accent, 60 4.8% 95.9%));
+  }
+
+  .dot-shell-root.dark .dot-shell-title-btn:hover,
+  .dot-shell-root.dark .dot-shell-title-btn[aria-expanded='true'] {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .dot-shell-title-btn:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px hsl(var(--foreground, 24 10% 10%) / 0.2);
+  }
+
+  .dot-shell-title-caret {
+    flex-shrink: 0;
+    font-size: 0.7rem;
+    line-height: 1;
+    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    opacity: 0.65;
+  }
+
+  .dot-shell-title-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: -0.375rem;
+    z-index: 60;
+    min-width: 13.75rem;
+    padding: 0.3rem;
+    border-radius: 0.5rem;
+    border: 1px solid hsl(var(--border, 20 5.9% 90%));
+    background: hsl(var(--popover, 0 0% 100%));
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .dot-shell-root.dark .dot-shell-title-menu {
+    border-color: rgba(255, 255, 255, 0.12);
+    background: #1a1816;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  }
+
+  .dot-shell-title-menu-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.4rem 0.55rem;
+    border: none;
+    border-radius: 0.375rem;
+    background: transparent;
+    color: hsl(var(--foreground, 24 10% 10%) / 0.85);
+    font-size: 0.78rem;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
+  }
+
+  .dot-shell-title-menu-item:hover,
+  .dot-shell-title-menu-item:focus-visible {
+    outline: none;
+    background: hsl(var(--accent, 60 4.8% 95.9%));
+    color: hsl(var(--foreground, 24 10% 10%));
+  }
+
+  .dot-shell-root.dark .dot-shell-title-menu-item {
+    color: rgba(250, 250, 249, 0.82);
+  }
+
+  .dot-shell-root.dark .dot-shell-title-menu-item:hover,
+  .dot-shell-root.dark .dot-shell-title-menu-item:focus-visible {
+    background: rgba(255, 255, 255, 0.08);
+    color: #fafaf9;
+  }
+
+  .dot-shell-title-menu-label {
+    flex: 1;
+    white-space: nowrap;
+  }
+
+  .dot-shell-title-menu-ext {
+    flex-shrink: 0;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.69rem;
+    font-weight: 400;
+    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    opacity: 0.78;
+  }
+
+  .dot-shell-root.dark .dot-shell-title-menu-ext {
+    color: #a8a29e;
+  }
+
+  /* ── Quiet Read-Only Source / Compiled SQL Modal ── */
+  .dot-source-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 9000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem;
+    background: rgba(12, 10, 9, 0.38);
+    backdrop-filter: blur(2px);
+    font-family: Inter, system-ui, -apple-system, sans-serif;
+  }
+
+  .dot-source-modal-backdrop.dark {
+    background: rgba(0, 0, 0, 0.62);
+  }
+
+  .dot-source-modal-panel {
+    width: 100%;
+    max-width: 52rem;
+    max-height: 82vh;
+    display: flex;
+    flex-direction: column;
+    border-radius: 0.625rem;
+    border: 1px solid hsl(var(--border, 20 5.9% 90%));
+    background: hsl(var(--background, 0 0% 100%));
+    color: hsl(var(--foreground, 24 10% 10%));
+    box-shadow: 0 20px 56px rgba(0, 0, 0, 0.16);
+    overflow: hidden;
+    outline: none;
+  }
+
+  .dot-source-modal-backdrop.dark .dot-source-modal-panel {
+    border-color: rgba(255, 255, 255, 0.12);
+    background: #171513;
+    color: #fafaf9;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  }
+
+  .dot-source-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.75rem 1.1rem;
+    border-bottom: 1px solid hsl(var(--border, 20 5.9% 90%));
+    flex-shrink: 0;
+  }
+
+  .dot-source-modal-backdrop.dark .dot-source-modal-header {
+    border-bottom-color: rgba(255, 255, 255, 0.08);
+  }
+
+  .dot-source-modal-heading {
+    display: flex;
+    align-items: baseline;
+    gap: 0.55rem;
+    min-width: 0;
+  }
+
+  .dot-source-modal-title {
+    font-size: 0.875rem;
+    font-weight: 560;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+  }
+
+  .dot-source-modal-subtitle {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.72rem;
+    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dot-source-modal-backdrop.dark .dot-source-modal-subtitle {
+    color: #a8a29e;
+  }
+
+  .dot-source-modal-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex-shrink: 0;
+  }
+
+  .dot-source-modal-btn {
+    display: inline-flex;
+    align-items: center;
+    height: 1.75rem;
+    padding: 0 0.55rem;
+    border: none;
+    border-radius: 0.375rem;
+    background: transparent;
+    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+    font-size: 0.78rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
+  }
+
+  .dot-source-modal-btn:hover:not(:disabled) {
+    background: hsl(var(--accent, 60 4.8% 95.9%));
+    color: hsl(var(--foreground, 24 10% 10%));
+  }
+
+  .dot-source-modal-backdrop.dark .dot-source-modal-btn {
+    color: #a8a29e;
+  }
+
+  .dot-source-modal-backdrop.dark .dot-source-modal-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+    color: #fafaf9;
+  }
+
+  .dot-source-modal-btn:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+
+  .dot-source-modal-body {
+    flex: 1;
+    overflow: auto;
+    min-height: 0;
+  }
+
+  .dot-source-modal-pre {
+    margin: 0;
+    padding: 1rem 1.15rem;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.76rem;
+    line-height: 1.6;
+    white-space: pre;
+    color: hsl(var(--foreground, 24 10% 10%));
+  }
+
+  .dot-source-modal-backdrop.dark .dot-source-modal-pre {
+    color: #e7e5e4;
+  }
+
+  .dot-source-modal-status {
+    margin: 0;
+    padding: 1.25rem 1.15rem;
+    font-size: 0.8125rem;
+    color: hsl(var(--muted-foreground, 25 5.3% 44.7%));
+  }
+
+  .dot-source-modal-backdrop.dark .dot-source-modal-status {
+    color: #a8a29e;
+  }
+
+  .dot-source-modal-status--error {
+    color: #b91c1c;
+  }
+
+  .dot-source-modal-backdrop.dark .dot-source-modal-status--error {
+    color: #fca5a5;
   }
 
   .dot-shell-meta-label {
@@ -1350,6 +2132,8 @@
   @media print {
     .dot-shell-sidebar,
     .dot-shell-topbar,
+    .dot-shell-title-menu,
+    .dot-source-modal-backdrop,
     .dot-toast-stack {
       display: none !important;
     }

@@ -1,0 +1,54 @@
+name: Deploy Static Demo to GitHub Pages
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "Gallery title for the exported static site"
+        required: false
+        default: "Dot Apps Showcase"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "20"
+      - uses: astral-sh/setup-uv@v7
+      - name: Install malloy-engine dependencies
+        working-directory: packages/malloy-engine
+        run: npm ci
+      - name: Sync dot-apps environment
+        run: uv sync --frozen
+      - name: Export examples workspace to static gallery site
+        run: |
+          uv run dot-app export ./examples -o ./_site --title "${{ github.event.inputs.title || 'Dot Apps Showcase' }}"
+          test -s ./_site/index.html
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./_site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

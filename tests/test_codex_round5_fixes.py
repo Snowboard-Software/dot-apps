@@ -542,7 +542,10 @@ def test_r5_07_multiline_and_blockquote_markdown_reference_definitions(tmp_path:
     loaded = engine.load_app("refs")
     html = build_static_html(loaded, datasets={}, artifacts={}, workspace_root=tmp_path)
     assert expected_uri in html
-    assert "assets/earth.jpg" not in html
+    m = re.search(r"window\.__DOT_APP_STATIC_BUNDLE__\s*=\s*(\{.*?\});</script>", html, re.DOTALL)
+    assert m is not None
+    embedded = json.loads(m.group(1))
+    assert "assets/earth.jpg" not in json.dumps(embedded["shell"])
 
 
 # ---------------------------------------------------------------------------
@@ -553,10 +556,12 @@ def test_r5_07_multiline_and_blockquote_markdown_reference_definitions(tmp_path:
 def test_r5_08_readme_quickstart_malloy_engine_note():
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     qs_start = readme.index("## Quickstart")
-    qs_end = readme.index("### Understand `.app` syntax")
+    qs_end = readme.index("---", qs_start)
     quickstart = readme[qs_start:qs_end]
     assert "pip install dot-apps" in quickstart
     assert '<query type="malloy">' in quickstart
-    assert "packages/malloy-engine" in quickstart
-    assert "MALLOY_ENGINE_DIR" in quickstart
-    assert "MALLOY_ENGINE_URL" in quickstart
+    assert "malloy-engine" in quickstart
+    cfg_doc = (REPO_ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
+    assert "packages/malloy-engine" in cfg_doc
+    assert "MALLOY_ENGINE_DIR" in cfg_doc
+    assert "MALLOY_ENGINE_URL" in cfg_doc

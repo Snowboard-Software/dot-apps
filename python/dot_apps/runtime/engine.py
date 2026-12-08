@@ -28,10 +28,12 @@ from dot_apps.connectors import (
     DEFAULT_MAX_ROWS,
     ConnectionsRegistry,
     MalloyEngineManager,
+    MalloyEngineUnavailableError,
     dialect_for_connection,
     execute_malloy,
     execute_sql,
     get_default_malloy_engine,
+    is_malloy_engine_available,
     malloy_model_fingerprint,
 )
 from dot_apps.connectors.sql_executor import infer_column_type
@@ -39,7 +41,9 @@ from dot_apps.lock import (
     AppLock,
     inspect_lock_entry,
     load_app_lock_detailed,
+    normalize_block,
     resolve_locked_connection,
+    verify_lock_entry,
 )
 from dot_apps.params.adapters.malloy import insert_params as insert_malloy_params
 from dot_apps.params.model import is_valid_identifier
@@ -72,6 +76,7 @@ from dot_apps.runtime.uploads import UploadStore
 
 _OPTS_PREFIX = "_opts_"
 _OPTIONS_LIMIT = 10_000
+DEFAULTS_FILENAME = "_defaults.app"
 
 VALID_PIPE_FORMATTERS = frozenset(
     {
@@ -452,6 +457,134 @@ def _is_ignored(path: Path, *, root: Path | None = None) -> bool:
     return any(part in ignored for part in rel.parts)
 
 
+def _is_hidden_app_file(path: Path) -> bool:
+    """Return True for internal/shared workspace files (e.g. `_defaults.app`) excluded from discovery."""
+    return path.name.startswith("_")
+
+
+def find_nearest_defaults(app_path: Path, workspace_root: Path | None = None) -> Path | None:
+    """Locate the nearest `_defaults.app` from `app_path.parent` walking up to `workspace_root`."""
+    if _is_hidden_app_file(app_path):
+        return None
+    try:
+        app_dir = app_path.resolve().parent
+        ws_root = workspace_root.resolve() if workspace_root is not None else app_dir
+    except OSError:
+        return None
+    cur = app_dir
+    while cur.is_relative_to(ws_root):
+        cand = cur / DEFAULTS_FILENAME
+        if cand.is_file():
+            try:
+                resolved = cand.resolve()
+            except OSError:
+                resolved = None
+            if resolved is not None and resolved.is_relative_to(ws_root) and resolved.is_file():
+                return resolved
+        if cur == ws_root or cur.parent == cur:
+            break
+        cur = cur.parent
+    return None
+
+
+def _load_workspace_defaults(
+    app_path: Path,
+    workspace_root: Path | None = None,
+) -> tuple[DotDocument | None, Path | None, tuple[tuple[Path, int, int], ...]]:
+    """Load the nearest `_defaults.app` document and its file stat for cache invalidation."""
+    defaults_path = find_nearest_defaults(app_path, workspace_root=workspace_root)
+    if defaults_path is None:
+        return None, None, ()
+    try:
+        st = defaults_path.stat()
+        source = defaults_path.read_text(encoding="utf-8")
+        doc, _errs = parse_dot_html(source)
+        return doc, defaults_path, ((defaults_path, st.st_mtime_ns, st.st_size),)
+    except OSError:
+        return None, defaults_path, ()
+
+
+def serialize_app_entry(entry: AppEntry) -> dict[str, Any]:
+    """Serialize an `AppEntry` to the exact metadata shape returned by `/api/apps`."""
+    return {
+        "id": entry.app_id,
+        "title": entry.title,
+        "folder": entry.folder,
+        "rel_path": entry.rel_path,
+        "owner": entry.owner,
+        "refresh": entry.refresh,
+        "has_lock": entry.has_lock,
+        "mtime": entry.mtime,
+        "error_count": len(entry.parse_errors),
+        "description": entry.description,
+        "category": entry.category,
+        "theme_color": entry.theme_color,
+        "query_kinds": list(entry.query_kinds),
+        "has_plotly": entry.has_plotly,
+        "has_markdown": entry.has_markdown,
+        "query_count": entry.query_count,
+        "chart_count": entry.chart_count,
+    }
+
+
+def format_compiled_sql(
+    loaded: LoadedApp,
+    *,
+    datasets: dict[str, Any] | None = None,
+    registry: ConnectionsRegistry | None = None,
+) -> str | None:
+    """Format compiled SQL for an app from runtime datasets, sibling lockfile, or literal SQL queries.
+
+    Returns `None` when the app has no SQL queries or compiled SQL (e.g. Python/inline-data only).
+    Never reads environment variables or connection secrets.
+    """
+    lock_by_name = loaded.lock.by_name() if (loaded.lock is not None and not loaded.lock_error) else {}
+    blocks: list[str] = []
+    seen: set[str] = set()
+
+    for q in loaded.document.queries:
+        if q.name.startswith(_OPTS_PREFIX):
+            continue
+        sql_text: str | None = None
+        if datasets and isinstance(datasets.get(q.name), dict):
+            ds = datasets[q.name]
+            if isinstance(ds.get("warehouse_sql"), str) and ds["warehouse_sql"].strip():
+                sql_text = ds["warehouse_sql"]
+            elif (
+                ds.get("query_language") == "sql"
+                and isinstance(ds.get("compiled_query"), str)
+                and ds["compiled_query"].strip()
+            ):
+                sql_text = ds["compiled_query"]
+        if sql_text is None and q.name in lock_by_name:
+            lentry = lock_by_name[q.name]
+            if lentry.compiled and lentry.connector_type != "malloy" and lentry.declared_query_type != "malloy":
+                sql_text = str(lentry.compiled)
+        if sql_text is None and q.kind == "sql" and q.body.strip():
+            sql_text = q.body
+
+        cleaned = normalize_block(sql_text) if sql_text else ""
+        if cleaned:
+            blocks.append(f"-- query: {q.name}\n{cleaned}")
+            seen.add(q.name)
+
+    for qname, lentry in lock_by_name.items():
+        if qname in seen or qname.startswith(_OPTS_PREFIX):
+            continue
+        if lentry.compiled and lentry.connector_type != "malloy" and lentry.declared_query_type != "malloy":
+            cleaned = normalize_block(str(lentry.compiled))
+            if cleaned:
+                blocks.append(f"-- query: {qname}\n{cleaned}")
+                seen.add(qname)
+
+    if not blocks:
+        return None
+    combined = "\n\n".join(blocks)
+    if registry is not None:
+        combined = registry.redact_secrets(combined)
+    return combined
+
+
 def discover_apps(apps_root: Path) -> list[AppEntry]:
     root = apps_root.resolve()
     files: list[Path] = []
@@ -461,7 +594,7 @@ def discover_apps(apps_root: Path) -> list[AppEntry]:
     else:
         base = root
         for fp in sorted(root.rglob("*.app")):
-            if not _is_ignored(fp, root=base):
+            if not _is_ignored(fp, root=base) and not _is_hidden_app_file(fp):
                 files.append(fp)
 
     entries: list[AppEntry] = []
@@ -474,7 +607,8 @@ def discover_apps(apps_root: Path) -> list[AppEntry]:
         has_lock = Path(f"{fp}.lock").exists()
         try:
             source = fp.read_text(encoding="utf-8")
-            doc, errs = parse_dot_html(source)
+            defaults_doc, _defaults_path, _defaults_stats = _load_workspace_defaults(fp, workspace_root=base)
+            doc, errs = parse_dot_html(source, defaults=defaults_doc)
             title = doc.title or fp.stem.replace("_", " ").replace("-", " ").title()
             owner = doc.owner
             refresh = doc.refresh
@@ -518,14 +652,98 @@ def _pandas_series_col_type(series: pd.Series) -> str:
     return "text"
 
 
-def _synthesize_filter_options(doc: DotDocument) -> DotDocument:
+def _referenced_filter_names(doc: DotDocument, lock: AppLock | None = None) -> set[str]:
+    """Collect filter names referenced by queries, lock entries, view bindings, scripts, or filter bars."""
+    used: set[str] = set()
+    lock_by_name = lock.by_name() if lock is not None else {}
+
+    for q in doc.queries:
+        if q.name.startswith(_OPTS_PREFIX):
+            continue
+        if q.body:
+            used.update(referenced_param_names(q.body))
+        if q.uses:
+            for u in q.uses:
+                token = u.split(":", 1)[0].strip()
+                if token:
+                    used.add(token)
+        if q.kind == "python" and q.body:
+            for pname in doc.config.params:
+                base = pname.split(".", 1)[-1]
+                if re.search(rf"""['"]{re.escape(base)}['"]""", q.body):
+                    used.add(base)
+                    used.add(pname)
+        lentry = lock_by_name.get(q.name)
+        if lentry is not None:
+            if lentry.compiled:
+                used.update(referenced_param_names(str(lentry.compiled)))
+            for lp in lentry.params:
+                if isinstance(lp, dict) and isinstance(lp.get("name"), str) and lp["name"].strip():
+                    used.add(lp["name"].strip())
+
+    for qname, lentry in lock_by_name.items():
+        if qname.startswith(_OPTS_PREFIX):
+            continue
+        if lentry.compiled:
+            used.update(referenced_param_names(str(lentry.compiled)))
+        for lp in lentry.params:
+            if isinstance(lp, dict) and isinstance(lp.get("name"), str) and lp["name"].strip():
+                used.add(lp["name"].strip())
+
+    for pdef in doc.config.params.values():
+        if pdef.inherited or not pdef.disabled_when:
+            continue
+        target = re.split(r"!=|=", pdef.disabled_when, maxsplit=1)[0].strip()
+        if target:
+            used.add(target)
+
+    for node in _collect_nodes(doc.body):
+        if node.tag == "filter-bar":
+            raw_filters = (node.attrs.get("filters") or "").strip()
+            if raw_filters:
+                for token in raw_filters.split(","):
+                    cleaned = token.strip()
+                    if cleaned:
+                        used.add(cleaned)
+        elif node.tag == "control":
+            raw_ctrl = (node.attrs.get("for") or node.attrs.get("name") or "").strip()
+            if raw_ctrl:
+                for token in raw_ctrl.split(","):
+                    cleaned = token.strip()
+                    if cleaned:
+                        used.add(cleaned)
+        click_filter = (node.attrs.get("click-filter") or "").strip()
+        if click_filter:
+            cf_name = click_filter.split(":", 1)[0].strip()
+            if cf_name:
+                used.add(cf_name)
+        for attr in (*CHART_VIEW_BINDING_ATTRS, "view-columns", "when", "condition"):
+            val = (node.attrs.get(attr) or "").strip()
+            if val:
+                for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", val):
+                    used.add(token)
+        if node.tag == "script" and node.text:
+            for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", node.text):
+                used.add(token)
+        if node.text and "{{" in node.text:
+            for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", node.text):
+                used.add(token)
+
+    return used
+
+
+def _synthesize_filter_options(doc: DotDocument, *, lock: AppLock | None = None) -> DotDocument:
     """Catalog-free option synthesis for filters with `column=` + (`table=`|`lead-table=`|`model=`/`source=`).
 
     Applies server-enforced viewer-scoped filters to synthesized option queries so viewers cannot
-    enumerate dropdown values outside their assigned tenant scope.
+    enumerate dropdown values outside their assigned tenant scope. Skips unused filters inherited
+    from `_defaults.app` so unrelated apps do not run queries against tables they never reference.
     """
     existing_names = {q.name for q in doc.queries}
     extra_queries: list[DotQuery] = []
+    updated_params: dict[str, DotParam] | None = None
+    has_inherited = any(p.inherited for p in doc.config.params.values())
+    referenced = _referenced_filter_names(doc, lock=lock) if has_inherited else set()
 
     for key, param in doc.config.params.items():
         if param.scope == "view":
@@ -534,6 +752,10 @@ def _synthesize_filter_options(doc: DotDocument) -> DotDocument:
             continue
         if param.type not in {"select", "multi_select", "searchable_multi_select", "tree"}:
             continue
+        if param.inherited:
+            base = key.split(".", 1)[-1]
+            if key not in referenced and base not in referenced:
+                continue
 
         col = param.options_column or param.column
         if not col and param.type == "tree" and param.levels:
@@ -595,7 +817,9 @@ def _synthesize_filter_options(doc: DotDocument) -> DotDocument:
                         section=param.section,
                     )
                 )
-                param.options_query = qname
+                if updated_params is None:
+                    updated_params = dict(doc.config.params)
+                updated_params[key] = param.model_copy(update={"options_query": qname})
                 existing_names.add(qname)
                 continue
 
@@ -636,11 +860,16 @@ def _synthesize_filter_options(doc: DotDocument) -> DotDocument:
                     section=param.section,
                 )
             )
-            param.options_query = qname
+            if updated_params is None:
+                updated_params = dict(doc.config.params)
+            updated_params[key] = param.model_copy(update={"options_query": qname})
             existing_names.add(qname)
 
     if extra_queries:
-        doc = doc.model_copy(update={"queries": [*doc.queries, *extra_queries]})
+        updates: dict[str, Any] = {"queries": [*doc.queries, *extra_queries]}
+        if updated_params is not None:
+            updates["config"] = doc.config.model_copy(update={"params": updated_params})
+        doc = doc.model_copy(update=updates)
     return doc
 
 
@@ -712,6 +941,7 @@ class _ParsedCacheEntry:
     document: DotDocument
     parse_errors: list[CompilationError]
     dep_stats: tuple[tuple[Path, int, int], ...] = ()
+    defaults_path: Path | None = None
 
 
 def _resolve_cache_dir(base_dir: Path, explicit: Path | None) -> Path:
@@ -799,7 +1029,11 @@ class AppRuntimeEngine:
         if self.apps_root.is_file():
             cur = self.base_dir
             while True:
-                if any((cur / d).is_dir() for d in ("malloy", "models", "data")) or (cur / ".git").exists():
+                if (
+                    any((cur / d).is_dir() for d in ("malloy", "models", "data"))
+                    or (cur / ".git").exists()
+                    or (cur / DEFAULTS_FILENAME).is_file()
+                ):
                     return cur
                 if cur.parent == cur:
                     break
@@ -880,9 +1114,15 @@ class AppRuntimeEngine:
         st = resolved.stat()
         mtime_ns = st.st_mtime_ns
         size = st.st_size
+        current_defaults = find_nearest_defaults(resolved, workspace_root=self.workspace_root)
         with self._parse_cache_lock:
             cached = self._parse_cache.get(resolved)
-            if cached is not None and cached.mtime_ns == mtime_ns and cached.size == size:
+            if (
+                cached is not None
+                and cached.mtime_ns == mtime_ns
+                and cached.size == size
+                and cached.defaults_path == current_defaults
+            ):
                 has_lock = Path(f"{resolved}.lock").exists()
                 if cached.entry.has_lock == has_lock:
                     deps_fresh = True
@@ -904,12 +1144,17 @@ class AppRuntimeEngine:
         if folder == ".":
             folder = ""
         dep_stats: tuple[tuple[Path, int, int], ...] = ()
+        defaults_path: Path | None = None
         has_lock = Path(f"{resolved}.lock").exists()
         try:
             source = resolved.read_text(encoding="utf-8")
-            doc, errs = parse_dot_html(source)
-            dep_stats = self._hydrate_external_queries(resolved, doc, errs)
-            doc = _synthesize_filter_options(doc)
+            defaults_doc, defaults_path, defaults_dep_stats = _load_workspace_defaults(
+                resolved,
+                workspace_root=self.workspace_root,
+            )
+            doc, errs = parse_dot_html(source, defaults=defaults_doc)
+            query_dep_stats = self._hydrate_external_queries(resolved, doc, errs)
+            dep_stats = (*defaults_dep_stats, *query_dep_stats)
             title = doc.title or resolved.stem.replace("_", " ").replace("-", " ").title()
             owner = doc.owner
             refresh = doc.refresh
@@ -943,6 +1188,7 @@ class AppRuntimeEngine:
             document=doc,
             parse_errors=errs,
             dep_stats=dep_stats,
+            defaults_path=defaults_path,
         )
         with self._parse_cache_lock:
             self._parse_cache[resolved] = parsed
@@ -961,6 +1207,7 @@ class AppRuntimeEngine:
         if (
             not candidate.is_relative_to(self.base_dir)
             or _is_ignored(candidate, root=self.base_dir)
+            or _is_hidden_app_file(candidate)
             or not candidate.is_file()
         ):
             raise FileNotFoundError(f"App '{app_id}' not found")
@@ -971,18 +1218,22 @@ class AppRuntimeEngine:
         if self.apps_root.is_file() and self.apps_root.suffix == ".app":
             files = [self.apps_root]
         else:
-            files = [fp for fp in sorted(self.base_dir.rglob("*.app")) if not _is_ignored(fp, root=self.base_dir)]
+            files = [
+                fp
+                for fp in sorted(self.base_dir.rglob("*.app"))
+                if not _is_ignored(fp, root=self.base_dir) and not _is_hidden_app_file(fp)
+            ]
         return [self._parse_file_cached(fp).entry for fp in files]
 
     def load_app(self, app_id: str, viewer: dict[str, Any] | None = None) -> LoadedApp:
         fp = self._resolve_app_path(app_id)
         parsed = self._parse_file_cached(fp)
-        doc = parsed.document
+        lock, lock_error = load_app_lock_detailed(parsed.entry.path)
+        doc = _synthesize_filter_options(parsed.document, lock=lock if not lock_error else None)
         has_viewer_tokens = bool(source_viewer_tokens(doc.config.params))
         has_rls = has_viewer_tokens or any(is_enforced_param(p) for p in doc.config.params.values())
         if has_viewer_tokens:
             doc = document_with_viewer_defaults(doc, "local", viewer)
-        lock, lock_error = load_app_lock_detailed(parsed.entry.path)
         return LoadedApp(
             entry=parsed.entry,
             source=parsed.source,
@@ -1147,6 +1398,111 @@ class AppRuntimeEngine:
                 f"on '{target}' because required enforced filter(s) ({names}) could not be applied to this source. "
                 "Declare matching table/column metadata on every enforced filter or define an explicit scoped options-query."
             )
+
+    def _resolve_malloy_sql_fallback(
+        self,
+        loaded: LoadedApp,
+        query: DotQuery,
+        registry: ConnectionsRegistry,
+    ) -> DotQuery | None:
+        """Resolve a verified SQL fallback for a Malloy query when Node/`malloy-engine` is unavailable.
+
+        1. Checks `loaded.lock` for a digest-verified compiled SQL entry matching `query.name`.
+        2. For synthesized `_opts_*` Malloy filter-option queries, translates the option query to
+           equivalent SQL against the local warehouse table (preserving enforced RLS filters).
+        """
+
+        def _non_malloy_conn(raw_conn: str | None) -> str | None:
+            name = (raw_conn or "").strip()
+            if not name:
+                return None
+            cfg = registry.connections.get(name)
+            if cfg is not None and (cfg.type or "").strip().lower() == "malloy":
+                return None
+            return name
+
+        # 1. Verified sibling `.app.lock` SQL fallback
+        if loaded.lock is not None and not loaded.lock_error:
+            lock_entry = loaded.lock.by_name().get(query.name)
+            if (
+                lock_entry is not None
+                and verify_lock_entry(lock_entry)
+                and lock_entry.connector_type != "malloy"
+                and lock_entry.declared_query_type != "malloy"
+            ):
+                chosen_conn = _non_malloy_conn(query.connection) or resolve_locked_connection(
+                    None,
+                    lock_entry,
+                    registry=registry,
+                )
+                return query.model_copy(
+                    update={
+                        "kind": "sql",
+                        "body": str(lock_entry.compiled),
+                        "connection": chosen_conn,
+                        "lead_table": lock_entry.lead_table or query.lead_table or query.source,
+                    }
+                )
+
+        # 2. Synthesized `_opts_*` filter option fallback against the corresponding warehouse table
+        if query.name.startswith(_OPTS_PREFIX):
+            doc = loaded.document
+            param = next((p for p in doc.config.params.values() if p.options_query == query.name), None)
+            if param is None:
+                return None
+            table = (param.source or query.source or param.table or param.lead_table or "").strip()
+            if not table or not is_valid_identifier(table):
+                return None
+            col = param.options_column or param.column
+            if not col and param.type == "tree" and param.levels:
+                col = param.levels[0]
+            if not col:
+                return None
+
+            vis_params = visible_params(doc.config.params, param.section)
+            sql_where_parts: list[str] = []
+            if param.type != "tree":
+                if not is_valid_identifier(col):
+                    return None
+                sql_where_parts.append(f"{col} IS NOT NULL")
+            for ep_name, ep in vis_params.items():
+                if ep.scope == "view" or not is_enforced_param(ep):
+                    continue
+                ep_table = ep.source or ep.table or ep.lead_table or doc.default_lead_table
+                if ep_table and ep_table != table:
+                    continue
+                ep_col = ep.column or (ep_name if (ep.table or ep.lead_table or ep.source or ep_name == col) else None)
+                if ep_col and is_valid_identifier(ep_col):
+                    if ep.type in {"multi_select", "searchable_multi_select"}:
+                        sql_where_parts.append(f"(${ep_name} IS NULL OR {ep_col} IN ${ep_name})")
+                    else:
+                        sql_where_parts.append(f"(${ep_name} IS NULL OR {ep_col} = ${ep_name})")
+            where_sql = f" WHERE {' AND '.join(sql_where_parts)}" if sql_where_parts else ""
+            if param.type == "tree" and param.levels:
+                if not all(is_valid_identifier(lv) for lv in param.levels):
+                    return None
+                cols_sql = ", ".join(param.levels)
+                sql_body = f"SELECT DISTINCT {cols_sql} FROM {table}{where_sql} LIMIT {_OPTIONS_LIMIT}"
+            else:
+                sql_body = f"SELECT DISTINCT {col} FROM {table}{where_sql} ORDER BY 1 LIMIT {_OPTIONS_LIMIT}"
+
+            chosen_conn = _non_malloy_conn(param.connection) or _non_malloy_conn(query.connection)
+            if chosen_conn is None and loaded.lock is not None and not loaded.lock_error:
+                for lentry in loaded.lock.queries:
+                    if lentry.connector_type != "malloy" and lentry.declared_query_type != "malloy":
+                        cand_conn = resolve_locked_connection(None, lentry, registry=registry)
+                        if cand_conn:
+                            chosen_conn = cand_conn
+                            break
+            return query.model_copy(
+                update={
+                    "kind": "sql",
+                    "body": sql_body,
+                    "connection": chosen_conn,
+                    "lead_table": table,
+                }
+            )
+        return None
 
     def _execute_query(
         self,
@@ -1334,6 +1690,24 @@ class AppRuntimeEngine:
         if query.kind == "malloy":
             registry = self._get_registry()
             conn = None
+            if not is_malloy_engine_available(self.malloy_engine):
+                fallback_q = self._resolve_malloy_sql_fallback(loaded, query, registry)
+                if fallback_q is not None:
+                    logger.debug(
+                        f"Malloy engine unavailable for '{loaded.entry.app_id}:{query.name}'; "
+                        "executing verified SQL fallback."
+                    )
+                    return self._execute_query(
+                        loaded,
+                        fallback_q,
+                        param_values,
+                        datasets,
+                        viewer=viewer,
+                        ttl_s=ttl_s,
+                        bypass_cache_read=bypass_cache_read,
+                        explain_only=explain_only,
+                        read_only=read_only,
+                    )
             try:
                 conn = registry.get(query.connection) if query.connection else None
                 self._verify_opts_enforced_scope(
@@ -1406,6 +1780,32 @@ class AppRuntimeEngine:
                 if not explain_only and use_ttl > 0:
                     self.memo.put(cache_key, res, app_id=loaded.entry.app_id)
                 return res
+            except MalloyEngineUnavailableError as exc:
+                fallback_q = self._resolve_malloy_sql_fallback(loaded, query, registry)
+                if fallback_q is not None:
+                    logger.debug(
+                        f"Malloy engine unavailable for '{loaded.entry.app_id}:{query.name}'; "
+                        "executing verified SQL fallback."
+                    )
+                    return self._execute_query(
+                        loaded,
+                        fallback_q,
+                        param_values,
+                        datasets,
+                        viewer=viewer,
+                        ttl_s=ttl_s,
+                        bypass_cache_read=bypass_cache_read,
+                        explain_only=explain_only,
+                        read_only=read_only,
+                    )
+                return DatasetResult(
+                    query_name=query.name,
+                    status="failed",
+                    error=registry.redact_secrets(_format_exc(exc), conn=conn),
+                    compiled_query=query.body,
+                    query_language="malloy",
+                    execution_time_ms=int((time.monotonic() - start) * 1000),
+                )
             except Exception as exc:
                 return DatasetResult(
                     query_name=query.name,
@@ -1922,12 +2322,16 @@ class AppRuntimeEngine:
                 loaded = self.load_app(entry.app_id, viewer={"email": "ci@example.com", "attributes": {}})
             except ViewerScopeError:
                 source = entry.path.read_text(encoding="utf-8")
-                doc, errs = parse_dot_html(source)
+                defaults_doc, _defaults_path, _defaults_stats = _load_workspace_defaults(
+                    entry.path,
+                    workspace_root=self.workspace_root,
+                )
+                doc, errs = parse_dot_html(source, defaults=defaults_doc)
                 self._hydrate_external_queries(entry.path, doc, errs)
-                doc = _synthesize_filter_options(doc)
+                lock, lock_error = load_app_lock_detailed(entry.path)
+                doc = _synthesize_filter_options(doc, lock=lock if not lock_error else None)
                 cleared = params_without_viewer_defaults(doc.config.params)
                 doc = doc.model_copy(update={"config": doc.config.model_copy(update={"params": cleared})})
-                lock, lock_error = load_app_lock_detailed(entry.path)
                 loaded = LoadedApp(
                     entry=entry,
                     source=source,
@@ -3111,7 +3515,7 @@ class AppRuntimeEngine:
                     used.add(token)
 
         for key, pdef in doc.config.params.items():
-            if not pdef.filterable:
+            if not pdef.filterable or pdef.inherited:
                 continue
             base = key.split(".", 1)[-1]
             if base in used or key in used:

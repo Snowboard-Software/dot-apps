@@ -7,6 +7,30 @@ import postcss from './src/postcss.config.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
+/**
+ * Strip `@font-face` rules referencing external `/fonts/...` files from the
+ * single-file offline static bundle CSS so standalone HTML exports never emit
+ * 404 requests on static hosts (matching `staticFontLoaderShim.js`).
+ */
+function stripExternalFontFacesPlugin() {
+  const externalFontFaceRe = /@font-face\s*\{[^{}]*url\((?:"|')?\/fonts\/[^{}]*\}/g
+  return {
+    name: 'dot-strip-external-font-faces',
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      for (const asset of Object.values(bundle)) {
+        if (asset.type !== 'asset' || !asset.fileName.endsWith('.css')) continue
+        if (typeof asset.source === 'string') {
+          asset.source = asset.source.replace(externalFontFaceRe, '')
+        } else if (asset.source instanceof Uint8Array) {
+          const decoded = new TextDecoder().decode(asset.source)
+          asset.source = decoded.replace(externalFontFaceRe, '')
+        }
+      }
+    },
+  }
+}
+
 export default defineConfig({
   define: {
     global: 'globalThis',
@@ -14,6 +38,7 @@ export default defineConfig({
   },
   plugins: [
     iconBundlePlugin(),
+    stripExternalFontFacesPlugin(),
     vue({
       template: {
         compilerOptions: {

@@ -3,18 +3,30 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import html
 import json
 import mimetypes
 import re
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from dot_apps import __version__
+from dot_apps.connectors import ConnectionsRegistry, close_sql_pools
 from dot_apps.parser.json_utils import to_jsonable
-from dot_apps.runtime.engine import LoadedApp, resolve_confined_asset_root, validate_plotly_figure
+from dot_apps.python_runner import shutdown_python_pool
+from dot_apps.runtime.engine import (
+    AppRuntimeEngine,
+    LoadedApp,
+    _load_sibling_chart_artifacts_detailed,
+    format_compiled_sql,
+    resolve_confined_asset_root,
+    serialize_app_entry,
+    validate_plotly_figure,
+)
 
 STATIC_STANDALONE_DIR = Path(__file__).resolve().parent / "static" / "standalone"
 
@@ -82,9 +94,11 @@ _FALLBACK_JS = """
   }
   var wrap = el("div", "dot-static-wrap");
   var header = el("div", "dot-static-header");
-  header.appendChild(el("h1", "", bundle.title || bundle.appId || "Dot App Snapshot"));
+  var pageTitle = (bundle.config && bundle.config.title) || bundle.title || bundle.appId || "Dot App Snapshot";
+  var exportedAt = (bundle.config && bundle.config.exported_at) || bundle.exportedAt || "";
+  header.appendChild(el("h1", "", pageTitle));
   header.appendChild(
-    el("div", "dot-static-meta", "Exported " + (bundle.exportedAt || "") + " · Dot Apps v" + (bundle.version || ""))
+    el("div", "dot-static-meta", "Exported " + exportedAt + " · Dot Apps v" + (bundle.version || ""))
   );
   wrap.appendChild(header);
 
@@ -95,38 +109,53 @@ _FALLBACK_JS = """
   );
   wrap.appendChild(notice);
 
-  var datasets = bundle.datasets || {};
-  Object.keys(datasets).forEach(function (name) {
-    var ds = datasets[name] || {};
-    var card = el("div", "dot-static-card");
-    card.appendChild(el("h2", "", name + " (" + (ds.row_count || 0) + " rows)"));
-    var rows = Array.isArray(ds.rows) ? ds.rows.slice(0, 50) : [];
-    var cols = Array.isArray(ds.columns) ? ds.columns.map(function (c) { return c.name; }) : [];
-    if (rows.length && cols.length) {
-      var table = el("table");
-      var thead = el("thead");
-      var trH = el("tr");
-      cols.forEach(function (c) { trH.appendChild(el("th", "", c)); });
-      thead.appendChild(trH);
-      table.appendChild(thead);
-      var tbody = el("tbody");
-      rows.forEach(function (row) {
-        var tr = el("tr");
-        cols.forEach(function (c) {
-          var v = row[c];
-          tr.appendChild(el("td", "", v === null || v === undefined ? "" : v));
+  function renderDatasets(container, datasets) {
+    Object.keys(datasets || {}).forEach(function (name) {
+      var ds = datasets[name] || {};
+      var card = el("div", "dot-static-card");
+      card.appendChild(el("h2", "", name + " (" + (ds.row_count || 0) + " rows)"));
+      var rows = Array.isArray(ds.rows) ? ds.rows.slice(0, 50) : [];
+      var cols = Array.isArray(ds.columns) ? ds.columns.map(function (c) { return c.name; }) : [];
+      if (rows.length && cols.length) {
+        var table = el("table");
+        var thead = el("thead");
+        var trH = el("tr");
+        cols.forEach(function (c) { trH.appendChild(el("th", "", c)); });
+        thead.appendChild(trH);
+        table.appendChild(thead);
+        var tbody = el("tbody");
+        rows.forEach(function (row) {
+          var tr = el("tr");
+          cols.forEach(function (c) {
+            var v = row[c];
+            tr.appendChild(el("td", "", v === null || v === undefined ? "" : v));
+          });
+          tbody.appendChild(tr);
         });
-        tbody.appendChild(tr);
-      });
-      table.appendChild(tbody);
-      card.appendChild(table);
-    } else if (ds.error) {
-      card.appendChild(el("p", "", "Error: " + ds.error));
-    } else {
-      card.appendChild(el("p", "dot-static-meta", "No rows returned."));
-    }
-    wrap.appendChild(card);
-  });
+        table.appendChild(tbody);
+        card.appendChild(table);
+      } else if (ds.error) {
+        card.appendChild(el("p", "", "Error: " + ds.error));
+      } else {
+        card.appendChild(el("p", "dot-static-meta", "No rows returned."));
+      }
+      container.appendChild(card);
+    });
+  }
+
+  if (bundle.mode === "gallery" && Array.isArray(bundle.apps)) {
+    var appsData = bundle.apps_data || {};
+    bundle.apps.forEach(function (meta) {
+      var sec = el("div", "dot-static-card");
+      sec.appendChild(el("h2", "", meta.title || meta.id));
+      if (meta.description) sec.appendChild(el("p", "dot-static-meta", meta.description));
+      var entry = appsData[meta.id] || {};
+      renderDatasets(sec, entry.datasets || {});
+      wrap.appendChild(sec);
+    });
+  } else {
+    renderDatasets(wrap, bundle.datasets || {});
+  }
 
   root.innerHTML = "";
   root.appendChild(wrap);
@@ -538,16 +567,14 @@ def _inline_assets_in_node(
             _inline_assets_in_node(child, app_path, workspace_root)
 
 
-def build_static_bundle(
+def _validate_and_build_shell(
     loaded: LoadedApp,
     *,
     datasets: dict[str, Any],
     artifacts: dict[str, Any],
-    param_values: dict[str, Any] | None = None,
-    exported_at: str | None = None,
     workspace_root: Path | None = None,
 ) -> dict[str, Any]:
-    """Assemble the `window.__DOT_APP_STATIC_BUNDLE__` payload."""
+    """Validate Plotly figures, inline local assets into the AST, and build the static shell dict."""
     for card_id, art in (artifacts or {}).items():
         if isinstance(art, dict) and (art.get("kind") == "plotly" or "output" in art or "figure" in art):
             fig_payload = art.get("output") if "output" in art else art.get("figure")
@@ -564,8 +591,7 @@ def build_static_bundle(
     body = doc_dict.get("body")
     if isinstance(body, dict):
         _inline_assets_in_node(body, loaded.entry.path, workspace_root=workspace_root)
-    canonical_params = _canonicalize_export_param_values(loaded.document, param_values)
-    shell = {
+    return {
         "id": loaded.entry.app_id,
         "title": loaded.entry.title,
         "rel_path": loaded.entry.rel_path,
@@ -573,6 +599,30 @@ def build_static_bundle(
         "document": doc_dict,
         "parse_errors": [e.model_dump(mode="json") for e in loaded.parse_errors],
     }
+
+
+def build_static_bundle(
+    loaded: LoadedApp,
+    *,
+    datasets: dict[str, Any],
+    artifacts: dict[str, Any],
+    param_values: dict[str, Any] | None = None,
+    exported_at: str | None = None,
+    workspace_root: Path | None = None,
+    compiled_sql: str | None = None,
+    registry: ConnectionsRegistry | None = None,
+) -> dict[str, Any]:
+    """Assemble the single-app `window.__DOT_APP_STATIC_BUNDLE__` payload."""
+    shell = _validate_and_build_shell(
+        loaded,
+        datasets=datasets,
+        artifacts=artifacts,
+        workspace_root=workspace_root,
+    )
+    canonical_params = _canonicalize_export_param_values(loaded.document, param_values)
+    resolved_sql = (
+        compiled_sql if compiled_sql is not None else format_compiled_sql(loaded, datasets=datasets, registry=registry)
+    )
     return {
         "version": __version__,
         "exportedAt": exported_at or datetime.now(UTC).isoformat(),
@@ -582,30 +632,43 @@ def build_static_bundle(
         "datasets": datasets,
         "artifacts": artifacts,
         "paramValues": canonical_params,
+        "source": loaded.source,
+        "compiled_sql": resolved_sql,
     }
 
 
-def build_static_html(
-    loaded: LoadedApp,
+def build_workspace_static_bundle(
     *,
-    datasets: dict[str, Any],
-    artifacts: dict[str, Any],
-    param_values: dict[str, Any] | None = None,
-    standalone_dir: Path | None = None,
+    apps: list[dict[str, Any]],
+    apps_data: dict[str, dict[str, Any]],
+    title: str = "Dot Apps",
     exported_at: str | None = None,
-    workspace_root: Path | None = None,
+) -> dict[str, Any]:
+    """Assemble the multi-app gallery `window.__DOT_APP_STATIC_BUNDLE__` (version 2) payload."""
+    ts = exported_at or datetime.now(UTC).isoformat()
+    return {
+        "version": 2,
+        "mode": "gallery",
+        "config": {
+            "title": title,
+            "dev": False,
+            "static": True,
+            "exported_at": ts,
+        },
+        "apps": apps,
+        "apps_data": apps_data,
+    }
+
+
+def _render_static_bundle_html(
+    bundle: dict[str, Any],
+    *,
+    page_title: str,
+    standalone_dir: Path | None = None,
 ) -> str:
-    """Render a single self-contained HTML report with embedded bundle + standalone viewer."""
-    bundle = build_static_bundle(
-        loaded,
-        datasets=datasets,
-        artifacts=artifacts,
-        param_values=param_values,
-        exported_at=exported_at,
-        workspace_root=workspace_root,
-    )
+    """Wrap a static bundle payload into a single self-contained HTML file with viewer assets."""
     safe_bundle_json = serialize_safe_inline_json(bundle)
-    safe_title = html.escape(loaded.entry.title or loaded.entry.app_id or "Dot App", quote=True)
+    safe_title = html.escape(page_title or "Dot App", quote=True)
 
     assets_dir = (standalone_dir or STATIC_STANDALONE_DIR).resolve()
     js_path = assets_dir / "static-viewer.js"
@@ -648,3 +711,253 @@ def build_static_html(
         "</body>\n"
         "</html>\n"
     )
+
+
+def build_static_html(
+    loaded: LoadedApp,
+    *,
+    datasets: dict[str, Any],
+    artifacts: dict[str, Any],
+    param_values: dict[str, Any] | None = None,
+    standalone_dir: Path | None = None,
+    exported_at: str | None = None,
+    workspace_root: Path | None = None,
+    compiled_sql: str | None = None,
+    registry: ConnectionsRegistry | None = None,
+) -> str:
+    """Render a single self-contained HTML report with embedded bundle + standalone viewer."""
+    bundle = build_static_bundle(
+        loaded,
+        datasets=datasets,
+        artifacts=artifacts,
+        param_values=param_values,
+        exported_at=exported_at,
+        workspace_root=workspace_root,
+        compiled_sql=compiled_sql,
+        registry=registry,
+    )
+    return _render_static_bundle_html(
+        bundle,
+        page_title=loaded.entry.title or loaded.entry.app_id or "Dot App",
+        standalone_dir=standalone_dir,
+    )
+
+
+def build_workspace_static_html(
+    *,
+    apps: list[dict[str, Any]],
+    apps_data: dict[str, dict[str, Any]],
+    title: str = "Dot Apps",
+    standalone_dir: Path | None = None,
+    exported_at: str | None = None,
+) -> str:
+    """Render a self-contained multi-app static gallery HTML page."""
+    bundle = build_workspace_static_bundle(
+        apps=apps,
+        apps_data=apps_data,
+        title=title,
+        exported_at=exported_at,
+    )
+    return _render_static_bundle_html(
+        bundle,
+        page_title=title,
+        standalone_dir=standalone_dir,
+    )
+
+
+def export_app(
+    app_file: Path,
+    output: Path,
+    *,
+    connections_path: Path | None = None,
+    param_values: dict[str, Any] | None = None,
+    allow_partial: bool = False,
+    standalone_dir: Path | None = None,
+    exported_at: str | None = None,
+    engine: AppRuntimeEngine | None = None,
+) -> tuple[Path, dict[str, Any]]:
+    """Execute a single `.app` file and write a self-contained static HTML snapshot."""
+    resolved_app = app_file.resolve()
+    if not resolved_app.is_file() or resolved_app.suffix != ".app":
+        raise FileNotFoundError(f"App file not found or not a .app file: {app_file}")
+
+    def _run_with_engine(eng: AppRuntimeEngine) -> tuple[Path, dict[str, Any]]:
+        app_id = resolved_app.stem
+        loaded = eng.load_app(app_id)
+        if loaded.parse_errors and not allow_partial:
+            msgs = "; ".join(e.message for e in loaded.parse_errors)
+            raise ValueError(f"Parse error(s) in '{resolved_app.name}': {msgs}")
+        _valid_arts, invalid_arts = _load_sibling_chart_artifacts_detailed(
+            loaded.entry.path,
+            workspace_root=eng.workspace_root,
+        )
+        if invalid_arts and not allow_partial:
+            details = "; ".join(f"{fp.name}: {reason}" for fp, reason in invalid_arts)
+            raise ValueError(f"Malformed chart artifact(s) in '{resolved_app.name}': {details}")
+
+        datasets: dict[str, Any] = {}
+        artifacts: dict[str, Any] = {}
+        for ev in eng.stream_app_runtime(app_id, param_values=param_values or {}, refresh=True, loaded=loaded):
+            if ev["type"] == "dataset":
+                datasets[ev["query_name"]] = ev["dataset"]
+            elif ev["type"] == "artifact":
+                artifacts[ev["card_id"]] = ev["artifact"]
+
+        failed = [name for name, ds in datasets.items() if ds.get("status") == "failed"]
+        if failed and not allow_partial:
+            details = "; ".join(f"{n}: {datasets[n].get('error') or 'Query failed'}" for n in failed)
+            raise ValueError(f"Query failure(s) in '{app_id}': {details}")
+
+        bundle = build_static_bundle(
+            loaded,
+            datasets=datasets,
+            artifacts=artifacts,
+            param_values=param_values,
+            exported_at=exported_at,
+            workspace_root=eng.workspace_root,
+            registry=eng._get_registry(),
+        )
+        html_doc = _render_static_bundle_html(
+            bundle,
+            page_title=loaded.entry.title or loaded.entry.app_id or "Dot App",
+            standalone_dir=standalone_dir,
+        )
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(html_doc, encoding="utf-8")
+        return output, bundle
+
+    if engine is not None:
+        return _run_with_engine(engine)
+
+    with tempfile.TemporaryDirectory(prefix="dot-apps-export-") as tmp_cache:
+        eng = AppRuntimeEngine(
+            resolved_app,
+            connections_path=connections_path,
+            cache_dir=Path(tmp_cache),
+            dev_mode=False,
+        )
+        try:
+            return _run_with_engine(eng)
+        finally:
+            with contextlib.suppress(Exception):
+                eng.malloy_engine.stop()
+            with contextlib.suppress(Exception):
+                shutdown_python_pool()
+            with contextlib.suppress(Exception):
+                close_sql_pools()
+
+
+def export_workspace(
+    workspace_dir: Path,
+    output_dir: Path,
+    *,
+    connections_path: Path | None = None,
+    title: str | None = None,
+    allow_partial: bool = False,
+    nojekyll: bool = True,
+    standalone_dir: Path | None = None,
+    exported_at: str | None = None,
+    engine: AppRuntimeEngine | None = None,
+) -> tuple[Path, dict[str, Any]]:
+    """Execute every `.app` in `workspace_dir` and write a self-contained static gallery site."""
+    resolved_dir = workspace_dir.resolve()
+    if not resolved_dir.is_dir():
+        raise FileNotFoundError(f"Workspace directory not found: {workspace_dir}")
+
+    gallery_title = (title or "").strip() or "Dot Apps"
+
+    def _run_with_engine(eng: AppRuntimeEngine) -> tuple[Path, dict[str, Any]]:
+        entries = eng.list_apps()
+        if not entries:
+            raise ValueError(f"No .app files found in {resolved_dir}")
+
+        apps_meta: list[dict[str, Any]] = []
+        apps_data: dict[str, dict[str, Any]] = {}
+        registry = eng._get_registry()
+
+        for entry in entries:
+            loaded = eng.load_app(entry.app_id)
+            if loaded.parse_errors and not allow_partial:
+                msgs = "; ".join(e.message for e in loaded.parse_errors)
+                raise ValueError(f"Parse error(s) in '{entry.rel_path}': {msgs}")
+
+            _valid_arts, invalid_arts = _load_sibling_chart_artifacts_detailed(
+                loaded.entry.path,
+                workspace_root=eng.workspace_root,
+            )
+            if invalid_arts and not allow_partial:
+                details = "; ".join(f"{fp.name}: {reason}" for fp, reason in invalid_arts)
+                raise ValueError(f"Malformed chart artifact(s) in '{entry.rel_path}': {details}")
+
+            datasets: dict[str, Any] = {}
+            artifacts: dict[str, Any] = {}
+            for ev in eng.stream_app_runtime(entry.app_id, param_values={}, refresh=True, loaded=loaded):
+                if ev["type"] == "dataset":
+                    datasets[ev["query_name"]] = ev["dataset"]
+                elif ev["type"] == "artifact":
+                    artifacts[ev["card_id"]] = ev["artifact"]
+
+            failed = [name for name, ds in datasets.items() if ds.get("status") == "failed"]
+            if failed and not allow_partial:
+                details = "; ".join(f"{n}: {datasets[n].get('error') or 'Query failed'}" for n in failed)
+                raise ValueError(f"Query failure(s) in '{entry.app_id}': {details}")
+
+            shell = _validate_and_build_shell(
+                loaded,
+                datasets=datasets,
+                artifacts=artifacts,
+                workspace_root=eng.workspace_root,
+            )
+            compiled_sql = format_compiled_sql(loaded, datasets=datasets, registry=registry)
+            apps_meta.append(serialize_app_entry(loaded.entry))
+            apps_data[entry.app_id] = {
+                "shell": shell,
+                "datasets": datasets,
+                "artifacts": artifacts,
+                "source": loaded.source,
+                "compiled_sql": compiled_sql,
+            }
+
+        bundle = build_workspace_static_bundle(
+            apps=apps_meta,
+            apps_data=apps_data,
+            title=gallery_title,
+            exported_at=exported_at,
+        )
+        html_doc = _render_static_bundle_html(
+            bundle,
+            page_title=gallery_title,
+            standalone_dir=standalone_dir,
+        )
+
+        if output_dir.suffix.lower() in {".html", ".htm"}:
+            index_path = output_dir
+            index_path.parent.mkdir(parents=True, exist_ok=True)
+            index_path.write_text(html_doc, encoding="utf-8")
+        else:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            index_path = output_dir / "index.html"
+            index_path.write_text(html_doc, encoding="utf-8")
+            if nojekyll:
+                (output_dir / ".nojekyll").write_text("", encoding="utf-8")
+        return index_path, bundle
+
+    if engine is not None:
+        return _run_with_engine(engine)
+
+    with tempfile.TemporaryDirectory(prefix="dot-apps-export-") as tmp_cache:
+        eng = AppRuntimeEngine(
+            resolved_dir,
+            connections_path=connections_path,
+            cache_dir=Path(tmp_cache),
+            dev_mode=False,
+        )
+        try:
+            return _run_with_engine(eng)
+        finally:
+            with contextlib.suppress(Exception):
+                eng.malloy_engine.stop()
+            with contextlib.suppress(Exception):
+                shutdown_python_pool()
+            with contextlib.suppress(Exception):
+                close_sql_pools()

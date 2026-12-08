@@ -94,6 +94,8 @@ jobs:
           for req in (
               "dot_apps/py.typed",
               "dot_apps/_skills/dot-app/SKILL.md",
+              "dot_apps/_examples/01_malloy_revenue.app",
+              "dot_apps/_examples/01_malloy_revenue.app.lock",
               "dot_apps/_examples/02_sql_duckdb_analytics.app",
               "dot_apps/static/standalone/static-viewer.js",
               "dot_apps/static/standalone/static-viewer.css",
