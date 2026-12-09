@@ -6,7 +6,9 @@
   <meta name="description" content="Shared Malloy semantic metrics with live warehouse filters, KPI sparklines, client-side view transforms, and hierarchical pivots.">
   <meta name="model" content="malloy/sales.malloy">
   <meta name="refresh" content="5m">
-  <theme style="Nova" color="#0F766E" base="stone" radius="0.6" space="3" card-style="bordered"/>
+  <theme style="Nova" color="#245A8D" base="stone" radius="0.6" space="3" card-style="bordered">
+    <viz>{"colors": ["#245A8D", "#D88A2E", "#4D9693", "#8FB8D6", "#6D7896", "#C46D5E"]}</viz>
+  </theme>
 
   <filter name="region" type="multi-select" label="Region" column="region"
           model="malloy/sales.malloy" source="orders"/>

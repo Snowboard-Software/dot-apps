@@ -6,7 +6,9 @@
   <meta name="description" content="Direct DuckDB SQL explorer with interactive treemap drill-downs, cross-filtering margin heatmap, and inline formatted citations.">
   <meta name="connection" content="warehouse">
   <meta name="refresh" content="5m">
-  <theme color="#2563EB" base="stone" radius="0.5" space="3" card-style="bordered"/>
+  <theme color="#245A8D" base="stone" radius="0.5" space="3" card-style="bordered">
+    <viz>{"colors": ["#245A8D", "#D88A2E", "#4D9693", "#8FB8D6", "#6D7896", "#C46D5E"]}</viz>
+  </theme>
 
   <filter name="region" type="multi-select" label="Region" column="region" table="orders"/>
   <filter name="product" type="select" label="Product" column="product" table="orders"/>
