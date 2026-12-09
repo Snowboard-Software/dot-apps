@@ -2314,9 +2314,13 @@ class AppRuntimeEngine:
         run_explain: bool = True,
         execute: bool = False,
         dot_cloud: bool = False,
+        smoke_filters: bool = False,
+        execution_summaries: dict[str, dict[str, Any]] | None = None,
     ) -> list[ValidationIssue]:
         """Validate all `.app` files under `apps_root` for CI (`dot-app validate`)."""
         issues: list[ValidationIssue] = []
+        if smoke_filters:
+            execute = True
         for entry in self.list_apps():
             try:
                 loaded = self.load_app(entry.app_id, viewer={"email": "ci@example.com", "attributes": {}})
@@ -2360,7 +2364,9 @@ class AppRuntimeEngine:
             doc = loaded.document
             query_columns: dict[str, list[str]] = {}
             executed_datasets: dict[str, dict[str, Any]] = {}
+            executed_artifacts: dict[str, dict[str, Any]] = {}
             by_name = {q.name: q for q in doc.queries}
+            app_issue_start = len(issues)
 
             for q in doc.queries:
                 if q.src_error:
@@ -2485,6 +2491,12 @@ class AppRuntimeEngine:
                             executed_datasets[qname] = ds_dict
                             if ds_dict.get("columns"):
                                 query_columns[qname] = [str(c["name"]) for c in ds_dict["columns"]]
+                    elif ev["type"] == "artifact":
+                        art_dict = ev.get("artifact")
+                        if isinstance(art_dict, dict):
+                            art_key = str(ev.get("card_id") or art_dict.get("card_id") or "")
+                            if art_key:
+                                executed_artifacts[art_key] = art_dict
                 # Also validate on-demand queries with explain_only so they aren't skipped
                 if run_explain:
                     for q in doc.queries:
@@ -2576,6 +2588,135 @@ class AppRuntimeEngine:
             # Optional Dot Cloud portability lint (`dot-app validate --dot-cloud`)
             if dot_cloud:
                 self._validate_dot_cloud_compat(entry, loaded, all_nodes, issues)
+
+            # Optional compact execution summary + non-null filter smoke pass (`--execute` / `--smoke-filters`)
+            if execute:
+                opt_queries = doc.options_query_names
+                app_summary: dict[str, Any] = {"app_id": entry.app_id, "queries": []}
+                if execution_summaries is not None:
+                    for q in doc.queries:
+                        if q.name in opt_queries or q.name not in executed_datasets:
+                            continue
+                        ds_dict = executed_datasets[q.name]
+                        rows_list = ds_dict.get("rows") or []
+                        cols_list = [str(c["name"]) for c in (ds_dict.get("columns") or []) if isinstance(c, dict)]
+                        sample_row: dict[str, Any] | None = None
+                        if rows_list and isinstance(rows_list[0], dict):
+                            sample_row = {}
+                            for k, v in list(rows_list[0].items())[:6]:
+                                if isinstance(v, float):
+                                    sample_row[str(k)] = round(v, 4)
+                                elif isinstance(v, str) and len(v) > 40:
+                                    sample_row[str(k)] = v[:37] + "..."
+                                else:
+                                    sample_row[str(k)] = v
+                        plotly_traces: int | None = None
+                        fig_obj = ds_dict.get("figure")
+                        if isinstance(fig_obj, dict) and isinstance(fig_obj.get("data"), list):
+                            plotly_traces = len(fig_obj["data"])
+                        else:
+                            art_for_q = executed_artifacts.get(q.name)
+                            if isinstance(art_for_q, dict) and art_for_q.get("kind") == "plotly":
+                                spec = art_for_q.get("plotly_spec") or art_for_q.get("figure")
+                                if isinstance(spec, dict) and isinstance(spec.get("data"), list):
+                                    plotly_traces = len(spec["data"])
+                        app_summary["queries"].append(
+                            {
+                                "query": q.name,
+                                "row_count": len(rows_list),
+                                "columns": cols_list,
+                                "sample_row": sample_row,
+                                "plotly_traces": plotly_traces,
+                            }
+                        )
+
+                app_has_errors = any(i.severity == "error" for i in issues[app_issue_start:])
+                if smoke_filters and not app_has_errors:
+                    smoke_params: dict[str, Any] = {}
+                    for pname, pdef in doc.config.params.items():
+                        if pdef.scope == "view" or pdef.type not in {
+                            "select",
+                            "multi-select",
+                            "searchable-multi-select",
+                            "segmented",
+                            "pills",
+                        }:
+                            continue
+                        chosen: str | None = None
+                        if pdef.options:
+                            for opt in pdef.options:
+                                s = str(opt).strip()
+                                if s:
+                                    chosen = s
+                                    break
+                        elif pdef.options_query and pdef.options_query in executed_datasets:
+                            opt_rows = executed_datasets[pdef.options_query].get("rows") or []
+                            for r in opt_rows:
+                                if not isinstance(r, dict) or not r:
+                                    continue
+                                raw_val = r.get(pdef.options_column) if pdef.options_column else next(iter(r.values()))
+                                if raw_val is not None and str(raw_val).strip():
+                                    chosen = str(raw_val)
+                                    break
+                        if chosen is not None:
+                            smoke_params[pname] = (
+                                [chosen]
+                                if pdef.type in {"multi-select", "searchable-multi-select", "pills"}
+                                else chosen
+                            )
+
+                    if smoke_params:
+                        smoke_ok = 0
+                        smoke_total = 0
+                        smoke_first_row: dict[str, Any] | None = None
+                        for ev in self.stream_app_runtime(
+                            entry.app_id,
+                            param_values=smoke_params,
+                            viewer={"email": "ci@example.com", "attributes": {}},
+                            refresh=True,
+                            loaded=loaded,
+                        ):
+                            if ev["type"] != "dataset":
+                                continue
+                            qname = ev["query_name"]
+                            if qname in opt_queries:
+                                continue
+                            smoke_total += 1
+                            ds_dict = ev["dataset"]
+                            qobj = by_name.get(qname)
+                            if ds_dict.get("status") == "failed":
+                                issues.append(
+                                    ValidationIssue(
+                                        app_id=entry.app_id,
+                                        path=entry.rel_path,
+                                        severity="error",
+                                        code="ERR-FILTER-SMOKE",
+                                        line=qobj.start_line if qobj else None,
+                                        query=qname,
+                                        message=(
+                                            f"Query '{qname}' failed with filters {smoke_params}: "
+                                            f"{ds_dict.get('error') or 'Query execution failed'}"
+                                        ),
+                                        fix="Verify SQL $param guards and Python params handling for non-null filter values.",
+                                    )
+                                )
+                            else:
+                                smoke_ok += 1
+                                srows = ds_dict.get("rows") or []
+                                if smoke_first_row is None and srows and isinstance(srows[0], dict):
+                                    smoke_first_row = {
+                                        str(k): (round(v, 4) if isinstance(v, float) else v)
+                                        for k, v in list(srows[0].items())[:4]
+                                    }
+                        app_summary["smoke_filters"] = {
+                            "params": smoke_params,
+                            "queries_ok": smoke_ok,
+                            "queries_total": smoke_total,
+                            "sample_row": smoke_first_row,
+                        }
+
+                if execution_summaries is not None:
+                    execution_summaries[entry.rel_path] = app_summary
 
         return issues
 

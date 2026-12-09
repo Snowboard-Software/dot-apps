@@ -205,6 +205,7 @@ Use a single `type="tree"` filter instead of cascading Category / Subcategory / 
 
 ---
 
-## Cross-Filter Narrowing
+## Cross-Filter Narrowing & Declarative `click-filter`
 
-Dropdowns populated via `table=` / `column=` automatically narrow each other when sibling filters share the same table. To opt out for independent side-by-side comparisons, add `<meta name="auto-cross-filter" content="false"/>` in `<head>`.
+- **Dropdown narrowing:** Dropdowns populated via `table=` / `column=` automatically narrow each other when sibling filters share the same table. To opt out for independent side-by-side comparisons, add `<meta name="auto-cross-filter" content="false"/>` in `<head>`.
+- **Zero-JS chart & table `click-filter`:** Add `click-filter="product"` (or `click-filter="filter_name:source_col"` when a chart has multiple dimensions, such as a `heatmap`) to any `<chart>` (`bar`, `bar-h`, `line`, `heatmap`, `pie`, `treemap`) or `<data-table>`. Clicking a bar, slice, heatmap cell, or row toggles the declared `<filter>` value and re-runs dependent queries with zero custom `<script>`.

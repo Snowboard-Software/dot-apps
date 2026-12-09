@@ -118,7 +118,8 @@ Validate `.app` files statically or by executing the full DAG in CI and coding-a
 
 ```bash
 dot-app validate ./apps --json --strict
-dot-app validate --execute ./apps            # Also runs queries (including Python) & checks output schemas
+dot-app validate --execute ./apps            # Runs queries (including Python), checks schemas & prints row/Plotly summaries
+dot-app validate --execute --smoke-filters ./apps  # Also tests non-null filter execution across data filters
 dot-app validate --dot-cloud ./apps          # Lints portability for Dot Cloud sync
 ```
 

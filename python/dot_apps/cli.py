@@ -413,6 +413,11 @@ def cmd_validate(
         "-x",
         help="Execute non-action queries (including Python) to catch runtime errors and validate Python output schemas",
     ),
+    smoke_filters: bool = typer.Option(
+        False,
+        "--smoke-filters",
+        help="Also run a filtered execution pass using the first option of each data filter (implies --execute)",
+    ),
     dot_cloud: bool = typer.Option(
         False,
         "--dot-cloud",
@@ -494,11 +499,19 @@ def cmd_validate(
                     typer.echo(f"ERROR: {msg}", err=True)
                 raise typer.Exit(code=1)
 
-            issues = engine.validate_all(run_explain=not no_explain, execute=execute, dot_cloud=dot_cloud)
+            effective_execute = execute or smoke_filters
+            execution_summaries: dict[str, dict[str, Any]] | None = {} if effective_execute else None
+            issues = engine.validate_all(
+                run_explain=not no_explain,
+                execute=effective_execute,
+                dot_cloud=dot_cloud,
+                smoke_filters=smoke_filters,
+                execution_summaries=execution_summaries,
+            )
         finally:
             with contextlib.suppress(Exception):
                 engine.malloy_engine.stop()
-            if execute:
+            if execute or smoke_filters:
                 try:
                     from dot_apps.python_runner import shutdown_python_pool
 
@@ -513,31 +526,29 @@ def cmd_validate(
     failing = issues if strict else errors
 
     if as_json:
-        typer.echo(
-            json.dumps(
+        payload: dict[str, Any] = {
+            "apps_checked": len(apps),
+            "ok": len(failing) == 0,
+            "error_count": len(errors),
+            "warning_count": len(warnings),
+            "issues": [
                 {
-                    "apps_checked": len(apps),
-                    "ok": len(failing) == 0,
-                    "error_count": len(errors),
-                    "warning_count": len(warnings),
-                    "issues": [
-                        {
-                            "app_id": i.app_id,
-                            "path": i.path,
-                            "severity": i.severity,
-                            "code": i.code,
-                            "line": i.line,
-                            "query": i.query,
-                            "message": i.message,
-                            "suggestion": i.suggestion,
-                            "fix": i.fix,
-                        }
-                        for i in issues
-                    ],
-                },
-                indent=2,
-            )
-        )
+                    "app_id": i.app_id,
+                    "path": i.path,
+                    "severity": i.severity,
+                    "code": i.code,
+                    "line": i.line,
+                    "query": i.query,
+                    "message": i.message,
+                    "suggestion": i.suggestion,
+                    "fix": i.fix,
+                }
+                for i in issues
+            ],
+        }
+        if execution_summaries is not None:
+            payload["execution_summary"] = execution_summaries
+        typer.echo(json.dumps(payload, indent=2))
     else:
         for i in issues:
             loc = f"{i.path}:{i.line}" if i.line else i.path
@@ -551,6 +562,26 @@ def cmd_validate(
         if not failing:
             suffix = f" ({len(warnings)} warning(s))" if warnings else ""
             typer.echo(f"OK: validated {len(apps)} app(s) with 0 errors{suffix}.")
+            if execution_summaries:
+                for rel_path, summary in execution_summaries.items():
+                    q_list = summary.get("queries") or []
+                    typer.echo(f"  {rel_path} ({len(q_list)} queries):")
+                    for qinfo in q_list:
+                        qname = qinfo["query"]
+                        traces = qinfo.get("plotly_traces")
+                        if traces is not None:
+                            typer.echo(f"    {qname}: plotly figure ({traces} trace(s))")
+                        else:
+                            rc = qinfo["row_count"]
+                            srow = qinfo.get("sample_row")
+                            preview = ""
+                            if isinstance(srow, dict) and srow:
+                                preview = " — " + ", ".join(f"{k}={v}" for k, v in srow.items())
+                            typer.echo(f"    {qname}: {rc} row(s){preview}")
+                    sf = summary.get("smoke_filters")
+                    if isinstance(sf, dict):
+                        p_str = ", ".join(f"{k}={v}" for k, v in (sf.get("params") or {}).items())
+                        typer.echo(f"    smoke-filters ({p_str}): {sf['queries_ok']}/{sf['queries_total']} queries OK")
         else:
             typer.echo(
                 f"FAILED: {len(errors)} error(s), {len(warnings)} warning(s) across {len(apps)} app(s).",
