@@ -5,11 +5,15 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776ab.svg)](https://www.python.org/)
 [![Node 20+ (optional for Malloy)](https://img.shields.io/badge/node-20%2B%20optional%20for%20Malloy-339933.svg)](https://nodejs.org/)
 
-### Built in SQL, Malloy & Python. Made for people, agents, and BI teams.
+### Single-file HTML data apps for SQL, Malloy & Python — built for people and coding agents.
 
-Open-source, self-hostable runtime for declarative `.app` files — combine live **SQL**, shared **Malloy** semantic models, and sandboxed **Python** (`pandas`, `plotly`, sliders, uploads, actions) with native BI charts, pivot tables, and narrative `<md>` in single Git-diffable HTML files, with **zero LLM tokens required**.
+Stop fighting imperative Python reruns and untestable dashboard scripts. Dot Apps is an open-source, self-hostable runtime for declarative `.app` files — combine live **SQL**, shared **Malloy** semantic models, and sandboxed **Python** (`pandas`, `plotly`, sliders, uploads, actions) with native BI charts, pivot tables, and narrative `<md>` in single Git-diffable files that **Claude Code, Codex, and Cursor can edit and CI-test without a browser** — with **zero LLM tokens required**.
 
-[Quickstart](#quickstart) · [Showcase](#6-app-showcase-gallery) · [Comparison & Benchmark](#why-dot-apps-vs-streamlit--evidence) · [Coding Agents](#built-for-coding-agents) · [Dot Cloud Bridge](#seamless-bridge-with-dot-cloud) · [Docs](#documentation)
+- **13.3× faster view transforms & 3.0× faster filters** than Streamlit (`6.5 ms` zero-rerun client transforms, `33.1 ms` parallel SSE warehouse queries).
+- **5/5 browserless CI bug catches** (`dot-app validate --execute` catches SQL typos, broken chart bindings, invalid chart types, dangling filters, and warehouse schema renames vs. `1/5` with `py_compile` + `ruff`).
+- **34% less code than Streamlit** (`187` vs. `284` LoC across 5 BI tasks) — ships with built-in `--auth proxy` / OIDC, server-pinned RLS, and zero-backend static site export.
+
+[Quickstart](#quickstart) · [Benchmark](#benchmark-dot-apps-vs-streamlit--evidence) · [Coding Agents](#built-for-coding-agents) · [Showcase](#6-app-showcase-gallery) · [Dot Cloud Bridge](#seamless-bridge-with-dot-cloud) · [Docs](#documentation)
 
 ![Malloy Revenue Pulse running in Dot Apps](docs/screenshots/malloy_revenue_light.png)
 
@@ -17,12 +21,13 @@ Open-source, self-hostable runtime for declarative `.app` files — combine live
 
 ## Quickstart
 
-Launch the bundled 6-app showcase, scaffold your own workspace, develop with hot reload, or export a static site in 4 commands:
+Launch the bundled 6-app showcase, scaffold a workspace with the coding-agent skill, develop with hot reload, validate in CI, or export a static site:
 
 ```bash
 uvx dot-apps hello                  # Try the 6-app showcase gallery (or: pip install dot-apps && dot-app hello)
 dot-app init my-apps --with-skill   # Scaffold a starter workspace + coding-agent skill
 dot-app dev my-apps --open          # Local dev server with WebSocket hot reload & error overlay
+dot-app validate --execute my-apps  # Headless static + live warehouse & chart-binding CI check
 dot-app export ./my-apps -o ./site  # Build a zero-backend static site for GitHub Pages / Netlify
 ```
 
@@ -51,6 +56,50 @@ Save as `revenue.app` and run `dot-app dev . --open` for instant hot reload. Bui
 - **Reusable query files:** Extract SQL, Malloy, or Python into external files with `<query src="queries/revenue.sql" />` (hot-reloaded automatically).
 - **Narrative `<md>` + zero-JS cross-filtering:** Embed live formatted citations (`{{rev.total | currency_compact}}`) with click-to-lineage modals and add `click-filter="region"` to any `<chart>` or `<data-table>`.
 - **Quiet source & SQL inspection:** Inspect `.app` source and compiled SQL on demand from the app title menu without cluttering the canvas — see the [Authoring Guide](docs/authoring.md).
+
+---
+
+## Benchmark: Dot Apps vs. Streamlit & Evidence
+
+We implemented the same 5-task executive BI suite (KPIs, monthly target trend, product mix, instant `Rebase 100` / smoothing / log-scale transforms, cross-filtering margin heatmap, and narrative board memo) in **Dot Apps (`.app`)**, **Streamlit (`1.68.0`)**, and **Evidence (SQL + Markdown)** over the same DuckDB database (`1,152` rows), measuring real Playwright Chromium click-to-paint latency (5 trials, median) and headless CI bug detection ([full methodology, code & `results.json`](benchmarks/agent-bi-bench/README.md)):
+
+![Dot Apps vs. Streamlit vs. Evidence benchmark summary](docs/screenshots/benchmark_summary.png)
+
+Reproduce locally in one command: `uv run python benchmarks/agent-bi-bench/run_bench.py`.
+
+| Capability | Streamlit | Evidence | Dot Apps (`.app`) |
+| --- | --- | --- | --- |
+| **Execution & view transforms** | Re-runs full Python script top-to-bottom on every click (`86.4 ms`) | Static build-time SQL snapshots (no live warehouse queries) | Parallel SSE query DAG (`33.1 ms`) + instant zero-rerun `scope="view"` controls (`6.5 ms`) **and** static site export |
+| **Languages & semantic layer** | Python only; DIY SQL strings & metric glue | SQL + Markdown only; no Python or Malloy | Literal **SQL**, native **Malloy** semantic models, and warm **Python** (`pandas`/`plotly`/actions) in one file |
+| **Browserless CI validation** | `py_compile` + `ruff` catch `1/5` injected BI bugs (DIY `AppTest`) | Static build SQL checks | Built-in `dot-app validate --execute` catches `5/5` (SQL, chart bindings, chart types, filters, schema drift) |
+| **Python security boundary** | Runs in web server process with host env & DB secrets | N/A | 3-tier policy: stripped-env warm pool (`--python-env` allowlist), Linux `bwrap`, or `--no-python` |
+| **Auth & Row-Level Security** | DIY or commercial tier | Static output (no per-viewer RLS) | Built-in `--auth proxy` (Cloudflare Access, GCP IAP, OAuth2-Proxy) & `--auth oidc` with server-pinned `${user_email}` / `${attr.*}` RLS |
+| **Authoring & license** | Imperative Python (`284` LoC) · upstream external PRs paused | Multi-file SvelteKit + Node (`229` LoC) | Single declarative HTML file (`187` LoC) with 13+ native charts, pivot tables, `_defaults.app` — **Apache 2.0** |
+
+---
+
+## Built for Coding Agents
+
+Every data team using Claude Code, Codex, Cursor, or Antigravity runs into the same wall with imperative dashboard frameworks: agents edit Python blindly, break a column name or chart prop, and only discover it after someone opens a browser. Dot Apps gives agents a tight, browserless edit → validate → inspect loop:
+
+1. **Install the version-matched skill (`dot-app skills`):** Drops `.agents/skills/dot-app/` (or `--claude`) into your repo so agents know `.app` grammar, Malloy bindings, Python helpers, and verification idioms on the first shot.
+2. **Catch broken dashboards without a browser (`dot-app validate --execute --json`):** Checks HTML, filter/`click-filter`/citation bindings, SQL `EXPLAIN`, Malloy compile, Python AST, and live query columns with structured error codes and fuzzy fixes:
+
+```bash
+$ dot-app validate --execute ./apps/revenue.app
+[ERR-COLUMN-NOT-FOUND] line 94: <chart source="monthly_revenue"> column 'gross_rev' not found. Available columns: order_month, revenue, target.
+[ERR-CHART-TYPE] line 99: unknown chart type 'bar-3d'. Did you mean 'bar-h'?
+```
+
+3. **Execute queries & actions from the terminal (`dot-app run`):** Inspect any query, drill-down, or action button with `--filter k=v --json` before touching a browser.
+4. **Survive warehouse refactors (`dot-app impact`, `dot-app search`, `dot-app init ci`):** Trace every app, chart, table, and `.malloy` model referencing a column before renaming it in dbt/Snowflake, and ship a ready-made GitHub Actions check with `dot-app init ci`.
+
+```bash
+dot-app skills                                                             # Install coding-agent skill into repo
+dot-app validate --execute ./apps                                          # Static + live DAG & schema checks
+dot-app run ./apps/revenue.app --query monthly_revenue --filter region=EMEA --json
+dot-app impact revenue ./apps                                              # Blast radius before renaming a column
+```
 
 ---
 
@@ -99,52 +148,12 @@ Run `uvx dot-apps hello` to explore all six apps live, or copy any single app in
 
 ---
 
-## Why Dot Apps vs. Streamlit & Evidence
-
-| Capability | Streamlit | Evidence | Dot Apps (`.app`) |
-| --- | --- | --- | --- |
-| **Execution & view transforms** | Re-runs full Python script top-to-bottom on every click | Static build-time SQL snapshots (no live warehouse queries) | Parallel SSE query DAG + instant zero-rerun client-side `scope="view"` controls **and** static site export |
-| **Languages & semantic layer** | Python only; DIY SQL strings & metric glue | SQL + Markdown only; no Python or Malloy | Literal **SQL**, native **Malloy** semantic models, and warm **Python** (`pandas`/`plotly`/actions) in one file |
-| **Python security boundary** | Runs in web server process with host env & DB secrets | N/A | 3-tier policy: stripped-env warm pool (`--python-env` allowlist), Linux `bwrap`, or `--no-python` |
-| **Auth & Row-Level Security** | DIY or commercial tier | Static output (no per-viewer RLS) | Built-in `--auth proxy` (Cloudflare Access, GCP IAP, OAuth2-Proxy) & `--auth oidc` with server-pinned `${user_email}` / `${attr.*}` RLS |
-| **Authoring & Git diffability** | Imperative Python + layout boilerplate | Multi-file SvelteKit project + Node build chain | Single declarative HTML file with `<theme preset>`, `<md>` citations, 13+ native charts, pivot tables, and `_defaults.app` |
-| **AI agent loop & license** | Browser-centric; upstream external PRs paused | Static build checks | Bundled agent skill, `validate --execute`, `run --json`, `.app.lock` replay — **Apache 2.0** |
-
-### Reproducible Benchmark (`agent-bi-bench`)
-
-Measured locally on the same 5-task executive BI suite over DuckDB (`1,152` rows) in Playwright Chromium (5 trials, median) and headless CI ([full methodology & `results.json`](benchmarks/agent-bi-bench/README.md)):
-
-![Dot Apps vs. Streamlit vs. Evidence benchmark summary](docs/screenshots/benchmark_summary.png)
-
-- **34% less code than Streamlit** (`187` vs. `284` non-blank LoC; `229` in Evidence) across 5 BI tasks.
-- **13.3× faster view transforms** (`6.5 ms` in-browser `scope="view"` vs. `86.4 ms` Streamlit rerun) and **3.0× faster warehouse filters** (`33.1 ms` parallel SSE vs. `100.1 ms`).
-- **5/5 browserless CI bug catches** via `dot-app validate --execute` (SQL typos, broken chart bindings, invalid chart types, dangling filter params, and DB schema renames) vs. **1/5** with `py_compile` + `ruff`. Reproduce with `uv run python benchmarks/agent-bi-bench/run_bench.py`.
-
----
-
-## Built for Coding Agents
-
-Give Claude Code, Codex, Cursor, or Antigravity a fast, browserless feedback loop over your entire `.app` suite:
-
-- **Version-matched skill (`dot-app skills`):** Installs `.agents/skills/dot-app/` (or `--claude`) so agents know `.app` grammar, Malloy bindings, Python helpers, and verification idioms out of the box.
-- **Blind-agent DAG validation (`dot-app validate --execute`):** Checks HTML, filter/`click-filter`/citation bindings, SQL `EXPLAIN`, Malloy compile, Python AST, and live query output with structured codes (`ERR-COLUMN-NOT-FOUND`, `WARN-EMPTY-RESULT`) and fuzzy *"Did you mean?"* fixes.
-- **Terminal execution (`dot-app run`):** Run any app, single query, drill-down, or action button with `--filter k=v --json` — no browser needed.
-- **Day-2 maintenance (`dot-app impact`, `dot-app search`, `dot-app init ci`):** Trace every app, chart, table, and `.malloy` model referencing a column before renaming it, plus one-click `Copy error for AI` in dev overlays.
-
-```bash
-dot-app skills                                                             # Install coding-agent skill into repo
-dot-app validate --execute ./apps                                          # Static + live DAG & schema checks
-dot-app run ./apps/revenue.app --query monthly_revenue --filter region=EMEA --json
-```
-
----
-
 ## Seamless Bridge with Dot Cloud
 
-Built on the same `.app` format and `@malloydata/malloy` runtime as [Dot](https://getdot.ai) so teams move freely between Git and Dot Cloud:
+Built on the same `.app` format and `@malloydata/malloy` runtime as [Dot](https://getdot.ai) so teams move freely between Git and Dot Cloud with zero lock-in:
 
 - **Zero-LLM deterministic replay (`.app.lock`):** Self-host any exported Dot Cloud `.app` + `.app.lock` offline with SHA-256 verification — inspect, re-sign, or eject to literal SQL/Malloy with `dot-app lock status | bless | eject` (and migrate legacy `<chart request="..."/>` apps via `dot-app migrate`).
-- **Context-aware `Ask Dot` handoff:** Pass `--dot-url https://app.getdot.ai` to `dot-app dev` or `dot-app serve` so clicking **Ask Dot** opens Dot prefilled with the active app and filter state.
+- **Opt-in `Ask Dot` handoff:** Pass `--dot-url https://app.getdot.ai` to `dot-app dev` or `dot-app serve` so clicking **Ask Dot** opens Dot prefilled with the active app and filter state.
 - **Portability lint & shared layout:** Run `dot-app validate --dot-cloud ./apps` before syncing locally-authored apps back to Dot Cloud; sibling `{app_stem}.assets/` folders match Dot Cloud conventions automatically.
 
 ---
@@ -157,5 +166,6 @@ Built on the same `.app` format and `@malloydata/malloy` runtime as [Dot](https:
 | [**CLI Reference**](docs/cli.md) | `hello`, `examples`, `init`, `skills`, `doctor`, `dev`, `run`, `validate`, `impact`, `search`, `lock`, `migrate`, `serve`, and `export` (HTML/PDF/JSON & static site) |
 | [**Configuration & Security**](docs/configuration.md) | `connections.yaml`, Malloy config, warehouse extras, 3-tier Python sandbox policy, RLS, and all environment variables |
 | [**Deployment & Embedding**](docs/deployment.md) | Docker & Compose, Google Cloud Run + IAP, `--auth proxy` / OIDC, GitHub Pages static site export, and `@getdot/app-components` |
+| [**Agent BI Benchmark**](benchmarks/agent-bi-bench/README.md) | Reproducible 5-task suite comparing Dot Apps, Streamlit, and Evidence with Playwright Chromium timings & `results.json` |
 
 **More:** [Coding-Agent Skill](skills/dot-app/SKILL.md) · [VS Code / Cursor Extension](vscode-extension/) · [Security Policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [License (Apache 2.0)](LICENSE) · [Third-Party Notices](THIRD_PARTY_NOTICES.md)
