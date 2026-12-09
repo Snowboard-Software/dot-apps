@@ -52,9 +52,25 @@
   margin-bottom: 0.75rem;
 }
 
-/* Same zero specificity — wins over the light rule above purely by order. */
+/* Same zero specificity: wins over the light rule above purely by order. */
 :where(.dark .dot-app-body p) {
   color: rgb(156 163 175);
+}
+
+/* A plain list shows its markers, as HTML draws it: the reset strips them, and app text is
+   written as plain HTML. A list the author gave a class is theirs and keeps the reset's look
+   (`list-disc pl-5` opts back in), so chip rows, card grids and divided rows stay as drawn.
+   The renderer writes class="" on an element its author gave none; a list a script builds has
+   no class attribute. One class outranks the reset's bare `ul`, and an author's <style>
+   (scoped under .dot-app-scope) outranks this. 1.625em leaves room for "10." */
+.dot-app-body :where(ul:not([class]), ul[class='']) {
+  list-style: disc;
+  padding-left: 1.625em;
+}
+
+.dot-app-body :where(ol:not([class]), ol[class='']) {
+  list-style: decimal;
+  padding-left: 1.625em;
 }
 
 /* ── Progress bar animation ── */

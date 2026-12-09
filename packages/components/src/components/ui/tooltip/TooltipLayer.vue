@@ -4,7 +4,7 @@
     id="dot-tooltip"
     ref="floating"
     role="tooltip"
-    class="dot-tooltip z-[10000] flex w-max gap-1.5 rounded-xl bg-gray-900 text-left font-[Inter] text-[12.5px] text-gray-100 opacity-0 shadow-[0_4px_14px_rgb(12_10_9/0.14)] [overflow-wrap:anywhere] [text-wrap:pretty] dark:bg-gray-800 dark:shadow-[0_4px_16px_rgb(0_0_0/0.28),inset_0_1px_0_rgb(255_255_255/0.06)]"
+    class="dot-tooltip z-[10000] flex w-max gap-1.5 rounded-xl bg-gray-900 text-left font-[Inter,'Inter_Fallback',sans-serif] text-[12.5px] text-gray-100 opacity-0 shadow-[0_4px_14px_rgb(12_10_9/0.14)] [overflow-wrap:anywhere] [text-wrap:pretty] dark:bg-gray-800 dark:shadow-[0_4px_16px_rgb(0_0_0/0.28),inset_0_1px_0_rgb(255_255_255/0.06)]"
     :class="[
       rich
         ? 'max-w-[min(320px,calc(100vw-16px))] px-[13px] py-2.5 leading-normal'

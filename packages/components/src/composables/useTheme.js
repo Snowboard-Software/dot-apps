@@ -189,9 +189,8 @@ function contrastTextColor(rgbString) {
   const luminance = relativeLuminance(r, g, b)
   const dark = contrastRatio(luminance, relativeLuminance(45, 35, 25))
   const light = contrastRatio(luminance, 1)
-  if (light >= dark || luminance <= 0.28) return '#ffffff'
-  if (dark < 4.5) return '#000000'
-  return '#2D2319'
+  if (Math.max(dark, light) < 4.5) return '#000000'
+  return dark >= light ? '#2D2319' : '#ffffff'
 }
 
 /**

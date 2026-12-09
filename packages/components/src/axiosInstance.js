@@ -1,5 +1,8 @@
 // Lightweight fetch-based HTTP client with an axios-compatible surface and
-// configurable base URL — zero SaaS auth or workspace interceptors.
+// configurable base URL — delegates to `getDotAppsHost().apiClient` when
+// configured by a host application (such as Dot Cloud UI).
+
+import { getDotAppsHost, hasDotAppsHostOverride, registerDotAppsHostDefault } from '@/host'
 
 let _baseUrl = ''
 
@@ -8,6 +11,9 @@ export function setApiBaseUrl(url) {
 }
 
 export function getApiBaseUrl() {
+  if (hasDotAppsHostOverride('getApiBaseUrl')) {
+    return getDotAppsHost().getApiBaseUrl()
+  }
   return _baseUrl
 }
 
@@ -83,12 +89,33 @@ async function request(method, url, data, config = {}) {
   return { data: responseData, status: res.status, headers: res.headers }
 }
 
-const apiClient = {
+const defaultApiClient = {
   get: (url, config) => request('GET', url, undefined, config),
   post: (url, data, config) => request('POST', url, data, config),
   put: (url, data, config) => request('PUT', url, data, config),
   patch: (url, data, config) => request('PATCH', url, data, config),
   delete: (url, config) => request('DELETE', url, undefined, config),
+  request: (config = {}) => request((config.method || 'GET').toUpperCase(), config.url, config.data, config),
+  setBaseUrl: setApiBaseUrl,
+  getBaseUrl: getApiBaseUrl,
+}
+
+registerDotAppsHostDefault('apiClient', defaultApiClient)
+
+function activeClient() {
+  return hasDotAppsHostOverride('apiClient') ? getDotAppsHost().apiClient : defaultApiClient
+}
+
+const apiClient = {
+  get: (...args) => activeClient().get(...args),
+  post: (...args) => activeClient().post(...args),
+  put: (...args) => activeClient().put(...args),
+  patch: (...args) => activeClient().patch(...args),
+  delete: (...args) => activeClient().delete(...args),
+  request: (...args) => {
+    const client = activeClient()
+    return typeof client.request === 'function' ? client.request(...args) : client(...args)
+  },
   setBaseUrl: setApiBaseUrl,
   getBaseUrl: getApiBaseUrl,
 }

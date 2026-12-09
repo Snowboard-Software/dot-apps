@@ -1,9 +1,13 @@
-// Standalone runtime renders directly without an iframe sandbox broker.
+// Active sandbox broker slot — works out of the box in memory (for iframe
+// hosts like Dot Cloud's AppSandboxFrame) and delegates through
+// `getDotAppsHost()` when overridden by a host.
+
+import { getDotAppsHost } from '@/host'
 
 export function getActiveBroker() {
-  return null
+  return getDotAppsHost().getActiveBroker()
 }
 
-export function setActiveBroker() {
-  return () => {}
+export function setActiveBroker(broker) {
+  return getDotAppsHost().setActiveBroker(broker)
 }

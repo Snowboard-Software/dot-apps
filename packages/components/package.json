@@ -3,16 +3,55 @@
   "version": "0.1.0",
   "description": "Standalone Dot Apps native component library and SPA viewer shell",
   "license": "Apache-2.0",
-  "main": "./dist-lib/dot-app-components.js",
-  "module": "./dist-lib/dot-app-components.js",
+  "main": "./dist-lib/index.js",
+  "module": "./dist-lib/index.js",
+  "sideEffects": [
+    "**/*.css",
+    "*.css"
+  ],
   "exports": {
     ".": {
-      "import": "./dist-lib/dot-app-components.js"
+      "import": "./dist-lib/index.js"
     },
-    "./style.css": "./dist-lib/dot-app-components.css"
+    "./host": {
+      "import": "./dist-lib/host.js"
+    },
+    "./charts": {
+      "import": "./dist-lib/charts.js"
+    },
+    "./table": {
+      "import": "./dist-lib/table.js"
+    },
+    "./ui": {
+      "import": "./dist-lib/ui.js"
+    },
+    "./composables": {
+      "import": "./dist-lib/composables.js"
+    },
+    "./utils": {
+      "import": "./dist-lib/utils.js"
+    },
+    "./plotly": {
+      "import": "./dist-lib/plotly.js"
+    },
+    "./shell": {
+      "import": "./dist-lib/shell.js"
+    },
+    "./style.css": "./dist-lib/dot-app-components.css",
+    "./styles/*": "./src/styles/*",
+    "./tailwind/app.config.js": "./tailwind.app.config.js",
+    "./tailwind/forms.js": "./tailwind.forms.js",
+    "./tailwind/config.js": "./tailwind.config.js",
+    "./tailwind/*": "./tailwind.*.js",
+    "./iconBundlePlugin": "./iconBundlePlugin.js"
   },
   "files": [
-    "dist-lib"
+    "dist-lib",
+    "src/styles",
+    "tailwind.app.config.js",
+    "tailwind.config.js",
+    "tailwind.forms.js",
+    "iconBundlePlugin.js"
   ],
   "browser": {
     "fs": false,

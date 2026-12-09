@@ -1,7 +1,7 @@
 <template>
   <tbody>
     <tr v-for="row in rows" :key="row" class="border-b bg-white dark:border-gray-800 dark:bg-gray-950">
-      <td v-for="col in columns" :key="col" class="px-6 py-4">
+      <td v-for="col in columns" :key="col" :class="cellClass">
         <Skeleton class="h-4 rounded !bg-gray-200 dark:!bg-gray-800" :style="{ width: randomWidth(row, col) }" />
       </td>
     </tr>
@@ -23,6 +23,11 @@
       columns: {
         type: Number,
         default: 10,
+      },
+      // The padding of the table's own cells, so a skeleton row stands as tall as a real one.
+      cellClass: {
+        type: String,
+        default: 'px-6 py-4',
       },
     },
     methods: {

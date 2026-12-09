@@ -6,7 +6,9 @@
     :class="{ 'dot-kpi-mini': compact }"
     @vue:mounted="observeKpiWidth"
   >
-    <div v-if="series" class="dot-kpi-sparklayout">
+    <!-- A tile whose trend is still on its way stands at the trend's height already, so the
+         row does not grow when the trend's rows land after the number's. -->
+    <div v-if="series || trendPending" class="dot-kpi-sparklayout">
       <div class="dot-kpi-sparktext">
         <KpiReading
           ref="readingRef"
@@ -28,6 +30,7 @@
         </div>
       </div>
       <div
+        v-if="series"
         ref="sparkWrap"
         class="dot-kpi-chartwrap"
         :class="{ 'dot-spark-hover-right': sparkHover && kpiSpark && sparkHover.x > kpiSpark.w * 0.82 }"
@@ -170,6 +173,7 @@
           {{ sparkSyncPoint.val }}
         </div>
       </div>
+      <div v-else class="dot-kpi-chartwrap" :style="{ height: `${sparkHeight}px` }" aria-hidden="true" />
     </div>
     <template v-else>
       <KpiReading
@@ -275,6 +279,8 @@
     compact: { type: Boolean, default: false },
     /** The trend's height, where the author set one; otherwise it follows the tile's width. */
     chartHeight: { type: Number, default: null },
+    /** The tile has a trend whose rows have not arrived yet: its place is kept meanwhile. */
+    trendPending: { type: Boolean, default: false },
     name: { type: String, default: 'KPI' },
     label: { type: String, default: 'Current' },
     compareLabel: { type: String, default: 'Previous' },
@@ -662,18 +668,25 @@
   // (@vue:mounted), or the trend stays at 0px.
   let kpiObserver = null
   let kpiObserved = null
+  let kpiWidthFrame = 0
   let sparkObserver = null
   let sparkObserved = null
   function observeKpiWidth() {
-    if (!props.series) return
+    if (!props.series && !props.trendPending) return
     const box = kpiBox.value
     if (box && kpiObserved !== box) {
       kpiObserver?.disconnect()
+      // The width sets the trend's height (SPARK_WIDE_MIN_PX), so it is taken in the next
+      // frame: a height changed inside this callback resizes the boxes the browser has just
+      // measured, which it reports as a ResizeObserver loop.
       kpiObserver = new ResizeObserver(entries => {
-        kpiWidth.value = entries[0].contentRect.width
+        const width = entries[0].contentRect.width
+        cancelAnimationFrame(kpiWidthFrame)
+        kpiWidthFrame = requestAnimationFrame(() => (kpiWidth.value = width))
       })
       kpiObserver.observe(box)
       kpiObserved = box
+      cancelAnimationFrame(kpiWidthFrame)
       kpiWidth.value = box.clientWidth
     }
     const wrap = sparkWrap.value
@@ -750,6 +763,7 @@
   }
   onBeforeUnmount(() => {
     kpiObserver?.disconnect()
+    cancelAnimationFrame(kpiWidthFrame)
     sparkObserver?.disconnect()
     clearSparkHover(syncOrigin)
     clearTimeout(hintLeave)

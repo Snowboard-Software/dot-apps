@@ -20,7 +20,7 @@
         text-anchor="middle"
         dominant-baseline="central"
         class="dot-heat-value"
-        :class="{ 'dot-heat-value--strong': cell.opacity >= 0.48, 'dot-heat-value--neg': cell.neg }"
+        :class="{ 'dot-heat-value--strong': cell.opacity > 0.55, 'dot-heat-value--neg': cell.neg }"
         :style="cell.ink ? { fill: cell.ink } : undefined"
       >
         {{ cell.label }}
@@ -55,7 +55,7 @@
     pointer-events: none;
   }
   .dot-heat-value--strong {
-    fill: hsl(var(--primary-foreground, 0 0% 100%));
+    fill: var(--primary-btn-text, hsl(var(--primary-foreground, 0 0% 100%)));
   }
   .dot-heat-value--neg.dot-heat-value--strong {
     fill: hsl(var(--destructive-foreground, 0 0% 98%));

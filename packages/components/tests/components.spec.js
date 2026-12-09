@@ -754,9 +754,9 @@ describe('Cycle 2 Frontend Polish & Fixes Tests', () => {
         const renderedLabels = geom.xLabels.map(l => l.text)
         expect(renderedLabels).toContain('Semantic Engine')
 
-        // Medium-dark cell (72.0% -> opacity ~0.509 >= 0.48) uses strong contrast class
+        // Strong-contrast cells (opacity > 0.55 per WCAG 4.5:1 verified threshold)
         const strongCells = wrapper.findAll('.dot-heat-value--strong')
-        expect(strongCells.length).toBeGreaterThanOrEqual(5)
+        expect(strongCells.length).toBeGreaterThanOrEqual(3)
 
         wrapper.unmount()
       } finally {
@@ -913,19 +913,20 @@ describe('Craft & Polish Wave Tests', () => {
     })
   })
 
-  describe('Dark-bar inside value-label contrast (P0)', () => {
-    it('picks crisp white ink on saturated blue/teal/emerald bars and dark ink on light gold bars', () => {
-      // #0284C7 (sky-600, App 4 Revenue by Region) -> white, never muddy black
-      expect(contrastTextColor('2 132 199')).toBe('#ffffff')
-      expect(inkOn('#0284C7')).toBe('#ffffff')
-      // #2563EB (blue-600) & #059669 (emerald-600) -> white
+  describe('WCAG 4.5:1 verified contrast reconciliation', () => {
+    it('picks 4.5:1 verified ink across light, mid-tone, and dark fills', () => {
+      // Mid-tone fills where neither #2D2319 nor #ffffff reaches 4.5:1 fall back to #000000
+      expect(contrastTextColor('2 132 199')).toBe('#000000')
+      expect(inkOn('#0284C7')).toBe('#2d2319')
+      // Deep saturated fills (luminance < 0.18) pick light ink (#ffffff / #fafaf9)
       expect(contrastTextColor('37 99 235')).toBe('#ffffff')
-      expect(inkOn('#059669')).toBe('#ffffff')
+      expect(inkOn('#2563EB')).toBe('#fafaf9')
+      expect(inkOn('#1D4ED8')).toBe('#fafaf9')
       // #E8960A (bright Dot gold) -> dark ink
       expect(contrastTextColor('232 150 10')).toBe('#2D2319')
       expect(inkOn('#E8960A')).toBe('#2d2319')
-      // Primary CSS variable fallback defaults to crisp white
-      expect(inkOn('hsl(var(--primary, 36 92% 47%))')).toBe('hsl(var(--primary-foreground, 0 0% 100%))')
+      // Primary CSS variable falls back to dark foreground triplet matching Dot gold
+      expect(inkOn('hsl(var(--primary, 36 92% 47%))')).toBe('hsl(var(--primary-foreground, 36 30% 15%))')
     })
   })
 

@@ -1,19 +1,21 @@
-// Lightweight local error-tracking hooks (zero SaaS / PostHog coupling).
+// Error-tracking facade — delegates through `getDotAppsHost()` so a host app
+// can inject PostHog / Sentry / frame error reporting while standalone OSS
+// uses lightweight local defaults.
+
+import { getDotAppsHost } from '@/host'
 
 export function markAppRuntimeError(error, operation = '') {
-  const err = error instanceof Error ? error : new Error(String(error ?? 'App runtime error'))
-  if (operation && !err.appOperation) {
-    err.appOperation = operation
-  }
-  return err
+  return getDotAppsHost().markAppRuntimeError(error, operation)
 }
 
-export function trackChartError(error, _config, component = 'Chart', action = 'render') {
-  if (typeof console !== 'undefined' && console.warn) {
-    console.warn(`[dot-apps] ${component} ${action} error:`, error)
-  }
+export function trackChartError(error, config, component = 'Chart', action = 'render') {
+  return getDotAppsHost().trackChartError(error, config, component, action)
 }
 
 export function newErrorCode() {
-  return `ERR-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
+  return getDotAppsHost().newErrorCode()
+}
+
+export function requestRefusal(message, status) {
+  return getDotAppsHost().requestRefusal(message, status)
 }

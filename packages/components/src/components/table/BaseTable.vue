@@ -1,5 +1,5 @@
 <template>
-  <div v-scroll-fade class="table-wrapper" :class="wrapperClass">
+  <div ref="wrapperRef" v-scroll-fade class="table-wrapper" :class="wrapperClass">
     <table
       ref="tableRef"
       class="primary-table"
@@ -101,6 +101,7 @@
     },
     setup(props) {
       const tableRef = ref(null)
+      const wrapperRef = ref(null)
       const tableId = `rtc-table-${++tableIdCounter}`
       let resizer = null
       let observer = null
@@ -108,6 +109,7 @@
       let initTimeout = null
       let lastColumns = null
       let lastBody = null
+      let lastWidth = 0
 
       const followPointer = () => resizer?.syncHandleWidths()
 
@@ -172,9 +174,22 @@
 
         // A kept-mounted view may start hidden. Measuring it then would pin every
         // column to minWidth; initialize only once layout becomes measurable.
+        // The library pins each column in pixels and follows only the window's size: a table whose
+        // box changes width on its own (a panel beside it closed or resized) lays its columns out
+        // again, as when it first opened.
         if (tableRef.value) {
-          visibilityObserver = new ResizeObserver(initResizer)
+          visibilityObserver = new ResizeObserver(entries => {
+            const box = entries?.find(entry => entry.target === wrapperRef.value)
+            const width = box ? Math.round(box.contentRect.width) : lastWidth
+            const resized = Boolean(box && resizer && lastWidth && width !== lastWidth)
+            if (box) lastWidth = width
+            if (!resized) return initResizer()
+            lastColumns = null
+            if (initTimeout) clearTimeout(initTimeout)
+            initTimeout = setTimeout(initResizer, 100)
+          })
           visibilityObserver.observe(tableRef.value)
+          if (wrapperRef.value) visibilityObserver.observe(wrapperRef.value)
         }
 
         // Watch for changes in table content to reinitialize
@@ -212,6 +227,7 @@
 
       return {
         tableRef,
+        wrapperRef,
         tableId,
       }
     },

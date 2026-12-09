@@ -265,7 +265,8 @@ class DatasetResult(BaseModel):
     # None on a fresh execution (= just now). Feeds the "data as of" UI.
     computed_at: str | None = None
     # Where this result came from, for speed telemetry: executed | memo | stale | skipped.
-    served_from: str | None = None
+    # Kept off the wire, the memo files and the build shell.
+    served_from: str | None = Field(default=None, exclude=True)
     # Start offset (ms) relative to the start of the DAG run (for waterfall visualization).
     started_offset_ms: int | None = None
     # Dev-only captured stdout from `<query type="python">` for the in-browser Query Inspector.

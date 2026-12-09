@@ -27,7 +27,7 @@ cannot override a viewer-bound filter (or any filter marked ``locked="true"`` or
 from __future__ import annotations
 
 import re
-from collections.abc import Generator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
@@ -167,6 +167,9 @@ def resolve_viewer_defaults(
     params: Mapping[str, Any] | None,
     org_id: str,
     user: dict[str, Any] | None,
+    *,
+    value_resolver: Callable[[str, str, str, dict[str, Any] | None], Any] | None = None,
+    enforce_by_default: bool = True,
 ) -> dict[str, Any]:
     """Return `params` with every viewer-token default replaced by its value.
 
@@ -188,6 +191,7 @@ def resolve_viewer_defaults(
             "by a signed-in member of this workspace."
         )
 
+    resolver = value_resolver or _resolved_value
     resolved: dict[str, Any] = dict(params or {})
     for key, token in tokens.items():
         param = resolved[key]
@@ -195,15 +199,21 @@ def resolve_viewer_defaults(
         type_error = viewer_default_type_error(param_type, token)
         if type_error:
             raise ViewerScopeError(type_error)
-        value = _resolved_value(token, param_type, org_id, user)
-        enforced = bool(_param_field(param, "enforced")) or not bool(_param_field(param, "editable"))
-        if isinstance(param, Mapping):
-            resolved[key] = {**param, "default": value, "enforced": enforced}
+        value = resolver(token, param_type, org_id, user)
+        if enforce_by_default:
+            enforced = bool(_param_field(param, "enforced")) or not bool(_param_field(param, "editable"))
+            if isinstance(param, Mapping):
+                resolved[key] = {**param, "default": value, "enforced": enforced}
+            else:
+                updates: dict[str, Any] = {"default": value}
+                if hasattr(param, "enforced"):
+                    updates["enforced"] = enforced
+                resolved[key] = param.model_copy(update=updates)
         else:
-            updates: dict[str, Any] = {"default": value}
-            if hasattr(param, "enforced"):
-                updates["enforced"] = enforced
-            resolved[key] = param.model_copy(update=updates)
+            if isinstance(param, Mapping):
+                resolved[key] = {**param, "default": value}
+            else:
+                resolved[key] = param.model_copy(update={"default": value})
     return resolved
 
 
@@ -217,15 +227,21 @@ def params_without_viewer_defaults(params: Mapping[str, Any] | None) -> dict[str
     everything. Treating it as unset is both true and useful: the build sees the
     shape of the data, and the token still travels into the artifact for the
     runtime to resolve per viewer.
+
+    Also clears ``enforced`` to ``False`` on those cleared viewer-token params so
+    headless builds never trip ``ERR-RLS-SCOPE`` on the unset default.
     """
     tokens = source_viewer_tokens(params)
     resolved: dict[str, Any] = dict(params or {})
     for key in tokens:
         param = resolved[key]
         if isinstance(param, Mapping):
-            resolved[key] = {**param, "default": None}
+            resolved[key] = {**param, "default": None, "enforced": False}
         else:
-            resolved[key] = param.model_copy(update={"default": None})
+            updates: dict[str, Any] = {"default": None}
+            if hasattr(param, "enforced"):
+                updates["enforced"] = False
+            resolved[key] = param.model_copy(update=updates)
     return resolved
 
 
@@ -233,6 +249,9 @@ def document_with_viewer_defaults(
     document: DotDocument,
     org_id: str,
     user: dict[str, Any] | None,
+    *,
+    value_resolver: Callable[[str, str, str, dict[str, Any] | None], Any] | None = None,
+    enforce_by_default: bool = True,
 ) -> DotDocument:
     """A copy of `document` whose filter defaults are resolved for `user`.
 
@@ -243,7 +262,13 @@ def document_with_viewer_defaults(
     params = getattr(config, "params", None) if config is not None else None
     if config is None or not source_viewer_tokens(params):
         return document
-    resolved = resolve_viewer_defaults(params, org_id, user)
+    resolved = resolve_viewer_defaults(
+        params,
+        org_id,
+        user,
+        value_resolver=value_resolver,
+        enforce_by_default=enforce_by_default,
+    )
     return document.model_copy(update={"config": config.model_copy(update={"params": resolved})})
 
 

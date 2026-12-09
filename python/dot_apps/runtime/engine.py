@@ -2162,10 +2162,16 @@ class AppRuntimeEngine:
         run_start = time.monotonic()
         start_offsets: dict[str, int] = {}
 
+        def _dataset_event_payload(ds_res: DatasetResult) -> dict[str, Any]:
+            payload = ds_res.model_dump(mode="json")
+            if ds_res.served_from is not None:
+                payload["served_from"] = ds_res.served_from
+            return payload
+
         for bname, berr in blocked_action_errors.items():
             ds = DatasetResult(query_name=bname, status="failed", error=berr)
             datasets[bname] = ds
-            yield {"type": "dataset", "query_name": bname, "dataset": ds.model_dump(mode="json")}
+            yield {"type": "dataset", "query_name": bname, "dataset": _dataset_event_payload(ds)}
 
         if selected:
             max_workers = min(8, max(1, len(selected)))
@@ -2216,7 +2222,7 @@ class AppRuntimeEngine:
                         datasets[name] = ds
                         if cancel_event is not None and cancel_event.is_set():
                             continue
-                        yield {"type": "dataset", "query_name": name, "dataset": ds.model_dump(mode="json")}
+                        yield {"type": "dataset", "query_name": name, "dataset": _dataset_event_payload(ds)}
 
                         for art in self._build_artifacts_for_dataset(doc, ds):
                             artifacts[art.card_id] = art
@@ -2243,7 +2249,7 @@ class AppRuntimeEngine:
                     error=f"Query '{name}' could not run because of a cyclic dependency in `inputs=`.",
                 )
                 datasets[name] = ds
-                yield {"type": "dataset", "query_name": name, "dataset": ds.model_dump(mode="json")}
+                yield {"type": "dataset", "query_name": name, "dataset": _dataset_event_payload(ds)}
 
         # Emit pre-rendered sibling `{app_stem}.assets/*.chart.json` artifacts (offline Dot Cloud charts/maps)
         if only_queries is None:

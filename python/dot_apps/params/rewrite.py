@@ -33,6 +33,11 @@ from sqlglot import exp as _exp
 from sqlglot.errors import ErrorLevel
 from sqlglot.tokens import Token, TokenType
 
+try:
+    from sqlglot.expressions import Expr as _SqlExpr
+except ImportError:
+    from sqlglot.expressions import Expression as _SqlExpr
+
 from dot_apps.params.adapters._native import coerce_toggle
 from dot_apps.params.looker_syntax import (
     check_parenthesis_balance,
@@ -172,35 +177,35 @@ class _RawSQL:
         self.expr = expr
 
 
-def _current_date() -> _exp.Expression:
+def _current_date() -> _SqlExpr:
     return _exp.CurrentDate()
 
 
-def _interval_days(days: int) -> _exp.Expression:
+def _interval_days(days: int) -> _SqlExpr:
     return _exp.Interval(this=_exp.Literal.number(days), unit=_exp.Var(this="DAY"))
 
 
-def _interval_months(months: int) -> _exp.Expression:
+def _interval_months(months: int) -> _SqlExpr:
     return _exp.Interval(this=_exp.Literal.number(months), unit=_exp.Var(this="MONTH"))
 
 
-def _interval_years(years: int) -> _exp.Expression:
+def _interval_years(years: int) -> _SqlExpr:
     return _exp.Interval(this=_exp.Literal.number(years), unit=_exp.Var(this="YEAR"))
 
 
-def _date_sub_days(days: int) -> _exp.Expression:
+def _date_sub_days(days: int) -> _SqlExpr:
     return _exp.Sub(this=_current_date(), expression=_interval_days(days))
 
 
-def _date_sub_months(months: int) -> _exp.Expression:
+def _date_sub_months(months: int) -> _SqlExpr:
     return _exp.Sub(this=_current_date(), expression=_interval_months(months))
 
 
-def _date_trunc(unit: str) -> _exp.Expression:
+def _date_trunc(unit: str) -> _SqlExpr:
     return _exp.DateTrunc(this=_current_date(), unit=_exp.Literal.string(unit))
 
 
-def _date_trunc_month_offset(months: int) -> _exp.Expression:
+def _date_trunc_month_offset(months: int) -> _SqlExpr:
     """DATE_TRUNC('month', CURRENT_DATE - INTERVAL N MONTH).
 
     Uses MONTH intervals (not days) so "last_month" on March 31
@@ -212,7 +217,7 @@ def _date_trunc_month_offset(months: int) -> _exp.Expression:
     )
 
 
-def _date_trunc_quarter_offset(months: int) -> _exp.Expression:
+def _date_trunc_quarter_offset(months: int) -> _SqlExpr:
     """DATE_TRUNC('quarter', CURRENT_DATE - INTERVAL N MONTH)."""
     return _exp.DateTrunc(
         this=_exp.Sub(this=_current_date(), expression=_interval_months(months)),
@@ -220,7 +225,7 @@ def _date_trunc_quarter_offset(months: int) -> _exp.Expression:
     )
 
 
-def _date_trunc_year_offset(years: int) -> _exp.Expression:
+def _date_trunc_year_offset(years: int) -> _SqlExpr:
     """DATE_TRUNC('year', CURRENT_DATE - INTERVAL N YEAR)."""
     return _exp.DateTrunc(
         this=_exp.Sub(this=_current_date(), expression=_interval_years(years)),
@@ -230,7 +235,7 @@ def _date_trunc_year_offset(years: int) -> _exp.Expression:
 
 # Map preset → sqlglot expression builder
 # Uses calendar-aware intervals (MONTH/YEAR) not fixed day counts
-_RELATIVE_DATE_EXPRS: dict[str, _exp.Expression] = {
+_RELATIVE_DATE_EXPRS: dict[str, _SqlExpr] = {
     "today": _current_date(),
     "yesterday": _date_sub_days(1),
     "last_7_days": _date_sub_days(7),
@@ -1027,7 +1032,7 @@ def _in_string_or_comment(tokens: list[Token], pos: int) -> bool:
 _LEADING_TRIVIA_RE = re.compile(r"(?:\s|--[^\n]*\n|/\*.*?\*/)*", re.DOTALL)
 
 
-def _parse_statements(sql: str, dialect: str) -> tuple[list[_exp.Expr], str, str] | None:
+def _parse_statements(sql: str, dialect: str) -> tuple[list[_SqlExpr], str, str] | None:
     prefixes = [""]
     trivia_match = _LEADING_TRIVIA_RE.match(sql)
     after_trivia = sql[trivia_match.end() :] if trivia_match is not None else sql
@@ -1099,7 +1104,7 @@ def _membership_splice(tokens: list[Token], ti: int, name: str, op: TokenType) -
     return None
 
 
-def _is_identifier_like(lhs: _exp.Expression, tokens: list[Token], ti: int, body: str) -> bool:
+def _is_identifier_like(lhs: _SqlExpr, tokens: list[Token], ti: int, body: str) -> bool:
     if isinstance(lhs, _exp.Column):
         return True
     # In backtick dialects a double-quoted LHS parses as a string literal, but
@@ -1116,7 +1121,7 @@ def _is_identifier_like(lhs: _exp.Expression, tokens: list[Token], ti: int, body
 # is an array-transparent wrapper and the walk terminates at a list consumer.
 
 
-def _is_transparent(parent: _exp.Expr, current: _exp.Expr, node: _exp.Column, multi: bool) -> bool:
+def _is_transparent(parent: _SqlExpr, current: _SqlExpr, node: _exp.Column, multi: bool) -> bool:
     if isinstance(parent, _exp.Paren):
         return current is parent.this
     if isinstance(parent, _exp.Array):
@@ -1147,9 +1152,9 @@ def _is_transparent(parent: _exp.Expr, current: _exp.Expr, node: _exp.Column, mu
     return False
 
 
-def _walk_wrappers(node: _exp.Column, multi: bool) -> tuple[_exp.Expr | None, _exp.Expr, list[_exp.Expr]]:
-    current: _exp.Expr = node
-    wrappers: list[_exp.Expr] = []
+def _walk_wrappers(node: _exp.Column, multi: bool) -> tuple[_SqlExpr | None, _SqlExpr, list[_SqlExpr]]:
+    current: _SqlExpr = node
+    wrappers: list[_SqlExpr] = []
     while current.parent is not None and _is_transparent(current.parent, current, node, multi):
         wrappers.append(current.parent)
         current = current.parent
@@ -1164,9 +1169,9 @@ _ANONYMOUS_QUANTIFIERS = frozenset({"any", "all"})
 
 
 def _consumer_kind(
-    parent: _exp.Expr | None,
-    current: _exp.Expr,
-    wrappers: list[_exp.Expr],
+    parent: _SqlExpr | None,
+    current: _SqlExpr,
+    wrappers: list[_SqlExpr],
     multi: bool,
 ) -> str | None:
     if parent is None:

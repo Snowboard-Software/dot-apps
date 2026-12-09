@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { getDotAppsHost, hasDotAppsHostOverride, registerDotAppsHostDefault } from '@/host'
 
 const STORAGE_KEY = 'dot-apps-theme'
 
@@ -20,31 +21,47 @@ function applyDarkClass(dark) {
   document.documentElement.classList.toggle('dark', Boolean(dark))
 }
 
-export const useUserStore = defineStore('user', () => {
-  const isDarkMode = ref(readInitialDarkMode())
-  const user = ref(null)
+let _defaultStore = null
 
-  applyDarkClass(isDarkMode.value)
+function defaultUseUserStore(...args) {
+  if (!_defaultStore) {
+    _defaultStore = defineStore('user', () => {
+      const isDarkMode = ref(readInitialDarkMode())
+      const user = ref(null)
 
-  function setDarkMode(value) {
-    const next = Boolean(value)
-    isDarkMode.value = next
-    applyDarkClass(next)
-    try {
-      window.localStorage.setItem(STORAGE_KEY, next ? 'dark' : 'light')
-    } catch {
-      /* ignore storage errors */
-    }
+      applyDarkClass(isDarkMode.value)
+
+      function setDarkMode(value) {
+        const next = Boolean(value)
+        isDarkMode.value = next
+        applyDarkClass(next)
+        try {
+          window.localStorage.setItem(STORAGE_KEY, next ? 'dark' : 'light')
+        } catch {
+          /* ignore storage errors */
+        }
+      }
+
+      function toggleDarkMode() {
+        setDarkMode(!isDarkMode.value)
+      }
+
+      return {
+        isDarkMode,
+        user,
+        setDarkMode,
+        toggleDarkMode,
+      }
+    })
   }
+  return _defaultStore(...args)
+}
 
-  function toggleDarkMode() {
-    setDarkMode(!isDarkMode.value)
-  }
+registerDotAppsHostDefault('useUserStore', defaultUseUserStore)
 
-  return {
-    isDarkMode,
-    user,
-    setDarkMode,
-    toggleDarkMode,
+export function useUserStore(...args) {
+  if (hasDotAppsHostOverride('useUserStore')) {
+    return getDotAppsHost().useUserStore(...args)
   }
-})
+  return defaultUseUserStore(...args)
+}

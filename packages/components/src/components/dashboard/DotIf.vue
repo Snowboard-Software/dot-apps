@@ -65,31 +65,22 @@
     },
   }
 
-  const OPERATORS = ['>=', '<=', '!=', '==', '>', '<']
+  // `column op value`, split at the first operator (`>=`, `<=`, `<>` and `==` before the
+  // `>`, `<` or `=` they begin with). A single `=` is equality, as in SQL and a control's
+  // `disabled-when`, and `<>` is SQL's `!=`.
+  const CONDITION = /^(.+?)\s*(>=|<=|<>|!=|==|=|>|<)\s*(.*)$/s
 
   function evaluateCondition(expr, row) {
-    // Find which operator is used
-    let op = null
-    let opIndex = -1
-    for (const candidate of OPERATORS) {
-      const idx = expr.indexOf(candidate)
-      if (idx !== -1) {
-        op = candidate
-        opIndex = idx
-        break
-      }
-    }
-    if (!op) return false
-
-    const columnName = expr.slice(0, opIndex).trim()
-    let rawValue = expr.slice(opIndex + op.length).trim()
+    const match = CONDITION.exec(expr)
+    if (!match) return false
+    const [, column, op, rawValue] = match
 
     // Get the actual column value from the row
-    const actual = row[columnName]
+    const actual = row[column.trim()]
     if (actual === undefined) return false
 
     // Parse the literal value on the right side
-    const expected = parseLiteral(rawValue)
+    const expected = parseLiteral(rawValue.trim())
 
     switch (op) {
       case '>':
@@ -100,13 +91,25 @@
         return Number(actual) >= Number(expected)
       case '<=':
         return Number(actual) <= Number(expected)
+      case '=':
       case '==':
-        return String(actual) === String(expected)
+        return equals(actual, expected)
       case '!=':
-        return String(actual) !== String(expected)
+      case '<>':
+        return !equals(actual, expected)
       default:
         return false
     }
+  }
+
+  // A number in the condition matches the same number however the row writes it: a NUMERIC
+  // column arrives as text with its scale ("0.00"). Anything else compares as text, so an
+  // empty or missing value never equals 0.
+  function equals(actual, expected) {
+    const numeric =
+      typeof actual === 'number' || (typeof actual === 'string' && actual.trim() !== '' && !isNaN(Number(actual)))
+    if (typeof expected === 'number' && numeric) return Number(actual) === expected
+    return String(actual) === String(expected)
   }
 
   function parseLiteral(raw) {

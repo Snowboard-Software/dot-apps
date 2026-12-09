@@ -10,7 +10,7 @@
  */
 const FONTS = {
   Inter: {
-    fallback: 'sans-serif',
+    fallback: "'Inter Fallback', sans-serif",
     sheets: () =>
       Promise.all([
         import('@fontsource/inter/400.css?inline'),

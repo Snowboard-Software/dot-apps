@@ -12,6 +12,7 @@ import {
 } from '@/utils/markdownLinks'
 import LoadingIcon from '@/components/icons/LoadingIcon.vue'
 import { setApiBaseUrl } from '@/axiosInstance'
+import { configureDotAppsHost } from '@/host'
 import { setGlobalStore } from '@/utils/notificationQueue'
 import { useGlobalStore } from '@/stores/globalStore'
 import { installAppBranding } from '@/utils/appBranding'
@@ -42,7 +43,8 @@ export const DOMPURIFY_OPTIONS = {
   hooks: chatMarkdownSanitizerHooks,
 }
 
-export function installDotApps(app, { baseUrl } = {}) {
+export function installDotApps(app, { baseUrl, host } = {}) {
+  if (host) configureDotAppsHost(host)
   if (baseUrl !== undefined) setApiBaseUrl(baseUrl)
   installBundledIcons()
 

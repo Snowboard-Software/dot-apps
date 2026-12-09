@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 import re
 import textwrap
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from difflib import get_close_matches
 from typing import Any
@@ -799,6 +799,13 @@ def parse_dot_html(
     _migrated: bool = False,
     *,
     defaults: DotDocument | DotConfig | None = None,
+    v1_migrator: Callable[[str], str] | None = None,
+    enforce_viewer_defaults: bool = True,
+    require_raw_sql_connection: bool = False,
+    malloy_is_request: bool = False,
+    ignore_meta_connection: bool = False,
+    reject_action_trigger: bool = False,
+    expand_theme_presets: bool = True,
 ) -> tuple[DotDocument, list[CompilationError]]:
     """Parse a `.app` string into a DotDocument + list of errors."""
     errors: list[CompilationError] = []
@@ -825,12 +832,14 @@ def parse_dot_html(
         description,
         category,
     ) = _extract_meta(soup)
+    if ignore_meta_connection:
+        default_connection = ""
     present_meta_names = {
         _tag_attr_str(m, "name").strip().lower() for m in soup.find_all("meta") if _tag_attr_str(m, "name").strip()
     }
     defaults_config: DotConfig | None = defaults.config if isinstance(defaults, DotDocument) else defaults
     if isinstance(defaults, DotDocument):
-        if "connection" not in present_meta_names and defaults.default_connection:
+        if not ignore_meta_connection and "connection" not in present_meta_names and defaults.default_connection:
             default_connection = defaults.default_connection
         if "model" not in present_meta_names and defaults.default_model:
             default_model = defaults.default_model
@@ -842,16 +851,24 @@ def parse_dot_html(
             owner = defaults.owner
 
     config = DotConfig()
-    _extract_theme(soup, config, errors)
+    _extract_theme(soup, config, errors, expand_theme_presets=expand_theme_presets)
     _validate_sections(soup, errors)
-    _extract_filters(soup, config, errors)
+    _extract_filters(soup, config, errors, enforce_viewer_defaults=enforce_viewer_defaults)
     if defaults_config is not None:
         _merge_workspace_defaults(config, defaults_config)
     if auto_cross_filter is not None:
         config.auto_cross_filter = auto_cross_filter
 
     queries, query_names = _extract_queries(
-        soup, default_lead_table, errors, query_mask, default_connection=default_connection, default_model=default_model
+        soup,
+        default_lead_table,
+        errors,
+        query_mask,
+        default_connection=default_connection,
+        default_model=default_model,
+        require_raw_sql_connection=require_raw_sql_connection,
+        malloy_is_request=malloy_is_request,
+        reject_action_trigger=reject_action_trigger,
     )
 
     body_tag = soup.find("body")
@@ -898,9 +915,20 @@ def parse_dot_html(
     # re-parse once, so a reopened old app renders instead of silently empty.
     # Sources the v2 parser already handles are never touched.
     if not doc.queries and not _migrated:
-        migrated = _migrate_v1_in_memory(source)
+        migrated = v1_migrator(source) if v1_migrator is not None else _migrate_v1_in_memory(source)
         if migrated != source:
-            return parse_dot_html(migrated, _migrated=True, defaults=defaults)
+            return parse_dot_html(
+                migrated,
+                _migrated=True,
+                defaults=defaults,
+                v1_migrator=v1_migrator,
+                enforce_viewer_defaults=enforce_viewer_defaults,
+                require_raw_sql_connection=require_raw_sql_connection,
+                malloy_is_request=malloy_is_request,
+                ignore_meta_connection=ignore_meta_connection,
+                reject_action_trigger=reject_action_trigger,
+                expand_theme_presets=expand_theme_presets,
+            )
     _derive_required_columns(doc)
 
     # Assign every card a unique id so card_ids can't collide downstream.
@@ -1267,7 +1295,13 @@ def _extract_meta(soup: BeautifulSoup) -> tuple[str, str, bool | None, str, str,
     )
 
 
-def _extract_theme(soup: BeautifulSoup, config: DotConfig, errors: list[CompilationError]) -> None:
+def _extract_theme(
+    soup: BeautifulSoup,
+    config: DotConfig,
+    errors: list[CompilationError],
+    *,
+    expand_theme_presets: bool = True,
+) -> None:
     """Parse the `<theme>` tag (if present) into `config.theme`."""
     theme_tag = soup.find("theme")
     if not theme_tag:
@@ -1277,7 +1311,7 @@ def _extract_theme(soup: BeautifulSoup, config: DotConfig, errors: list[Compilat
     preset_raw = _tag_attr(theme_tag, "preset")
     preset_key = preset_raw.strip().lower() if preset_raw and preset_raw.strip() else None
     preset_defaults: dict[str, Any] = {}
-    if preset_key is not None:
+    if expand_theme_presets and preset_key is not None:
         if preset_key in THEME_PRESETS:
             preset_defaults = THEME_PRESETS[preset_key]
         else:
@@ -1393,7 +1427,7 @@ def _extract_theme(soup: BeautifulSoup, config: DotConfig, errors: list[Compilat
         title_size = None
 
     config.theme = DotTheme(
-        preset=preset_key if preset_key in THEME_PRESETS else preset_raw,
+        preset=(preset_key if preset_key in THEME_PRESETS else preset_raw) if expand_theme_presets else preset_raw,
         color=_tag_attr(theme_tag, "color") or preset_defaults.get("color"),
         space=space if space is not None else (preset_defaults.get("space") if space_raw is None else None),
         style=_tag_attr(theme_tag, "style") or preset_defaults.get("style"),
@@ -1407,7 +1441,13 @@ def _extract_theme(soup: BeautifulSoup, config: DotConfig, errors: list[Compilat
     )
 
 
-def _extract_filters(soup: BeautifulSoup, config: DotConfig, errors: list[CompilationError]) -> None:
+def _extract_filters(
+    soup: BeautifulSoup,
+    config: DotConfig,
+    errors: list[CompilationError],
+    *,
+    enforce_viewer_defaults: bool = True,
+) -> None:
     """Parse every `<filter>` tag in `<head>` into `config.params`."""
     for filt in soup.find_all("filter"):
         name = _tag_attr(filt, "name")
@@ -1585,7 +1625,7 @@ def _extract_filters(soup: BeautifulSoup, config: DotConfig, errors: list[Compil
         is_editable = editable_attr is not None and (editable_attr == "" or _bool_attr(editable_attr))
         locked_attr = filt.get("locked")
         is_locked = locked_attr is not None and (locked_attr == "" or _bool_attr(locked_attr))
-        enforced = is_locked or (bool(default_token) and not is_editable)
+        enforced = is_locked or (enforce_viewer_defaults and bool(default_token) and not is_editable)
 
         config.params[key] = DotParam(
             name=name,
@@ -1667,6 +1707,9 @@ def _extract_queries(
     *,
     default_connection: str = "",
     default_model: str = "",
+    require_raw_sql_connection: bool = False,
+    malloy_is_request: bool = False,
+    reject_action_trigger: bool = False,
 ) -> tuple[list[DotQuery], set[str]]:
     """Parse every `<query>` tag into `DotQuery` objects."""
     queries: list[DotQuery] = []
@@ -1773,12 +1816,30 @@ def _extract_queries(
         if (
             canonical_kind == "malloy"
             and raw_type == "malloy"
-            and not src
-            and (_tag_attr(q, "request") or (not model and not _MALLOY_LITERAL_RE.match(body or "") and lead_table))
+            and (
+                malloy_is_request
+                or (
+                    not src
+                    and (
+                        _tag_attr(q, "request")
+                        or (not model and not _MALLOY_LITERAL_RE.match(body or "") and lead_table)
+                    )
+                )
+            )
         ):
             canonical_kind = "sql_request"
 
         # Kind-specific validation.
+        if reject_action_trigger and trigger == "action":
+            on_demand = True
+            errors.append(
+                CompilationError(
+                    element=f'query[name="{name}"]',
+                    attr="trigger",
+                    message=f"Query '{name}' uses trigger=\"action\", which is not supported in this runtime.",
+                    start_line=getattr(q, "sourceline", None),
+                )
+            )
         if canonical_kind in _REQUEST_FORM_KINDS and not lead_table:
             errors.append(
                 CompilationError(
@@ -1788,6 +1849,19 @@ def _extract_queries(
                         f"Request-form query '{name}' needs a lead-table — set "
                         "`lead-table=` on the tag, or a file-level "
                         '`<meta name="lead-table" content="...">` default.'
+                    ),
+                    start_line=getattr(q, "sourceline", None),
+                )
+            )
+        if require_raw_sql_connection and canonical_kind == "sql" and not connection and not lead_table:
+            # raw-sql has no lead-table hint to derive a connection from.
+            errors.append(
+                CompilationError(
+                    element=f'query[name="{name}"]',
+                    attr="connection",
+                    message=(
+                        f"Raw-SQL query '{name}' needs either `connection=` or "
+                        "`lead-table=` (for catalog-derived connection)"
                     ),
                     start_line=getattr(q, "sourceline", None),
                 )
@@ -2272,15 +2346,19 @@ def query_consumers(doc: DotDocument) -> QueryConsumers:
     same-origin `<script src>` can hold app-specific SDK calls this scan can't see, so
     it counts as dynamic access; CDN-origin libraries are assumed generic.
     """
-    from urllib.parse import urlsplit
+    from urllib.parse import urlparse
 
     def origin_of(url: str | None) -> str | None:
         if not url:
             return None
-        parts = urlsplit(str(url).strip())
-        if parts.scheme in {"http", "https"} and parts.netloc:
-            return f"{parts.scheme}://{parts.netloc}"
-        return None
+        try:
+            parsed = urlparse(str(url).strip())
+        except (ValueError, AttributeError):
+            return None
+        if not parsed.netloc:
+            return None
+        scheme = parsed.scheme if parsed.scheme in ("http", "https") else "https"
+        return f"{scheme}://{parsed.netloc}"
 
     declared = {query.name for query in doc.queries}
     consumers: dict[str, set[str]] = {}

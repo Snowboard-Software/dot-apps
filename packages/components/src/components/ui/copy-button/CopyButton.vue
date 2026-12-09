@@ -3,7 +3,9 @@
        COPY_RESET_MS. That replaces a "Copied." toast, which confirms a click at the
        far edge of the screen. The live region keeps the confirmation audible.
        Style it with a class like any button (e.g. class="dt-icon-btn"); a default
-       slot adds a label after the icon and receives { copied }. -->
+       slot adds a label after the icon and receives { copied }. The slot renders in both
+       states, stacked in one cell with the inactive one hidden, so the button is always as
+       wide as its longer label and "Copy" turning into "Copied" moves nothing beside it. -->
   <button
     type="button"
     class="motion-press"
@@ -12,7 +14,10 @@
     @click.stop="copy"
   >
     <IconSwap :swapped="copied" icon="lucide:copy" swapped-icon="lucide:check" :icon-class="iconClass" />
-    <slot :copied="copied" />
+    <span v-if="$slots.default" class="copy-button-labels inline-grid">
+      <span :class="{ invisible: copied }" :aria-hidden="copied || undefined"><slot :copied="false" /></span>
+      <span :class="{ invisible: !copied }" :aria-hidden="!copied || undefined"><slot :copied="true" /></span>
+    </span>
     <span class="sr-only" aria-live="polite">{{ copied ? 'Copied' : '' }}</span>
   </button>
 </template>
@@ -40,3 +45,9 @@
     else notify.error('Could not copy to the clipboard.')
   }
 </script>
+
+<style scoped>
+  .copy-button-labels > * {
+    grid-area: 1 / 1;
+  }
+</style>

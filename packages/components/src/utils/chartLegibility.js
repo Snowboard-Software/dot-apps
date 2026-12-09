@@ -427,7 +427,7 @@ let measureCtx = null
 const measured = new Map()
 const MEASURED_MAX = 5000
 /** Rendered width of `text` in px at the given font. */
-export function measureText(text, size = 12, family = 'Inter, sans-serif') {
+export function measureText(text, size = 12, family = "Inter, 'Inter Fallback', sans-serif") {
   if (measureCtx === null && typeof document !== 'undefined') {
     measureCtx = document.createElement('canvas').getContext?.('2d') || false
   }

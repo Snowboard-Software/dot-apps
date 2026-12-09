@@ -1,15 +1,29 @@
-// Lightweight local analytics stub (zero SaaS / PostHog telemetry).
+// Analytics facade — delegates through `getDotAppsHost()` so a host app can
+// inject its telemetry while standalone OSS remains a zero-telemetry no-op.
 
-export const ANALYTICS_EVENTS = {
-  CHART_RENDERER: 'chart_renderer',
-}
+import { getDotAppsHost } from '@/host'
+
+export const ANALYTICS_EVENTS = new Proxy(
+  {},
+  {
+    get(_target, prop) {
+      return getDotAppsHost().ANALYTICS_EVENTS?.[prop]
+    },
+    ownKeys() {
+      return Reflect.ownKeys(getDotAppsHost().ANALYTICS_EVENTS || {})
+    },
+    getOwnPropertyDescriptor(_target, prop) {
+      const events = getDotAppsHost().ANALYTICS_EVENTS || {}
+      if (!(prop in events)) return undefined
+      return { configurable: true, enumerable: true, value: events[prop] }
+    },
+  }
+)
 
 export function isDevelopmentHost() {
-  if (typeof window === 'undefined') return false
-  const host = window.location?.hostname || ''
-  return host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0'
+  return getDotAppsHost().isDevelopmentHost()
 }
 
-export function track() {
-  // No-op in standalone OSS runtime.
+export function track(...args) {
+  return getDotAppsHost().track(...args)
 }

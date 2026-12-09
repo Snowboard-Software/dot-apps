@@ -134,15 +134,29 @@ def card_rows_hash(rows: list[dict[str, Any]]) -> str:
     return quick_hash(sample)
 
 
-def _params_schema_signature(params: list[dict[str, Any]]) -> str:
-    """Canonicalize a param schema for signature purposes.
+def compile_param_inputs(params: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+    """The fields of a query's threaded filters that can change its compiled SQL: name, type
+    and column (a tree's column lists its levels), sorted by name.
 
-    Key-sorted JSON dump so equivalent schemas with different field order
-    produce the same signature. Values are runtime state, not schema — we
-    exclude the `default` field's identity from schema change detection by
-    passing params through unchanged (default IS schema here, because
-    changing the default should re-compile).
+    The compile prompt gives each filter the idiom these three spell. Its label or description
+    only words the filter, its default is bound only to check a candidate, and its options,
+    widget and the rest are what the control shows, so editing them keeps the SQL. The app lock
+    compares the same projection (`app_lock.normalize_lock_params`).
     """
+    projected = [
+        {
+            "name": str(p.get("name") or ""),
+            "type": str(p.get("type") or ""),
+            "column": str(p.get("column") or p.get("name") or ""),
+        }
+        for p in (params or [])
+    ]
+    return sorted(projected, key=lambda d: d["name"])
+
+
+def _legacy_params_schema(params: list[dict[str, Any]] | None) -> str:
+    """How signatures stored before #5977 hashed a query's filters: every field of each, label,
+    default and options included."""
     normalized = sorted(
         (dict(sorted(p.items(), key=lambda kv: kv[0])) for p in (params or [])),
         key=lambda d: d.get("name", ""),
@@ -158,6 +172,8 @@ def query_signature(
     connector_type: str = "",
     declared_query_type: str = "",
     effective_connection: str = "",
+    *,
+    legacy: bool = False,
 ) -> str:
     """Signature for a request-form query's compiled SQL template.
 
@@ -165,13 +181,16 @@ def query_signature(
     - the natural-language request text changes
     - the connection changes (different schemas ⇒ different SQL)
     - the lead table changes
-    - the param schema changes (added/removed/renamed/retyped/default)
+    - a threaded filter is added, removed, renamed, retyped or pointed at another column
     - the effective connector or declared semantic type changes
     - a plugin proxy is retargeted to another effective backend
 
-    Does NOT change when param values change — values are runtime state.
+    Does NOT change when param values, or a filter's label, default or options, change: none
+    of them reaches the SQL (`compile_param_inputs`).
+
+    `legacy` gives the form a template stored before #5977 carries for the same inputs.
     """
-    schema = _params_schema_signature(params or [])
+    schema = _legacy_params_schema(params) if legacy else json.dumps(compile_param_inputs(params), sort_keys=True)
     content = f"{request}||{connection_id}||{lead_table}||{schema}"
     if connector_type or declared_query_type:
         content += f"||connector={connector_type}||declared={declared_query_type}"
@@ -201,9 +220,12 @@ def params_schema_from_dict(
 
 
 __all__ = [
+    "CHART_DATA_PREP_VERSION",
     "card_rows_hash",
     "card_signature",
     "chart_spec_signature",
+    "compile_param_inputs",
+    "map_chart_variant",
     "params_schema_from_dict",
     "query_signature",
     "quick_hash",

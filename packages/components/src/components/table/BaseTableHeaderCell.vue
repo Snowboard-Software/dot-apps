@@ -3,7 +3,7 @@
     ref="cellRef"
     scope="col"
     :class="cn('relative w-auto px-6 py-3 text-left', cellClass)"
-    :data-rtc-resizable="resizable ? `col-${index}` : undefined"
+    :data-rtc-resizable="resizable && !fixed ? `col-${index}` : undefined"
   >
     <slot />
   </th>
@@ -38,6 +38,11 @@
         type: String,
         default: null,
       },
+      /**
+       * A column that keeps its width (a column of switches): no resize handle, and a wider
+       * table widens the other columns instead.
+       */
+      fixed: Boolean,
     },
     setup(props) {
       const resizable = inject('resizable', false)

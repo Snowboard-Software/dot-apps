@@ -572,12 +572,11 @@ export function seriesColorSlots(names, opts = {}) {
   return seriesColorPlan(names, opts).colors
 }
 
-// Ink on a palette colour, which is itself a literal: crisp white on dark
-// and saturated mid-tone fills (e.g. #0284C7 sky blue, #059669 emerald),
-// dark ink on light fills (e.g. gold/yellow/pastel).
-const LIGHT_INK = '#ffffff'
+// Ink on a palette colour, which is itself a literal: the pair that contrasts
+// with it, picked where white and near-black tie on WCAG contrast.
+const LIGHT_INK = '#fafaf9'
 const DARK_INK = '#2d2319'
-const INK_LUMINANCE = 0.28
+const INK_LUMINANCE = 0.18
 
 // Literal CSS colours share the same contrast rule as the palette's hex colours.
 function luminance(color) {
@@ -656,7 +655,7 @@ export function inkOn(color) {
   // The card shows through the collapsed band's wash, so a reading on it
   // takes the page's own ink, light on dark and dark on light, both ways.
   if (c.includes('--muted-foreground')) return 'hsl(var(--foreground, 24 10% 10%))'
-  if (c.includes('--primary')) return 'hsl(var(--primary-foreground, 0 0% 100%))'
+  if (c.includes('--primary')) return 'hsl(var(--primary-foreground, 36 30% 15%))'
   const lum = luminance(c)
   return lum != null && lum < INK_LUMINANCE ? LIGHT_INK : DARK_INK
 }

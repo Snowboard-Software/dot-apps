@@ -550,8 +550,11 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ViewerScopeError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
+        ds_payload = ds.model_dump(mode="json")
+        if ds.served_from is not None:
+            ds_payload["served_from"] = ds.served_from
         return {
-            "dataset": ds.model_dump(mode="json"),
+            "dataset": ds_payload,
             "artifacts": {a.card_id: a.model_dump(mode="json") for a in arts},
         }
 
@@ -579,10 +582,13 @@ def create_app(
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         if ds.status == "failed":
             raise HTTPException(status_code=400, detail=ds.error or "Action failed")
+        ds_payload = ds.model_dump(mode="json")
+        if ds.served_from is not None:
+            ds_payload["served_from"] = ds.served_from
         return {
             "ok": True,
             "message": ds.message or f"Action '{action_name}' completed.",
-            "dataset": ds.model_dump(mode="json"),
+            "dataset": ds_payload,
             "artifacts": {a.card_id: a.model_dump(mode="json") for a in arts},
         }
 

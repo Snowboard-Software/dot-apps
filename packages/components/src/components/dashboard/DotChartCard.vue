@@ -25,12 +25,25 @@
     @update:param-values="$emit('update:paramValues', $event)"
   >
     <template #skeleton>
-      <!-- KPI: number placeholder instead of chart bars -->
-      <div v-if="isKpiChart" class="flex items-center justify-center py-2">
-        <Skeleton class="h-9 w-28 rounded-lg" />
+      <!-- KPI: number placeholder instead of chart bars, over the trend's place when it has one -->
+      <div v-if="isKpiChart" class="dot-kpi-skeleton">
+        <div class="flex items-center justify-center py-2">
+          <Skeleton class="h-9 w-28 rounded-lg" />
+        </div>
+        <div
+          v-if="hasSpark"
+          class="dot-kpi-skeleton-trend"
+          :class="{ 'dot-kpi-skeleton-trend--mini': isMiniKpi }"
+          :style="kpiTrendHeight ? { height: `${kpiTrendHeight}px` } : undefined"
+        />
       </div>
-      <!-- Chart: animated bars -->
-      <div v-else class="dot-skeleton-chart">
+      <!-- Chart: animated bars, at the height the chart will draw at -->
+      <div
+        v-else
+        class="dot-skeleton-chart"
+        :class="{ 'dot-skeleton-chart--figure': skeletonShape === 'figure' }"
+        :style="skeletonShape === 'native' ? { height: `${nativeHeight}px` } : undefined"
+      >
         <Skeleton class="dot-skeleton-bar" style="height: 40%" />
         <Skeleton class="dot-skeleton-bar" style="height: 65%" />
         <Skeleton class="dot-skeleton-bar" style="height: 85%" />
@@ -58,7 +71,8 @@
       :format-value="sparkFmtValue"
       :format-bound="sparkBoundValue"
       :compact="isMiniKpi"
-      :chart-height="Number(node.attrs?.height) || null"
+      :chart-height="kpiTrendHeight"
+      :trend-pending="kpiTrendPending"
       :fit="!!node.attrs?.span"
       :name="node.attrs?.title || 'KPI'"
       :label="sparkLabel"
@@ -423,17 +437,23 @@
     return looksCategorical((config.data || []).find(t => Array.isArray(t.x) && t.x.length)?.x)
   }
 
-  // Tighten verbose bin labels the LLM emits ("less than 50K", "75K to 100K",
-  // "250K plus") to compact forms (`<50K`, `75K–100K`, `>250K`). Applied to
-  // string-typed trace x values; leaves numeric and unmatched labels alone.
+  // A bin's bound as a number reads: an optional currency, digits with their separators
+  // or decimals, then an optional magnitude (K, M, B, MM, BN) and percent sign.
+  const NUMBER_BOUND = /^[$€£¥₹]?\d+(?:[.,]\d+)*(?:[kmb]|mm|bn)?%?$/i
+  const isNumberBound = text => NUMBER_BOUND.test(text.trim())
+
+  // Tighten the verbose bin labels a query writes ("less than 50K", "75K to 100K",
+  // "250K plus") to `<50K`, `75K–100K`, `250K+`, and only when their bounds are numbers.
+  // Any other label is a name from the data ("Enterprise Postgres Plus", "Back to School")
+  // and is shown as it is: a wrong label on a chart is worse than a long one.
   function normalizeBinLabel(label) {
     if (typeof label !== 'string') return label
     let m = label.match(/^less than\s+(.+)$/i)
-    if (m) return `<${m[1].trim()}`
+    if (m && isNumberBound(m[1])) return `<${m[1].trim()}`
     m = label.match(/^(.+?)\s+(?:plus|or more|and (?:up|above|over))$/i)
-    if (m) return `>${m[1].trim()}`
+    if (m && isNumberBound(m[1])) return `${m[1].trim()}+`
     m = label.match(/^(.+?)\s+to\s+(.+)$/i)
-    if (m) return `${m[1].trim()}–${m[2].trim()}`
+    if (m && isNumberBound(m[1]) && isNumberBound(m[2])) return `${m[1].trim()}–${m[2].trim()}`
     return label
   }
 
@@ -513,7 +533,7 @@
         // Cache the computed font family from the DOM to avoid calling
         // getComputedStyle() inside a computed property (which forces a
         // synchronous style recalculation / layout thrash on every access).
-        cachedFontFamily: 'Inter, sans-serif',
+        cachedFontFamily: "Inter, 'Inter Fallback', sans-serif",
         cachedRadiusPx: 4,
         isNarrow: false,
         // One soft tint on the value when it changed from the one shown while it was checked.
@@ -752,6 +772,16 @@
         const h = /^\d+(?:\.\d+)?px$/.test(value) ? Number(value.slice(0, -2)) : 0
         return Number.isFinite(h) && h > 0 ? h : 320
       },
+      /**
+       * What the card will draw, read from its markup before its rows arrive, so its skeleton
+       * stands at the drawn chart's height: the kit's chart at `nativeHeight`, a figure at the
+       * card's floor (the unscoped rule below). A gauge and pill bars size from their rows.
+       */
+      skeletonShape() {
+        const attrs = this.node.attrs || {}
+        if (this.isGaugeChart || (attrs.type === 'bar-h' && attrs.variant === 'pills')) return 'rows'
+        return nativeChartKind(attrs) ? 'native' : 'figure'
+      },
       stackedPlotHeight() {
         if (this.drawsNative || this.savedFigureNative || !this.artifact?.output) return 0
         const rows = subplotRowCount(this.artifact.output)
@@ -928,6 +958,14 @@
       },
       hasSpark() {
         return Boolean(this.node.attrs?.['spark-source'])
+      },
+      /** The trend's height where the author set one (KpiMetric otherwise sizes it by width). */
+      kpiTrendHeight() {
+        return Number(this.node.attrs?.height) || null
+      },
+      /** The trend's rows are still on their way in this run, so the tile keeps their place. */
+      kpiTrendPending() {
+        return this.hasSpark && !this.sparkDataset && !!this.appContext?.dataPending
       },
       sparkSeries() {
         if (!this.hasSpark) return null
@@ -1113,21 +1151,20 @@
           }
         }
 
-        // Compact LLM-emitted bin labels on categorical axes. `normalizeBinLabel`
-        // is a no-op for non-strings, so a single map handles both numeric and
-        // categorical traces without a guard. Mutating the cloned trace is fine —
-        // the artifact was deep-cloned at the top of this getter.
+        // Compact numeric bin labels on categorical axes. `normalizeBinLabel` leaves
+        // numbers and names alone, so one map serves every trace. Mutating the trace is
+        // fine: the artifact was deep-cloned at the top of this getter.
         if (config.data) {
           for (const trace of config.data) {
             if (Array.isArray(trace.x)) trace.x = trace.x.map(normalizeBinLabel)
             if (Array.isArray(trace.y)) trace.y = trace.y.map(normalizeBinLabel)
           }
         }
-        // The axis order names the same labels, or it no longer matches the data.
+        // The axis order and its ticks name the same labels, or they no longer match the data.
         for (const [key, axis] of Object.entries(config.layout)) {
-          if (/^[xy]axis\d*$/.test(key) && Array.isArray(axis?.categoryarray)) {
-            axis.categoryarray = axis.categoryarray.map(normalizeBinLabel)
-          }
+          if (!/^[xy]axis\d*$/.test(key) || !axis) continue
+          if (Array.isArray(axis.categoryarray)) axis.categoryarray = axis.categoryarray.map(normalizeBinLabel)
+          if (Array.isArray(axis.tickvals)) axis.tickvals = axis.tickvals.map(normalizeBinLabel)
         }
 
         // Transparent backgrounds — card provides the bg
@@ -1709,6 +1746,34 @@
     padding: 1rem 0.5rem 0;
     height: 120px;
   }
+  /* A figure fills the card's floor once drawn; its skeleton fills it already. */
+  .dot-skeleton-chart--figure {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 120px;
+  }
+
+  /* A trend tile's skeleton keeps the trend's place under the number: KpiMetric's gap above
+     the trend, its height (120px, 172px from 560px wide, 48px for a mini tile) and the tick row
+     under it. A height the author set comes inline. */
+  .dot-kpi-skeleton {
+    container-type: inline-size;
+  }
+  .dot-kpi-skeleton-trend {
+    height: 120px;
+    margin-top: 0.875rem;
+    margin-bottom: calc(var(--dot-chart-tick-size, 11px) + 7px);
+  }
+  @container (min-width: 560px) {
+    .dot-kpi-skeleton-trend {
+      height: 172px;
+    }
+  }
+  .dot-kpi-skeleton-trend.dot-kpi-skeleton-trend--mini {
+    height: 48px;
+    margin-top: 0.625rem;
+    margin-bottom: 0.125rem;
+  }
 
   /* Shape only: colour and pulse come from <Skeleton>. */
   .dot-skeleton-bar {
@@ -1729,8 +1794,9 @@
      with no floor, so chart and card depend on each other and both collapse to 0
      on cold or theme-toggle re-renders. Floor the grid item to break the cycle,
      then let the chart fill it. Cards with an explicit height opt out (they
-     already have a definite height, so they never collapse — see cardClasses). */
-  .dot-default-card:has(.dot-chart-bleed):not(.dot-card-explicit-height) {
+     already have a definite height, so they never collapse — see cardClasses).
+     A figure's skeleton takes the same floor, so the card does not grow when it draws. */
+  .dot-default-card:has(:is(.dot-chart-bleed, .dot-skeleton-chart--figure)):not(.dot-card-explicit-height) {
     min-height: 32rem;
   }
   .dot-chart-bleed > [data-test='chart-container'],

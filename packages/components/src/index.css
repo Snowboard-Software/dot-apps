@@ -1158,6 +1158,29 @@ svg.iconify--lucide * {
   .tab-wrapper-compact .primary-tab {
     @apply md:px-4;
   }
+
+  /* A control as wide as its longest label, so a label swap (Save / Saving...) never resizes it
+     or moves what sits beside it. The live label goes in a child element (a bare text node cannot
+     share the cell); the labels not shown go in data-alt and data-alt-2, drawn unseen in the same
+     cell, so they hold width without reaching the text or the accessible name. */
+  .label-stack {
+    @apply inline-grid place-items-center;
+  }
+  .label-stack > *,
+  .label-stack::before,
+  .label-stack::after {
+    grid-area: 1 / 1;
+  }
+  .label-stack[data-alt]::before {
+    --tw-content: attr(data-alt);
+    content: var(--tw-content);
+    visibility: hidden;
+  }
+  .label-stack[data-alt-2]::after {
+    --tw-content: attr(data-alt-2);
+    content: var(--tw-content);
+    visibility: hidden;
+  }
 }
 
 /* ─── Quiet result controls ───

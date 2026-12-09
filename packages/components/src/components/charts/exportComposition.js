@@ -362,9 +362,24 @@ export function shiftRegions(regions, dx, dy) {
   }
 }
 
-/** Resolves whether the PNG was saved (saveFile). */
+// How long a reader's download waits for the faces its image draws in. A
+// framed app's host saves only within the click's activation (about five
+// seconds), so the wait ends well inside it.
+const FONT_WAIT_MS = 3000
+
+/**
+ * Resolves whether the PNG was saved (saveFile). Its faces are the image's
+ * finish, not its content: when they fail or have not arrived in
+ * FONT_WAIT_MS, the PNG is saved without them, in the browser's own sans,
+ * rather than not at all.
+ */
 export async function downloadComposition(composition, name) {
-  composition = await withEmbeddedFonts(framed(composition))
+  const plain = framed(composition)
+  let timer
+  composition = await Promise.race([
+    withEmbeddedFonts(plain).catch(() => plain),
+    new Promise(resolve => (timer = setTimeout(resolve, FONT_WAIT_MS, plain))),
+  ]).finally(() => clearTimeout(timer))
   const blob = await svgXmlToPngBlob(composition.xml, composition)
   return saveFile(blob, `${chartFileStem(name)}.png`)
 }
@@ -383,7 +398,8 @@ export async function withEmbeddedFonts(composition) {
  * needs them. A framed app's host saves only within the click's transient
  * activation (about five seconds), and a frame's opaque origin shares no HTTP
  * cache, so a cold load of every face can outlast it on a slow network. A
- * failure here is the click's to report.
+ * face that fails here is retried by the click, which saves without it if
+ * it fails again (downloadComposition).
  */
 export function warmExportFonts(root) {
   if (!root) return

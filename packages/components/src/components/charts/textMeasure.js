@@ -72,7 +72,7 @@ function canvasWidth(text, font) {
 }
 
 /** Pixel width of `text` in `font`; a character estimate where canvas is unavailable (jsdom). */
-export function measureText(text, font = '12px Inter, sans-serif') {
+export function measureText(text, font = "12px Inter, 'Inter Fallback', sans-serif") {
   const s = String(text ?? '')
   if (typeof document === 'undefined' || !canvasContext()) return estimate(s, font)
   watchFaces()
@@ -88,7 +88,7 @@ export function measureText(text, font = '12px Inter, sans-serif') {
 }
 
 /** Ink bounds from the same canvas used for widths, with headless-test estimates. */
-export function measureTextBounds(text, font = '12px Inter, sans-serif') {
+export function measureTextBounds(text, font = "12px Inter, 'Inter Fallback', sans-serif") {
   const width = measureText(text, font)
   // The width may have come from the cache, which leaves the canvas at another font.
   if (context) context.font = font

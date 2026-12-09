@@ -35,7 +35,7 @@ from __future__ import annotations
 import copy
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from dot_apps.params.model import (
@@ -258,18 +258,56 @@ def _bind(
     return result, bound
 
 
-def render(text: str, params: Mapping[str, CanonicalParam], values: dict[str, Any]) -> tuple[str, list[Any]]:
+_query_normalizer: Callable[[str], dict[str, Any]] | None = None
+_body_normalizer: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+
+
+def set_query_normalizer(
+    normalizer: Callable[[str], dict[str, Any]] | None,
+    *,
+    body_normalizer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+) -> None:
+    """Register optional host-provided Cube query parser/normalizer hooks.
+
+    - ``normalizer(text)`` parses raw query text (e.g. ``cube_query(...)`` or
+      JSON5) into a Cube query dict before ``$[identifier]`` substitution.
+    - ``body_normalizer(body)`` normalizes the dict after ``$[identifier]``
+      substitution and before ``$param`` value binding.
+    """
+    global _query_normalizer, _body_normalizer
+    _query_normalizer = normalizer
+    _body_normalizer = body_normalizer
+
+
+def render(
+    text: str,
+    params: Mapping[str, CanonicalParam],
+    values: dict[str, Any],
+    *,
+    query_normalizer: Callable[[str], dict[str, Any]] | None = None,
+    body_normalizer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+) -> tuple[str, list[Any]]:
     """Bind a Cube app template as stored (the writer's JSON text) into the query to run, with the
     values it bound.
 
     Unwraps an outer `{"query": {...}}` envelope if present. Text without a declared param marker
-    (a legacy `cube_query(...)` query, an options query) is returned as written."""
+    (a legacy `cube_query(...)` query, an options query) is returned as written.
+
+    Host integrations (e.g. Dot Cloud) may supply ``query_normalizer`` / ``body_normalizer``
+    either per-call or via ``set_query_normalizer`` to plug in legacy ``cube_query(...)``
+    parsing and Cube query normalization.
+    """
     if not referenced_param_names(text) & set(params):
         return text, []
-    try:
-        parsed = json.loads(text)
-    except (json.JSONDecodeError, TypeError) as error:
-        raise ParamResolutionError(f"A Cube app query with filters must be Cube query JSON: {error}") from None
+    q_norm = query_normalizer if query_normalizer is not None else _query_normalizer
+    b_norm = body_normalizer if body_normalizer is not None else _body_normalizer
+    if q_norm is not None:
+        parsed = q_norm(text)
+    else:
+        try:
+            parsed = json.loads(text)
+        except (json.JSONDecodeError, TypeError) as error:
+            raise ParamResolutionError(f"A Cube app query with filters must be Cube query JSON: {error}") from None
     if not isinstance(parsed, dict):
         raise ParamResolutionError("A Cube app query with filters must be a JSON object.")
     if set(parsed.keys()) == {"query"}:
@@ -281,6 +319,10 @@ def render(text: str, params: Mapping[str, CanonicalParam], values: dict[str, An
         body = parsed
     named = {key: value for key, value in values.items() if key in params}
     bound_body = _bind_identifiers(body, params, named)
+    if b_norm is not None:
+        bound_body = b_norm(bound_body)
+        if not isinstance(bound_body, dict):
+            raise ParamResolutionError("A Cube app query with filters must be a JSON object.")
     result, bound = _bind(bound_body, params, named)
     return json.dumps(result), bound
 
@@ -326,4 +368,4 @@ def _bind_identifiers(node: Any, params: Mapping[str, CanonicalParam], values: d
     return _substitute_identifier_entry(node, params, values)
 
 
-__all__ = ["marker_places", "render"]
+__all__ = ["marker_places", "render", "set_query_normalizer"]

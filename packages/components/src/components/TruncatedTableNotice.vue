@@ -10,7 +10,10 @@
     <button class="gray-btn" :disabled="downloading" @click="download">
       <LoadingIcon v-if="downloading" class="mr-2 h-4 w-4" />
       <Icon v-else icon="lucide:download" class="mr-2 h-4 w-4" />
-      {{ downloading ? 'Preparing…' : 'Download CSV' }}
+      <!-- The other label holds the cell unseen, so the centered button keeps its width while it prepares. -->
+      <span class="label-stack" :data-alt="downloading ? 'Download CSV' : 'Preparing…'">
+        <span>{{ downloading ? 'Preparing…' : 'Download CSV' }}</span>
+      </span>
     </button>
     <p v-if="signInHref" class="text-sm text-ink-muted">
       <a :href="signInHref" target="_blank" rel="noopener noreferrer" class="link">Sign in</a>

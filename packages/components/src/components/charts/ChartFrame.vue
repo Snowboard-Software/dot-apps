@@ -37,10 +37,12 @@
             :class="{ 'dot-chart-frame-tool--failed': downloadFailed }"
             type="button"
             :aria-label="downloadLabel"
+            :aria-busy="downloading || undefined"
             data-test="chart-download-btn"
             @click="download"
           >
-            <Icon :icon="downloadFailed ? 'lucide:x' : 'lucide:download'" class="size-4" />
+            <Icon v-if="downloading" icon="lucide:loader-circle" class="size-4 animate-spin" />
+            <Icon v-else :icon="downloadFailed ? 'lucide:x' : 'lucide:download'" class="size-4" />
           </button>
           <button
             ref="fullscreenButton"
@@ -189,6 +191,8 @@
 
   // A refused or failed download says so on its button for a moment, as a
   // table's CSV does: a framed app (share link, embed, MCP view) shows no toasts.
+  // While one is being made the button spins, and a click starts no other.
+  const downloading = ref(false)
   const downloadFailed = ref(false)
   const downloadLabel = computed(() => (downloadFailed.value ? 'Download failed' : 'Download PNG'))
   // Where files cannot be saved (some MCP hosts), there is no button.
@@ -210,15 +214,31 @@
     outerReadings.add(clearReadings)
     onBeforeUnmount(() => outerReadings.delete(clearReadings))
   }
+  // A failure that broke something is tracked, as a Plotly chart's is; a host
+  // that refuses the file is not a fault. The tracker is loaded when needed:
+  // it reads the app's stores, which the chart kit and the packaged image
+  // export (chart-export.js) do without.
+  const trackFailure = error =>
+    import('@/utils/errorTracking')
+      .then(({ trackChartError }) => trackChartError(error, null, 'ChartFrame', 'download_png'))
+      .catch(() => {})
   async function download() {
-    clearReadings()
-    await nextTick()
-    const saved = await Promise.resolve()
-      .then(() => props.exporter())
-      .catch(() => false)
-    downloadFailed.value = saved !== true
+    if (downloading.value) return
+    downloading.value = true
+    downloadFailed.value = false
     clearTimeout(downloadTimer)
-    if (downloadFailed.value) downloadTimer = setTimeout(() => (downloadFailed.value = false), 2500)
+    let saved = false
+    try {
+      clearReadings()
+      await nextTick()
+      saved = (await props.exporter()) === true
+    } catch (error) {
+      trackFailure(error)
+    } finally {
+      downloading.value = false
+    }
+    downloadFailed.value = !saved
+    if (!saved) downloadTimer = setTimeout(() => (downloadFailed.value = false), 2500)
   }
 
   // Only a framed app's host needs the faces loaded ahead of the click (see

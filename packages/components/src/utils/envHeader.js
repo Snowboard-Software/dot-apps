@@ -1,9 +1,11 @@
-// Standalone runtime does not send Dot SaaS environment pin headers.
+// Environment header facade — delegates through `getDotAppsHost()`.
+
+import { getDotAppsHost } from '@/host'
 
 export function withEnvHeader(headers = {}) {
-  return { ...headers }
+  return getDotAppsHost().withEnvHeader(headers)
 }
 
-export function recoverFromDeadEnvironmentPin() {
-  return false
+export function recoverFromDeadEnvironmentPin(...args) {
+  return getDotAppsHost().recoverFromDeadEnvironmentPin(...args)
 }

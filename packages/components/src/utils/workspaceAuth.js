@@ -1,5 +1,7 @@
-// Standalone runtime has no workspace JWT tokens by default.
+// Workspace auth facade — delegates through `getDotAppsHost()`.
+
+import { getDotAppsHost } from '@/host'
 
 export function getBearerToken() {
-  return null
+  return getDotAppsHost().getBearerToken()
 }

@@ -769,7 +769,7 @@ requires-dist = [
     { name = "itsdangerous", marker = "extra == 'oidc'", specifier = ">=2.2.0" },
     { name = "json5", specifier = ">=0.9.25" },
     { name = "loguru", specifier = ">=0.7.2" },
-    { name = "pandas", specifier = ">=2.2.0" },
+    { name = "pandas", specifier = ">=2.1.0" },
     { name = "plotly", specifier = ">=5.24.0" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.2.0" },
     { name = "pyarrow", specifier = ">=17.0.0" },

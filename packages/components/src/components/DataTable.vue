@@ -3,7 +3,7 @@
     <div
       v-if="tableData.length > 0"
       class="dt-card relative w-full overflow-x-auto rounded-xl bg-white text-[13px] dark:bg-gray-900"
-      style="font-family: 'Inter', sans-serif"
+      style="font-family: 'Inter', 'Inter Fallback', sans-serif"
     >
       <!-- Subtle loading bar -->
       <div
@@ -176,7 +176,7 @@
             "
             @click="vizMode = vizMode === mode.key ? 'none' : mode.key"
           >
-            {{ mode.label }}
+            <span class="dt-viz-label" :data-text="mode.label">{{ mode.label }}</span>
           </button>
         </div>
 
@@ -186,7 +186,7 @@
               <button
                 type="button"
                 data-test="data-table-range"
-                class="dt-range flex h-6 items-center gap-1 rounded-lg px-2 transition-colors duration-150 hover:bg-gray-100 hover:text-gray-800 dark:hover:bg-gray-800 dark:hover:text-gray-100"
+                class="dt-range flex h-6 items-center gap-1 rounded-lg px-2 tabular-nums transition-colors duration-150 hover:bg-gray-100 hover:text-gray-800 dark:hover:bg-gray-800 dark:hover:text-gray-100"
                 :aria-label="`${rangeLabel}, rows per page`"
               >
                 {{ rangeLabel }}
@@ -213,7 +213,7 @@
               </PopoverMenuItem>
             </PopoverContent>
           </Popover>
-          <span v-else data-test="data-table-range" class="px-2">{{ rangeLabel }}</span>
+          <span v-else data-test="data-table-range" class="px-2 tabular-nums">{{ rangeLabel }}</span>
 
           <template v-if="totalPages > 1 && !isVirtualMode">
             <button
@@ -1371,6 +1371,29 @@
     --dt-viz-neg: 248 113 113; /* red-400 */
     --dt-bar-alpha: 0.3;
     --dt-heat-alpha: 0.55;
+  }
+
+  /* A picked mode reads in medium weight. Each label is as wide as its medium copy in every
+     state, so picking one never nudges the modes beside it. */
+  .dt-viz-label {
+    display: inline-flex;
+    flex-direction: column;
+  }
+  .dt-viz-label::after {
+    content: attr(data-text);
+    /* Out of the button's accessible name where the alt-text syntax is understood. */
+    content: attr(data-text) / '';
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    font-weight: 500;
+    user-select: none;
+    pointer-events: none;
+  }
+  @media speech {
+    .dt-viz-label::after {
+      display: none;
+    }
   }
 
   .thead-sticky::after {

@@ -68,7 +68,9 @@
             @input="handleContinuousChange(name, Number($event.target.value))"
             @change="flushContinuousChange(name)"
           />
-          <span class="dot-slider-value">{{ sliderValue(param, name) }}</span>
+          <span class="dot-slider-value" :style="{ minWidth: sliderValueWidth(param) }">
+            {{ sliderValue(param, name) }}
+          </span>
         </div>
 
         <!-- Pills: a multi-toggle chip row (which series to overlay, etc.). -->
@@ -1044,6 +1046,17 @@
       sliderValue(param, name) {
         const v = this.valueFor(name)
         return v ?? param.default ?? param.min ?? 0
+      },
+      // The widest reading the track can show, so dragging it never resizes the pill and
+      // moves the controls after it. Digits are tabular, one `ch` each.
+      sliderValueWidth(param) {
+        const decimals = String(param.step ?? 1).split('.')[1]?.length || 0
+        const chars = bound => {
+          const n = Number(bound) || 0
+          return String(Math.trunc(Math.abs(n))).length + (n < 0 ? 1 : 0)
+        }
+        const width = Math.max(chars(param.min ?? 0), chars(param.max ?? 100)) + (decimals ? decimals + 1 : 0)
+        return `max(1.5rem, ${width}ch)`
       },
       pillArray(name) {
         let v = this.valueFor(name)
