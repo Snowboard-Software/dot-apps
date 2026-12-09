@@ -18,8 +18,15 @@
  */
 
 import { currencyCode, symbolForCurrency } from '@/utils/currencyColumns'
+import { compactUrls as _compactUrls, httpUrl as _httpUrl } from './tableLinks.js'
 
-export { compactUrls, httpUrl } from './tableLinks.js'
+export function compactUrls(...args) {
+  return _compactUrls(...args)
+}
+
+export function httpUrl(...args) {
+  return _httpUrl(...args)
+}
 
 const CURRENCY_SYMBOL = {
   USD: '$',

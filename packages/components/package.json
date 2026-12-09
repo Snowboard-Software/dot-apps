@@ -1,6 +1,6 @@
 {
   "name": "@getdot/app-components",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Standalone Dot Apps native component library and SPA viewer shell",
   "license": "Apache-2.0",
   "main": "./dist-lib/index.js",
@@ -39,6 +39,7 @@
     },
     "./style.css": "./dist-lib/dot-app-components.css",
     "./styles/*": "./src/styles/*",
+    "./src/*": "./src/*",
     "./tailwind/app.config.js": "./tailwind.app.config.js",
     "./tailwind/forms.js": "./tailwind.forms.js",
     "./tailwind/config.js": "./tailwind.config.js",
@@ -47,7 +48,7 @@
   },
   "files": [
     "dist-lib",
-    "src/styles",
+    "src",
     "tailwind.app.config.js",
     "tailwind.config.js",
     "tailwind.forms.js",

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-09
+
+### Fixed
+- **`@getdot/app-components` Rollup DCE & SFC source exports:** Preserved the 5th `extra` argument (`{ error_code, chart_type }`) in `trackChartError`, preserved `appScriptGate` / `datasetFreshness` / `tableFormat` / `heatmapLayout` exports, and included raw `src/` SFC sources alongside precompiled `dist-lib/` (`./src/*`) so Vite/Vitest consumers can compile components directly with zero duplicate CSS.
+
 ## [0.1.0] - 2026-12-09
 
 Initial standalone open-source release of **Dot Apps** — a self-hostable interactive data application runtime for declarative `.app` files.

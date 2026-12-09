@@ -22,6 +22,19 @@ import DotIf from '@/components/dashboard/DotIf.vue'
 import DotFilterBar from '@/components/dashboard/DotFilterBar.vue'
 import DotChartCard from '@/components/dashboard/DotChartCard.vue'
 import ChartFrame from '@/components/charts/ChartFrame.vue'
+import {
+  beginAppInlineScript as beginFromGate,
+  endAppInlineScript as endFromGate,
+  isInjectingAppInlineScript as isInjectingFromGate,
+} from '@/utils/appScriptGate'
+import {
+  beginAppInlineScript as beginFromAsset,
+  endAppInlineScript as endFromAsset,
+  isInjectingAppInlineScript as isInjectingFromAsset,
+} from '@/components/dashboard/DotHtmlAsset.vue'
+import { hasAuthorScript } from '@/stores/appFreshness/datasetFreshness'
+import { httpUrl, compactUrls } from '@/components/table/tableFormat'
+import { compactValue } from '@/components/charts/heatmapLayout'
 
 describe('Host adapter seam (src/host.js)', () => {
   beforeEach(() => {
@@ -85,6 +98,11 @@ describe('Host adapter seam (src/host.js)', () => {
     const err = new Error('boom')
     trackChartError(err, null, 'ChartFrame', 'download_png')
     expect(trackChartSpy).toHaveBeenCalledWith(err, null, 'ChartFrame', 'download_png')
+    // Regression (v0.1.1): 5th `extra` argument (e.g. { error_code, chart_type }) must never be dropped
+    const chartCfg = { data: [{ type: 'bar' }] }
+    const extra = { error_code: 'ERR-123456', chart_type: 'bar' }
+    trackChartError(err, chartCfg, 'DotChartCard', 'render', extra)
+    expect(trackChartSpy).toHaveBeenLastCalledWith(err, chartCfg, 'DotChartCard', 'render', extra)
     expect(markAppRuntimeError(err, 'query').taggedByHost).toBe('query')
     expect(newErrorCode()).toBe('HOST-999')
     expect(requestRefusal('denied', 429).hostRefusal).toBe(429)
@@ -322,5 +340,27 @@ describe('Ported dot/ui improvements parity', () => {
     expect(btn.attributes('aria-busy')).toBeUndefined()
     expect(trackSpy).toHaveBeenCalledWith(err, null, 'ChartFrame', 'download_png')
     wrapper.unmount()
+  })
+
+  it('preserves inline script tracking, hasAuthorScript, tableFormat URL helpers, and heatmap compactValue exports', () => {
+    expect(isInjectingFromGate()).toBe(false)
+    expect(isInjectingFromAsset()).toBe(false)
+    beginFromAsset('node-1')
+    expect(isInjectingFromGate()).toBe(true)
+    expect(isInjectingFromAsset()).toBe(true)
+    endFromGate()
+    expect(isInjectingFromAsset()).toBe(false)
+    beginFromGate('node-2')
+    expect(isInjectingFromAsset()).toBe(true)
+    endFromAsset()
+    expect(isInjectingFromGate()).toBe(false)
+
+    expect(hasAuthorScript({ tag: 'div', children: [{ tag: 'script', text: '1+1' }] })).toBe(true)
+    expect(hasAuthorScript({ tag: 'div', children: [{ tag: 'p', text: 'hi' }] })).toBe(false)
+
+    expect(httpUrl('https://getdot.ai/docs')).toBe('https://getdot.ai/docs')
+    expect(httpUrl('javascript:alert(1)')).toBeNull()
+    expect(typeof compactUrls).toBe('function')
+    expect(compactValue(1200, { fmt: 'currency', currency: 'USD' })).toBe('$1.2K')
   })
 })

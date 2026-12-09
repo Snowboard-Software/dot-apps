@@ -38,3 +38,21 @@ export function scriptGateFor(app) {
 export function scriptGateNotices(gate) {
   return gate?.blocked ? [{ text: gate.message, test: 'scripts-paused' }] : []
 }
+
+// Set while an app inline <script> is mid-insert (it executes synchronously),
+// so the global window 'error' handler (errorTracking.js, wired in via
+// AppPreview / MemberAppFrame) can attribute an uncaught throw to app content
+// vs the host SPA.
+let _injectingAppInline = null
+
+export function beginAppInlineScript(nodeId) {
+  _injectingAppInline = nodeId
+}
+
+export function endAppInlineScript() {
+  _injectingAppInline = null
+}
+
+export function isInjectingAppInlineScript() {
+  return _injectingAppInline != null
+}

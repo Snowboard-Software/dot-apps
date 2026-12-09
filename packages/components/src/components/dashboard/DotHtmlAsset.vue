@@ -6,6 +6,11 @@
   import { scopeAppCss } from '@/utils/scopeAppCss'
   import { ensureAppFontsLoaded } from '@/utils/fontLoader'
   import { beginAppScriptOwner, endAppScriptOwner, disposeAppScriptListeners } from '@/utils/appDataSdk'
+  import {
+    beginAppInlineScript as _beginAppInlineScript,
+    endAppInlineScript as _endAppInlineScript,
+    isInjectingAppInlineScript as _isInjectingAppInlineScript,
+  } from '@/utils/appScriptGate'
   import { APP_CONTEXT_KEY } from '@/composables/appContext'
   import { getApiBaseUrl } from '@/axiosInstance'
   import { resolveAssetUrlContext, rewriteCssAssetUrls, rewriteRelativeAssetUrl } from '@/utils/appAssetUrl'
@@ -43,15 +48,14 @@
   // Set while an app inline <script> is mid-insert (it executes synchronously),
   // so the global window 'error' handler (errorTracking.js, wired in via
   // AppPreview) can attribute an uncaught throw to app content vs the host SPA.
-  let _injectingAppInline = null
   export function beginAppInlineScript(nodeId) {
-    _injectingAppInline = nodeId
+    return _beginAppInlineScript(nodeId)
   }
   export function endAppInlineScript() {
-    _injectingAppInline = null
+    return _endAppInlineScript()
   }
   export function isInjectingAppInlineScript() {
-    return _injectingAppInline != null
+    return _isInjectingAppInlineScript()
   }
 
   function _liveEntry(key) {

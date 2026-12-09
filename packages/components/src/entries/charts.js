@@ -64,7 +64,22 @@ export * from '../components/charts/chartTooltipRegistry'
 export * from '../components/charts/chartShape'
 export * from '../components/charts/cartesianLayout'
 export * from '../components/charts/chartProps'
-export * from '../components/charts/format'
+export * from '../components/charts/heatmapLayout'
+export {
+  shareTexts,
+  fixedShareText,
+  shareText,
+  preciseShareText,
+  repeatsShare,
+  BLANK,
+  categoryName,
+  formatTick,
+  resolvePercentFmt,
+  formatPeriod,
+  DAY_MS,
+  periodInstant,
+  periodTickLabels,
+} from '../components/charts/format'
 export * from '../components/charts/scales'
 export * from '../components/charts/annotationWeight'
 export * from '../components/charts/annotationPlacement'

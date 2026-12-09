@@ -57,9 +57,9 @@ function defaultMarkAppRuntimeError(error, operation = '') {
   return err
 }
 
-function defaultTrackChartError(error, _config, component = 'Chart', action = 'render') {
+function defaultTrackChartError(error, _config, component = 'Chart', action = 'render', ...extra) {
   if (typeof console !== 'undefined' && console.warn) {
-    console.warn(`[dot-apps] ${component} ${action} error:`, error)
+    console.warn(`[dot-apps] ${component} ${action} error:`, error, ...extra)
   }
 }
 

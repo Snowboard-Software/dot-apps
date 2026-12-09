@@ -21,7 +21,12 @@ export { default as DotTab } from './components/dashboard/DotTab.vue'
 export { default as DotAlert } from './components/dashboard/DotAlert.vue'
 export { default as DotIf } from './components/dashboard/DotIf.vue'
 export { default as DotMarkdown } from './components/dashboard/DotMarkdown.vue'
-export { default as DotHtmlAsset } from './components/dashboard/DotHtmlAsset.vue'
+export {
+  default as DotHtmlAsset,
+  beginAppInlineScript,
+  endAppInlineScript,
+  isInjectingAppInlineScript,
+} from './components/dashboard/DotHtmlAsset.vue'
 export { default as CitedText } from './components/dashboard/CitedText.vue'
 export { default as AppNoticeLine } from './components/dashboard/AppNoticeLine.vue'
 export { default as SourceModal } from './components/dashboard/SourceModal.vue'
@@ -67,3 +72,4 @@ export {
   windowCutoffMs,
 } from './utils/viewTransforms'
 export { provideAppContext, APP_CONTEXT_KEY } from './composables/appContext'
+export { hasAuthorScript, useDatasetFreshness } from './stores/appFreshness/datasetFreshness'

@@ -4,18 +4,18 @@
 
 import { getDotAppsHost } from '@/host'
 
-export function markAppRuntimeError(error, operation = '') {
-  return getDotAppsHost().markAppRuntimeError(error, operation)
+export function markAppRuntimeError(error, operation = '', ...rest) {
+  return getDotAppsHost().markAppRuntimeError(error, operation, ...rest)
 }
 
-export function trackChartError(error, config, component = 'Chart', action = 'render') {
-  return getDotAppsHost().trackChartError(error, config, component, action)
+export function trackChartError(error, config, component = 'Chart', action = 'render', ...extra) {
+  return getDotAppsHost().trackChartError(error, config, component, action, ...extra)
 }
 
-export function newErrorCode() {
-  return getDotAppsHost().newErrorCode()
+export function newErrorCode(...args) {
+  return getDotAppsHost().newErrorCode(...args)
 }
 
-export function requestRefusal(message, status) {
-  return getDotAppsHost().requestRefusal(message, status)
+export function requestRefusal(message, status, ...rest) {
+  return getDotAppsHost().requestRefusal(message, status, ...rest)
 }

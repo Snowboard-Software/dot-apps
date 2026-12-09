@@ -3,11 +3,17 @@
  * into a grid, the value → opacity rule and the compact cell reading. Pure
  * functions, so the component stays a renderer and this stays testable.
  */
-import { compactValue, humanizeColumn } from './format'
+import { compactValue as _compactValue, humanizeColumn as _humanizeColumn } from './format'
 
-// The readings moved to format.js so every chart shares them; re-exported for
-// the heatmap and its spec.
-export { compactValue, humanizeColumn }
+// The readings moved to format.js so every chart shares them; wrapped here so
+// Rollup preserveModules keeps both exports on heatmapLayout.js as well.
+export function compactValue(...args) {
+  return _compactValue(...args)
+}
+
+export function humanizeColumn(...args) {
+  return _humanizeColumn(...args)
+}
 
 export const isNumeric = v => v != null && v !== '' && Number.isFinite(Number(v))
 
