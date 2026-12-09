@@ -9,7 +9,7 @@
 
 Open-source, self-hostable runtime for declarative `.app` files — combine live **SQL**, shared **Malloy** semantic models, and sandboxed **Python** (`pandas`, `plotly`, sliders, uploads, actions) with native BI charts, pivot tables, and narrative `<md>` in single Git-diffable HTML files, with **zero LLM tokens required**.
 
-[Quickstart](#quickstart) · [Showcase](#6-app-showcase-gallery) · [Comparison](#why-dot-apps-vs-streamlit--evidence) · [Coding Agents](#built-for-coding-agents) · [Dot Cloud Bridge](#seamless-bridge-with-dot-cloud) · [Docs](#documentation)
+[Quickstart](#quickstart) · [Showcase](#6-app-showcase-gallery) · [Comparison & Benchmark](#why-dot-apps-vs-streamlit--evidence) · [Coding Agents](#built-for-coding-agents) · [Dot Cloud Bridge](#seamless-bridge-with-dot-cloud) · [Docs](#documentation)
 
 ![Malloy Revenue Pulse running in Dot Apps](docs/screenshots/malloy_revenue_light.png)
 
@@ -109,6 +109,16 @@ Run `uvx dot-apps hello` to explore all six apps live, or copy any single app in
 | **Auth & Row-Level Security** | DIY or commercial tier | Static output (no per-viewer RLS) | Built-in `--auth proxy` (Cloudflare Access, GCP IAP, OAuth2-Proxy) & `--auth oidc` with server-pinned `${user_email}` / `${attr.*}` RLS |
 | **Authoring & Git diffability** | Imperative Python + layout boilerplate | Multi-file SvelteKit project + Node build chain | Single declarative HTML file with `<theme preset>`, `<md>` citations, 13+ native charts, pivot tables, and `_defaults.app` |
 | **AI agent loop & license** | Browser-centric; upstream external PRs paused | Static build checks | Bundled agent skill, `validate --execute`, `run --json`, `.app.lock` replay — **Apache 2.0** |
+
+### Reproducible Benchmark (`agent-bi-bench`)
+
+Measured locally on the same 5-task executive BI suite over DuckDB (`1,152` rows) in Playwright Chromium (5 trials, median) and headless CI ([full methodology & `results.json`](benchmarks/agent-bi-bench/README.md)):
+
+![Dot Apps vs. Streamlit vs. Evidence benchmark summary](docs/screenshots/benchmark_summary.png)
+
+- **34% less code than Streamlit** (`187` vs. `284` non-blank LoC; `229` in Evidence) across 5 BI tasks.
+- **13.3× faster view transforms** (`6.5 ms` in-browser `scope="view"` vs. `86.4 ms` Streamlit rerun) and **3.0× faster warehouse filters** (`33.1 ms` parallel SSE vs. `100.1 ms`).
+- **5/5 browserless CI bug catches** via `dot-app validate --execute` (SQL typos, broken chart bindings, invalid chart types, dangling filter params, and DB schema renames) vs. **1/5** with `py_compile` + `ruff`. Reproduce with `uv run python benchmarks/agent-bi-bench/run_bench.py`.
 
 ---
 

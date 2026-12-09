@@ -1,0 +1,273 @@
+{
+  "environment": {
+    "timestamp_utc": "2026-12-09T13:59:53Z",
+    "os": "Darwin 26.3",
+    "arch": "arm64",
+    "cpu": "Apple M5",
+    "cpu_count": 10,
+    "python": "3.12.13",
+    "dot_apps": "dot-app 0.1.0",
+    "streamlit": "Streamlit, version 1.68.0",
+    "duckdb": "1.5.6",
+    "ruff": "ruff 0.17.6",
+    "dataset": "examples/data/warehouse.duckdb (orders: 1,152 rows, 2025-01-15..2026-12-15)",
+    "chromium": "151.0.7922.34"
+  },
+  "authoring_footprint": {
+    "dot_apps": {
+      "total_loc": 187,
+      "app_only_loc": 181,
+      "file_count": 3,
+      "files": [
+        {
+          "path": "apps/dot_apps/connections.yaml",
+          "loc": 6,
+          "is_config": true
+        },
+        {
+          "path": "apps/dot_apps/revenue_dashboard.app",
+          "loc": 100,
+          "is_config": false
+        },
+        {
+          "path": "apps/dot_apps/board_memo.app",
+          "loc": 81,
+          "is_config": false
+        }
+      ]
+    },
+    "streamlit": {
+      "total_loc": 284,
+      "app_only_loc": 284,
+      "file_count": 2,
+      "files": [
+        {
+          "path": "apps/streamlit/revenue_dashboard.py",
+          "loc": 158,
+          "is_config": false
+        },
+        {
+          "path": "apps/streamlit/board_memo.py",
+          "loc": 126,
+          "is_config": false
+        }
+      ]
+    },
+    "evidence": {
+      "total_loc": 229,
+      "app_only_loc": 225,
+      "file_count": 4,
+      "files": [
+        {
+          "path": "apps/evidence/sources/warehouse/connection.yaml",
+          "loc": 4,
+          "is_config": true
+        },
+        {
+          "path": "apps/evidence/sources/warehouse/orders.sql",
+          "loc": 12,
+          "is_config": false
+        },
+        {
+          "path": "apps/evidence/pages/index.md",
+          "loc": 138,
+          "is_config": false
+        },
+        {
+          "path": "apps/evidence/pages/memo.md",
+          "loc": 75,
+          "is_config": false
+        }
+      ]
+    }
+  },
+  "live_interaction_latency": {
+    "dot_apps": {
+      "view_transform_rebase100": {
+        "trials_ms": [
+          6.5,
+          6.8,
+          6.8,
+          6.3,
+          6.2
+        ],
+        "median_ms": 6.5,
+        "mean_ms": 6.52,
+        "min_ms": 6.2,
+        "max_ms": 6.8,
+        "backend_requests_per_trial": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "filter_region_emea": {
+        "trials_ms": [
+          39.3,
+          33.7,
+          31.7,
+          33.1,
+          30.6
+        ],
+        "median_ms": 33.1,
+        "mean_ms": 33.68,
+        "min_ms": 30.6,
+        "max_ms": 39.3,
+        "backend_requests_per_trial": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    "streamlit": {
+      "view_transform_rebase100": {
+        "trials_ms": [
+          79.4,
+          91.3,
+          86.4,
+          92.1,
+          79.9
+        ],
+        "median_ms": 86.4,
+        "mean_ms": 85.82,
+        "min_ms": 79.4,
+        "max_ms": 92.1,
+        "ws_frames_sent_per_trial": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "filter_region_emea": {
+        "trials_ms": [
+          100.1,
+          123.5,
+          77.5,
+          118.1,
+          91.2
+        ],
+        "median_ms": 100.1,
+        "mean_ms": 102.08,
+        "min_ms": 77.5,
+        "max_ms": 123.5,
+        "ws_frames_sent_per_trial": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    "methodology": "Real Chromium (Playwright), 1 warmup + 5 measured trials per interaction; click-to-paint elapsed ms measured via capture-phase pointerdown/click timestamp to MutationObserver + requestAnimationFrame after visible DOM/SVG update. Dropdown open animation excluded identically for both frameworks."
+  },
+  "browserless_ci_bug_catch": {
+    "total_bugs": 5,
+    "dot_apps": {
+      "command": "dot-app validate --execute --json",
+      "caught_count": 5,
+      "total": 5,
+      "cases": [
+        {
+          "id": "sql_column_typo",
+          "label": "SQL column typo (`SUM(revneue)`)",
+          "caught": true,
+          "exit_code": 1,
+          "elapsed_ms": 692.8,
+          "diagnostic": "[SQL] line 23: Binder Error: Referenced column \"revneue\" not found in FROM clause!"
+        },
+        {
+          "id": "broken_chart_binding",
+          "label": "Broken chart column binding (`gross_rev`)",
+          "caught": true,
+          "exit_code": 1,
+          "elapsed_ms": 621.5,
+          "diagnostic": "[ERR-COLUMN-NOT-FOUND] line 94: <chart source=\"monthly_revenue\"> column 'gross_rev' not found. Available columns: order_month, revenue, target."
+        },
+        {
+          "id": "invalid_chart_type",
+          "label": "Invalid chart type (`bar-3d` / `stack-3d`)",
+          "caught": true,
+          "exit_code": 1,
+          "elapsed_ms": 596.9,
+          "diagnostic": "[ERR-CHART-TYPE] line 99: unknown chart type 'bar-3d', valid: area, bar, bar-h, bubble, combo, diverging-bar, funnel, gauge, heatmap, kpi, line, map, pie, plotly, scatter, stacked-bar, stacked-bar-100, treemap, waterfall. Did you mean 'bar-h'?"
+        },
+        {
+          "id": "dangling_filter_ref",
+          "label": "Dangling filter reference (`$regin` / `regin_val`)",
+          "caught": true,
+          "exit_code": 1,
+          "elapsed_ms": 573.0,
+          "diagnostic": "[SQL] line 23: Rewrite left residual $marker(s) in the SQL: ['regin']. The template uses a pattern the rewrite grammar does not support \u2014 review Contract A idioms."
+        },
+        {
+          "id": "schema_rename",
+          "label": "Warehouse schema rename (`revenue` -> `booked_revenue`)",
+          "caught": true,
+          "exit_code": 1,
+          "elapsed_ms": 578.9,
+          "diagnostic": "[SQL] line 23: Binder Error: Referenced column \"revenue\" not found in FROM clause!"
+        }
+      ]
+    },
+    "streamlit": {
+      "command": "python -m py_compile && ruff check",
+      "caught_count": 1,
+      "total": 5,
+      "cases": [
+        {
+          "id": "sql_column_typo",
+          "label": "SQL column typo (`SUM(revneue)`)",
+          "caught": false,
+          "py_compile_rc": 0,
+          "ruff_rc": 0,
+          "elapsed_ms": 92.4,
+          "diagnostic": "All checks passed!"
+        },
+        {
+          "id": "broken_chart_binding",
+          "label": "Broken chart column binding (`gross_rev`)",
+          "caught": false,
+          "py_compile_rc": 0,
+          "ruff_rc": 0,
+          "elapsed_ms": 79.2,
+          "diagnostic": "All checks passed!"
+        },
+        {
+          "id": "invalid_chart_type",
+          "label": "Invalid chart type (`bar-3d` / `stack-3d`)",
+          "caught": false,
+          "py_compile_rc": 0,
+          "ruff_rc": 0,
+          "elapsed_ms": 67.4,
+          "diagnostic": "All checks passed!"
+        },
+        {
+          "id": "dangling_filter_ref",
+          "label": "Dangling filter reference (`$regin` / `regin_val`)",
+          "caught": true,
+          "py_compile_rc": 0,
+          "ruff_rc": 1,
+          "elapsed_ms": 66.9,
+          "diagnostic": "F821 Undefined name `regin_val`"
+        },
+        {
+          "id": "schema_rename",
+          "label": "Warehouse schema rename (`revenue` -> `booked_revenue`)",
+          "caught": false,
+          "py_compile_rc": 0,
+          "ruff_rc": 0,
+          "elapsed_ms": 74.3,
+          "diagnostic": "All checks passed!"
+        }
+      ]
+    }
+  }
+}

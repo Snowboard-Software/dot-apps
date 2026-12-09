@@ -1,0 +1,6 @@
+connections:
+  warehouse:
+    type: duckdb
+    path: ../../../../examples/data/warehouse.duckdb
+    read_only: true
+    default: true
