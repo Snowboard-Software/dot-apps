@@ -137,3 +137,35 @@ save_df(pd.DataFrame([{"metric": 100.0}]))
     data = json.loads(fail_res.output)
     assert data["ok"] is False
     assert any(i["code"] == "ERR-FILTER-SMOKE" for i in data["issues"])
+
+
+def test_python_action_can_write_to_app_dir(tmp_path: Path) -> None:
+    (tmp_path / "action_log.app").write_text(
+        """<!doctype html>
+<html>
+<head>
+  <title>Action Log</title>
+  <query name="log_scenario" type="python" trigger="action">
+import json
+from dot import app_dir, set_message
+
+log_file = app_dir() / "scenario_log.json"
+log_file.write_text(json.dumps([{"ok": True}]), encoding="utf-8")
+set_message(f"Wrote {log_file.name}")
+  </query>
+</head>
+<body>
+  <button action="log_scenario">Log Scenario</button>
+</body>
+</html>
+""",
+        encoding="utf-8",
+    )
+
+    res = runner.invoke(cli, ["run", str(tmp_path / "action_log.app"), "--query", "log_scenario", "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.output)
+    assert data["ok"] is True
+    log_file = tmp_path / "scenario_log.json"
+    assert log_file.is_file()
+    assert json.loads(log_file.read_text(encoding="utf-8")) == [{"ok": True}]

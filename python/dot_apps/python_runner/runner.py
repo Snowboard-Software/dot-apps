@@ -625,6 +625,7 @@ def run_python_query(
     env_allowlist: tuple[str, ...] = (),
     source_file: str | None = None,
     start_line: int | None = None,
+    app_dir: Path | None = None,
 ) -> PythonRunResult:
     if mode == "disabled":
         return PythonRunResult(
@@ -672,6 +673,7 @@ def run_python_query(
             "params": to_jsonable(params),
             "viewer": to_jsonable(viewer or {}),
             "uploads": staged_uploads,
+            "app_dir": str(app_dir.resolve()) if (app_dir is not None and mode != "bwrap") else None,
         }
         (work_dir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
 

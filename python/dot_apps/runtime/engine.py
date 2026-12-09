@@ -1963,6 +1963,7 @@ class AppRuntimeEngine:
                 env_allowlist=self.python_env_allowlist,
                 source_file=loaded.entry.rel_path,
                 start_line=query.body_start_line or query.start_line,
+                app_dir=loaded.entry.path.parent,
             )
             if self.dev_mode and run_res.stdout and run_res.stdout.strip():
                 for line in run_res.stdout.rstrip("\n").splitlines():

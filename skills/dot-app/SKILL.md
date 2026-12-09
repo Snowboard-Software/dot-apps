@@ -104,15 +104,22 @@ Always set explicit `source`, `type`, and column bindings matching exact query a
 - `plotly`: `<chart source="py_fig_query" type="plotly" height="360"/>` pointing to a Python query that calls `save_figure(fig)`.
 
 ### 4. `<kpis>`, `<data-table>`, `<tabs>`, and Narrative `<md>`
-- **KPIs:** `<kpis source="headline">` + `<kpi col="..." title="..." fmt="currency|percent-ratio|integer" currency="USD" spark-source="monthly" spark-x="order_month" spark-y="revenue" spark-compare="target"/>`. Keep `spark-x` raw ISO dates (`DATE_TRUNC('month', order_date)::DATE`).
+- **KPIs:** `<kpis source="headline">` + `<kpi col="..." title="..." fmt="currency|percent-ratio|integer|decimal" currency="USD" suffix="x" spark-source="monthly" spark-x="order_month" spark-y="revenue" spark-compare="target"/>`. Keep `spark-x` raw ISO dates (`DATE_TRUNC('month', order_date)::DATE`).
 - **Tables, hierarchies & pivots:**
   - Flat table: `<data-table source="regional" title="Regional Scorecard"><column col="region" label="Region"/><column col="revenue" label="Revenue" fmt="currency" currency="USD"/><column col="gross_margin" label="Gross Margin" fmt="percent-ratio"/></data-table>`
-  - Collapsible hierarchy: `<data-table source="hier" group-by="region,segment,product" title="Performance Hierarchy">` with `<column col="revenue" agg="sum" fmt="currency"/>`, `<column col="gross_margin" formula="sum(gross_profit) / nullif(sum(revenue), 0)" fmt="percent-ratio"/>`, or `<column col="vs_target" formula="(sum(revenue) - sum(target)) / nullif(sum(target), 0)" fmt="percent-ratio"/>`.
+  - Collapsible hierarchy: `<data-table source="hier" group-by="region,segment,product" title="Performance Hierarchy">` with `<column col="revenue" agg="sum" fmt="currency"/>`, `<column col="gross_margin" formula="sum(gross_profit) / sum(revenue)" fmt="percent-ratio"/>`, or `<column col="vs_target" formula="(sum(revenue) - sum(target_revenue)) / sum(target_revenue)" fmt="percent-ratio"/>`. *(Table formulas take 1-arg functions only and guard division-by-zero automatically — do NOT use 2-arg `nullif(...)`.)*
   - Pivot table: `<data-table source="qtr" group-by="region" pivot="quarter" value="revenue" fmt="currency" title="Quarterly Pivot"/>` (or `<tabs default-tab="hierarchy"><tab id="hierarchy" label="Hierarchy">...</tab><tab id="pivot" label="Quarterly Pivot">...</tab></tabs>`).
-- **Narrative `<md>` citations:** Use `<md>` with live formatted pipes `{{headline.total_revenue | currency_compact}}`, `{{headline.gross_margin | percent_ratio}}`, `{{headline.won_deals | integer}}` (pipes: `currency`, `currency_whole`, `currency_compact`, `percent`, `percent_ratio`, `integer`, `number`, `compact`, `decimal:2`, `date`, `raw`).
+- **Narrative `<md>` & conditional `<if>`:**
+  - `<md>` supports live formatted pipes `{{headline.total_revenue | currency_compact}}`, `{{headline.gross_margin | percent_ratio}}`, `{{headline.won_deals | integer}}` (pipes: `currency`, `currency_whole`, `currency_compact`, `percent`, `percent_ratio`, `integer`, `number`, `compact`, `decimal:2`, `date`, `raw`).
+  - `<if source="summary" when="net_impact < 0"><alert type="warning" title="...">...</alert></if>` evaluates `col op number` (`>=`, `<=`, `!=`, `==`, `>`, `<`) directly on the first row of `source` — no separate empty-row query needed.
 
-### 5. Sandboxed Python (`<query type="python">`)
-Declare `uses="p1,p2"` for filters read via `params` and `inputs="q1"` for upstream queries read via `load_df("q1")`. Always handle empty DataFrames and call `save_df(df)`, `save_figure(fig)`, or `set_message(msg)`:
+### 5. Sandboxed Python, File Uploads & Write-Back Actions (`<query type="python">`)
+- Declare `uses="p1,p2"` for filters read via `params` (including `type="toggle"` booleans and `type="file"` uploads) and `inputs="q1"` for upstream SQL/Python queries read via `load_df("q1")`.
+- SDK imports: `from dot import app_dir, params, load_df, load_file_df, save_df, save_figure, set_message`.
+- **File uploads:** `<filter name="overrides_csv" type="file" accept=".csv" label="Overrides CSV"/>` → `overrides = load_file_df("overrides_csv")` (returns an empty `pd.DataFrame()` when no file is uploaded).
+- **Toggles:** `<filter name="volume_cap" type="toggle" default="true" label="Volume Cap"/>` → `bool(params.get("volume_cap", True))`.
+- **Action buttons & workspace files:** `<query name="log_scenario" type="python" trigger="action" inputs="summary" uses="segment,price_change">` + `<button action="log_scenario">Log Scenario</button>`. Because Python workers run in an isolated temp cwd, always resolve workspace paths via `app_dir() / "scenario_log.json"` and call `set_message("Logged scenario.")`. Test actions via `dot-app run app.app --query log_scenario`.
+- Always handle empty DataFrames and call `save_df(df)`, `save_figure(fig)`, or `set_message(msg)`:
 
 ```html
 <filter name="starting_arr" type="slider" min="500" max="5000" step="100" default="1500" label="Starting ARR ($k)"/>

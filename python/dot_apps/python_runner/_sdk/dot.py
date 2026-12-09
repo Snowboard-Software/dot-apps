@@ -1,6 +1,6 @@
 """In-query helper SDK importable inside `<query type="python">` blocks:
 
-from dot import params, viewer, load_df, save_df, save_figure, load_file, load_file_df, set_message
+from dot import app_dir, params, viewer, load_df, save_df, save_figure, load_file, load_file_df, set_message
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 
 _ACTIVE_WORK_DIR: Path | None = None
+_ACTIVE_APP_DIR: Path | None = None
 _DEFAULT_QUERY_NAME: str = "result"
 _UPLOAD_FILES: dict[str, dict[str, Any]] = {}
 
@@ -28,8 +29,10 @@ viewer: dict[str, Any] = {}
 
 
 def _begin_run(work_dir: Path, meta: dict[str, Any]) -> None:
-    global _ACTIVE_WORK_DIR, _DEFAULT_QUERY_NAME
+    global _ACTIVE_WORK_DIR, _ACTIVE_APP_DIR, _DEFAULT_QUERY_NAME
     _ACTIVE_WORK_DIR = Path(work_dir)
+    raw_app_dir = meta.get("app_dir")
+    _ACTIVE_APP_DIR = Path(str(raw_app_dir)) if raw_app_dir else None
     _DEFAULT_QUERY_NAME = str(meta.get("query_name") or "result")
     params.clear()
     params.update(meta.get("params") or {})
@@ -40,12 +43,20 @@ def _begin_run(work_dir: Path, meta: dict[str, Any]) -> None:
 
 
 def _end_run() -> None:
-    global _ACTIVE_WORK_DIR, _DEFAULT_QUERY_NAME
+    global _ACTIVE_WORK_DIR, _ACTIVE_APP_DIR, _DEFAULT_QUERY_NAME
     _ACTIVE_WORK_DIR = None
+    _ACTIVE_APP_DIR = None
     _DEFAULT_QUERY_NAME = "result"
     params.clear()
     viewer.clear()
     _UPLOAD_FILES.clear()
+
+
+def app_dir() -> Path:
+    """Return the directory containing the running `.app` file (or work dir in strict sandbox)."""
+    if _ACTIVE_APP_DIR is not None:
+        return _ACTIVE_APP_DIR
+    return _work_dir()
 
 
 def _work_dir() -> Path:
