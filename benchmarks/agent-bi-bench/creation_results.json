@@ -1,0 +1,337 @@
+{
+  "generated_at": "2026-12-09T16:07:43.037987+00:00",
+  "environment": {
+    "platform": "Darwin 25.3.0 (arm64)",
+    "codex_cli": "codex-cli 0.173.0-alpha.4.1",
+    "model": "gpt-6.2-sol",
+    "reasoning_effort": "medium",
+    "pricing_usd_per_1m_tokens": {
+      "input": 2.0,
+      "cached_input": 0.1,
+      "output": 10.0
+    },
+    "dot_apps": "dot-app 0.1.0",
+    "streamlit": "Streamlit, version 1.68.0"
+  },
+  "summary": {
+    "dot_apps": {
+      "trials": 3,
+      "browser_verified_passed": 3,
+      "browser_verified_rate": 1.0,
+      "median_wall_time_s": 110.65,
+      "mean_wall_time_s": 128.25,
+      "median_api_cost_usd": 0.1753,
+      "mean_api_cost_usd": 0.1888,
+      "median_loc": 157,
+      "median_output_tokens": 4121,
+      "median_input_tokens": 564404,
+      "median_cached_input_tokens": 523520,
+      "median_command_executions": 15
+    },
+    "streamlit": {
+      "trials": 3,
+      "browser_verified_passed": 3,
+      "browser_verified_rate": 1.0,
+      "median_wall_time_s": 195.24,
+      "mean_wall_time_s": 214.94,
+      "median_api_cost_usd": 0.2355,
+      "mean_api_cost_usd": 0.2589,
+      "median_loc": 382,
+      "median_output_tokens": 8341,
+      "median_input_tokens": 451344,
+      "median_cached_input_tokens": 393088,
+      "median_command_executions": 14
+    }
+  },
+  "trials": {
+    "dot_apps": [
+      {
+        "trial": 1,
+        "framework": "dot_apps",
+        "exit_code": 0,
+        "wall_time_s": 110.65,
+        "api_cost_usd": 0.1561,
+        "loc": 166,
+        "file_locs": {
+          "revenue_dashboard.app": 101,
+          "board_memo.app": 65
+        },
+        "browser_verified": true,
+        "verify_details": {
+          "pages": [
+            {
+              "label": "revenue_dashboard",
+              "url": "http://127.0.0.1:50158/app/revenue_dashboard",
+              "passed": true,
+              "page_errors": [],
+              "error_banners": 0,
+              "has_rev": true,
+              "has_margin": true,
+              "has_charts": true
+            },
+            {
+              "label": "board_memo",
+              "url": "http://127.0.0.1:50158/app/board_memo",
+              "passed": true,
+              "page_errors": [],
+              "error_banners": 0,
+              "has_rev": true,
+              "has_margin": true,
+              "has_charts": true
+            }
+          ],
+          "all_passed": true,
+          "cli_validate_exit_code": 0
+        },
+        "turns": 1,
+        "command_executions": 10,
+        "file_changes": 0,
+        "input_tokens": 386301,
+        "cached_input_tokens": 344704,
+        "uncached_input_tokens": 41597,
+        "output_tokens": 3841,
+        "reasoning_output_tokens": 560,
+        "errors": []
+      },
+      {
+        "trial": 2,
+        "framework": "dot_apps",
+        "exit_code": 0,
+        "wall_time_s": 109.05,
+        "api_cost_usd": 0.1753,
+        "loc": 157,
+        "file_locs": {
+          "revenue_dashboard.app": 93,
+          "board_memo.app": 64
+        },
+        "browser_verified": true,
+        "verify_details": {
+          "pages": [
+            {
+              "label": "revenue_dashboard",
+              "url": "http://127.0.0.1:50755/app/revenue_dashboard",
+              "passed": true,
+              "page_errors": [],
+              "error_banners": 0,
+              "has_rev": true,
+              "has_margin": true,
+              "has_charts": true
+            },
+            {
+              "label": "board_memo",
+              "url": "http://127.0.0.1:50755/app/board_memo",
+              "passed": true,
+              "page_errors": [],
+              "error_banners": 0,
+              "has_rev": true,
+              "has_margin": true,
+              "has_charts": true
+            }
+          ],
+          "all_passed": true,
+          "cli_validate_exit_code": 0
+        },
+        "turns": 1,
+        "command_executions": 15,
+        "file_changes": 1,
+        "input_tokens": 564404,
+        "cached_input_tokens": 523520,
+        "uncached_input_tokens": 40884,
+        "output_tokens": 4121,
+        "reasoning_output_tokens": 147,
+        "errors": []
+      },
+      {
+        "trial": 3,
+        "framework": "dot_apps",
+        "exit_code": 0,
+        "wall_time_s": 165.06,
+        "api_cost_usd": 0.235,
+        "loc": 155,
+        "file_locs": {
+          "revenue_dashboard.app": 92,
+          "board_memo.app": 63
+        },
+        "browser_verified": true,
+        "verify_details": {
+          "pages": [
+            {
+              "label": "revenue_dashboard",
+              "url": "http://127.0.0.1:50944/app/revenue_dashboard",
+              "passed": true,
+              "page_errors": [],
+              "error_banners": 0,
+              "has_rev": true,
+              "has_margin": true,
+              "has_charts": true
+            },
+            {
+              "label": "board_memo",
+              "url": "http://127.0.0.1:50944/app/board_memo",
+              "passed": true,
+              "page_errors": [],
+              "error_banners": 0,
+              "has_rev": true,
+              "has_margin": true,
+              "has_charts": true
+            }
+          ],
+          "all_passed": true,
+          "cli_validate_exit_code": 0
+        },
+        "turns": 1,
+        "command_executions": 22,
+        "file_changes": 1,
+        "input_tokens": 854181,
+        "cached_input_tokens": 806912,
+        "uncached_input_tokens": 47269,
+        "output_tokens": 5977,
+        "reasoning_output_tokens": 502,
+        "errors": []
+      }
+    ],
+    "streamlit": [
+      {
+        "trial": 1,
+        "framework": "streamlit",
+        "exit_code": 0,
+        "wall_time_s": 256.68,
+        "api_cost_usd": 0.3066,
+        "loc": 414,
+        "file_locs": {
+          "revenue_dashboard.py": 309,
+          "board_memo.py": 105
+        },
+        "browser_verified": true,
+        "verify_details": {
+          "all_passed": true,
+          "pages": [
+            {
+              "label": "revenue_dashboard",
+              "url": "http://127.0.0.1:50391",
+              "passed": true,
+              "page_errors": [],
+              "error_banners": 0,
+              "has_rev": true,
+              "has_margin": true,
+              "has_charts": true
+            },
+            {
+              "label": "board_memo",
+              "url": "http://127.0.0.1:50412",
+              "passed": true,
+              "page_errors": [],
+              "error_banners": 0,
+              "has_rev": true,
+              "has_margin": true,
+              "has_charts": true
+            }
+          ]
+        },
+        "turns": 1,
+        "command_executions": 14,
+        "file_changes": 4,
+        "input_tokens": 825624,
+        "cached_input_tokens": 759552,
+        "uncached_input_tokens": 66072,
+        "output_tokens": 9848,
+        "reasoning_output_tokens": 1441,
+        "errors": []
+      },
+      {
+        "trial": 2,
+        "framework": "streamlit",
+        "exit_code": 0,
+        "wall_time_s": 195.24,
+        "api_cost_usd": 0.2346,
+        "loc": 371,
+        "file_locs": {
+          "revenue_dashboard.py": 184,
+          "board_memo.py": 187
+        },
+        "browser_verified": true,
+        "verify_details": {
+          "all_passed": true,
+          "pages": [
+            {
+              "label": "revenue_dashboard",
+              "url": "http://127.0.0.1:50604",
+              "passed": true,
+              "page_errors": [],
+              "error_banners": 0,
+              "has_rev": true,
+              "has_margin": true,
+              "has_charts": true
+            },
+            {
+              "label": "board_memo",
+              "url": "http://127.0.0.1:50623",
+              "passed": true,
+              "page_errors": [],
+              "error_banners": 0,
+              "has_rev": true,
+              "has_margin": true,
+              "has_charts": true
+            }
+          ]
+        },
+        "turns": 1,
+        "command_executions": 14,
+        "file_changes": 1,
+        "input_tokens": 437703,
+        "cached_input_tokens": 381184,
+        "uncached_input_tokens": 56519,
+        "output_tokens": 8341,
+        "reasoning_output_tokens": 1034,
+        "errors": []
+      },
+      {
+        "trial": 3,
+        "framework": "streamlit",
+        "exit_code": 0,
+        "wall_time_s": 192.9,
+        "api_cost_usd": 0.2355,
+        "loc": 382,
+        "file_locs": {
+          "revenue_dashboard.py": 257,
+          "board_memo.py": 125
+        },
+        "browser_verified": true,
+        "verify_details": {
+          "all_passed": true,
+          "pages": [
+            {
+              "label": "revenue_dashboard",
+              "url": "http://127.0.0.1:51113",
+              "passed": true,
+              "page_errors": [],
+              "error_banners": 0,
+              "has_rev": true,
+              "has_margin": true,
+              "has_charts": true
+            },
+            {
+              "label": "board_memo",
+              "url": "http://127.0.0.1:51130",
+              "passed": true,
+              "page_errors": [],
+              "error_banners": 0,
+              "has_rev": true,
+              "has_margin": true,
+              "has_charts": true
+            }
+          ]
+        },
+        "turns": 1,
+        "command_executions": 11,
+        "file_changes": 1,
+        "input_tokens": 451344,
+        "cached_input_tokens": 393088,
+        "uncached_input_tokens": 58256,
+        "output_tokens": 7965,
+        "reasoning_output_tokens": 1287,
+        "errors": []
+      }
+    ]
+  }
+}

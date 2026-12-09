@@ -4,14 +4,34 @@ A reproducible local benchmark comparing **Dot Apps (`.app`)**, **Streamlit (`1.
 
 ## Summary of Measured Results
 
-Measured on **Apple M5 (10-core, Darwin 26.3)**, Python `3.12.13`, DuckDB `1.5.6`, `dot-app 0.1.0`, `Streamlit 1.68.0`, `ruff 0.17.6`, Playwright Chromium `151.0.7922.34`. Raw per-trial numbers and diagnostics are recorded in [`results.json`](./results.json).
+Measured on **Apple M5 (10-core)**, Python `3.12.13`, DuckDB `1.5.6`, `dot-app 0.1.0`, `Streamlit 1.68.0`, `ruff 0.17.6`, Playwright Chromium `151.0.7922.34`, and `codex-cli 0.173.0` (`gpt-6.2-sol`, `medium` reasoning). Raw per-trial numbers and diagnostics are recorded in [`creation_results.json`](./creation_results.json) and [`results.json`](./results.json).
 
 | Dimension | Dot Apps (`.app`) | Streamlit (`1.68.0`) | Evidence (SQL + MD) |
 |---|---:|---:|---:|
-| **Authoring Footprint (Total LoC)** | **187 LoC** (3 files; 181 app + 6 config) | 284 LoC (2 files) | 229 LoC (4 files; 225 app/SQL + 4 config) |
+| **Agent Creation Time (median, 3 trials)** | **110.7 s** (mean 128.3 s) | 195.2 s (mean 214.9 s) | *Not timed (requires Node scaffold)* |
+| **Agent Creation Cost (`gpt-6.2-sol`, median)** | **\$0.18** (mean \$0.19) | \$0.24 (mean \$0.26) | *—* |
+| **Agent Output Tokens / Generated LoC (median)** | **4,121 tok / 157 LoC** | 8,341 tok / 382 LoC | *—* |
+| **Reference Suite Footprint (Total LoC)** | **187 LoC** (3 files; 181 app + 6 config) | 284 LoC (2 files) | 229 LoC (4 files; 225 app/SQL + 4 config) |
 | **View Transform Latency (`Rebase 100`, median)** | **6.5 ms** (`0` backend queries) | 86.4 ms (`1` WS rerun) | *N/A (static build / DuckDB-WASM)* |
 | **Filter Change Latency (`Region = EMEA`, median)** | **33.1 ms** (`1` SSE stream) | 100.1 ms (`1` WS rerun) | *N/A (static build / DuckDB-WASM)* |
 | **Browserless CI Bug Catch (5 injected bugs)** | **5 / 5 (100%)** (`dot-app validate --execute`) | 1 / 5 (20%) (`py_compile` + `ruff`) | *See notes below* |
+
+### Agent Creation Time & Cost Breakdown (`codex-cli 0.173.0`, `gpt-6.2-sol`, `medium`)
+
+Three alternating blind trials per framework in isolated temporary workspaces (`data/warehouse.duckdb` pre-copied; Streamlit venv pre-installed so neither side pays package-download time; Dot Apps initialized via `dot-app init --with-skill`). Every trial was independently verified after completion by booting the real server and checking both generated pages in headless Playwright Chromium (`3/3` passed for both frameworks). API-equivalent cost is computed at published `gpt-6.2-sol` standard list rates (\$2.00 / 1M uncached input, \$0.10 / 1M cached input, \$10.00 / 1M output):
+
+| Trial | Framework | Wall Time | API Cost | Output Tokens | Reasoning Tokens | Input (Cached) | Generated LoC | Chromium Verified |
+|---:|---|---:|---:|---:|---:|---:|---:|---|
+| 1 | **Dot Apps** | **110.7 s** | **\$0.1561** | 3,841 | 560 | 386k (345k) | 166 | Pass (`2/2` pages) |
+| 2 | **Dot Apps** | **109.0 s** | **\$0.1753** | 4,121 | 147 | 564k (524k) | 157 | Pass (`2/2` pages) |
+| 3 | **Dot Apps** | **165.1 s** | **\$0.2350** | 5,977 | 502 | 854k (807k) | 155 | Pass (`2/2` pages) |
+| **Median** | **Dot Apps** | **110.7 s** | **\$0.1753** | **4,121** | **502** | **564k (524k)** | **157** | **3 / 3 (100%)** |
+| 1 | Streamlit | 256.7 s | \$0.3066 | 9,848 | 1,441 | 826k (760k) | 414 | Pass (`2/2` pages) |
+| 2 | Streamlit | 195.2 s | \$0.2346 | 8,341 | 1,034 | 438k (381k) | 371 | Pass (`2/2` pages) |
+| 3 | Streamlit | 192.9 s | \$0.2355 | 7,965 | 1,287 | 451k (393k) | 382 | Pass (`2/2` pages) |
+| **Median** | **Streamlit** | **195.2 s** | **\$0.2355** | **8,341** | **1,287** | **451k (393k)** | **382** | **3 / 3 (100%)** |
+
+> **Why Dot Apps is faster and cheaper despite reading a skill file:** Dot Apps used more cached input tokens (`524k` vs. `393k`) because the agent read `.agents/skills/dot-app/SKILL.md` into context (whereas Streamlit is heavily represented in model pretraining). Even with that upfront skill read, Dot Apps finished **43% faster** (`110.7 s` vs. `195.2 s`) and **26% cheaper** (\$0.18 vs. \$0.24) because declarative `.app` files required **51% fewer output tokens** (`4,121` vs. `8,341`), **61% fewer reasoning tokens** (`502` vs. `1,287`), and **59% less generated code** (`157` vs. `382` LoC).
 
 ### Per-Trial Latency Breakdown (Chromium 151, 1 warm-up + 5 measured trials)
 
@@ -52,10 +72,16 @@ All three implementations target the same 5 tasks on `warehouse.duckdb`:
 
 ## How to Reproduce
 
-Run the complete benchmark (authoring footprint, 5 CI bug-injection tests, and live Chromium Playwright trials on ports `8531` and `8532`):
+Run the runtime latency, LoC, and 5-bug CI validation benchmark:
 
 ```bash
 uv run python benchmarks/agent-bi-bench/run_bench.py
+```
+
+Run the live Codex coding-agent creation time & cost benchmark (3 alternating trials per framework + independent Chromium verification):
+
+```bash
+uv run python benchmarks/agent-bi-bench/run_creation_bench.py --trials 3
 ```
 
 ## Methodology & Honest Caveats

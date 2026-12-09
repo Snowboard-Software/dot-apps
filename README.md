@@ -93,11 +93,13 @@ All six examples ship with `uvx dot-apps hello` and can be copied into any proje
 
 ## How It Compares
 
-Measured on the same 5-task executive BI suite over DuckDB (`1,152` rows, Playwright Chromium median of 5 trials — [methodology & raw results](benchmarks/agent-bi-bench/README.md)):
+Measured on the same 5-task executive BI suite over DuckDB (`1,152` rows): 3 alternating blind creation runs with Codex (`gpt-6.2-sol`, `medium` reasoning, all verified in Chromium) plus Playwright Chromium interaction latency (5 trials, median) — [methodology & raw JSON](benchmarks/agent-bi-bench/README.md):
 
 | | Streamlit (`1.68`) | Evidence | Dot Apps |
 | --- | --- | --- | --- |
-| **Code for 5 BI tasks** | 284 LoC | 229 LoC | **187 LoC** (-34% vs. Streamlit) |
+| **Agent creation time (median)** | 195.2 s | *—* | **110.7 s** (43% faster) |
+| **Agent creation cost (`gpt-6.2-sol`)** | \$0.24 (`8,341` out tok) | *—* | **\$0.18** (`4,121` out tok, 26% cheaper) |
+| **Code written** | 382 LoC (agent median) | 229 LoC (ref) | **157 LoC** (agent median, 59% less) |
 | **View transform (`Rebase 100`)** | 86.4 ms (full rerun) | *Static build* | **6.5 ms** (in-browser, 0 queries) |
 | **Filter change (`Region = EMEA`)** | 100.1 ms (full rerun) | *Static build* | **33.1 ms** (parallel SSE) |
 | **Browserless CI bug catch** | 1 / 5 (`py_compile` + `ruff`) | Build-time SQL | **5 / 5** (`dot-app validate --execute`) |
@@ -105,7 +107,7 @@ Measured on the same 5-task executive BI suite over DuckDB (`1,152` rows, Playwr
 | **Security & RLS** | Runs in server process; DIY auth | Static output | Isolated Python worker, proxy/OIDC auth, RLS |
 | **Hosting & license** | Live server (Apache 2.0) | Static site (MIT) | Live server **or** static export, Apache 2.0 |
 
-Reproduce locally: `uv run python benchmarks/agent-bi-bench/run_bench.py`.
+Reproduce locally: `uv run python benchmarks/agent-bi-bench/run_bench.py` and `uv run python benchmarks/agent-bi-bench/run_creation_bench.py --trials 3`.
 
 ---
 
