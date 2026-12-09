@@ -2,8 +2,6 @@
 
 A reproducible local benchmark comparing **Dot Apps (`.app`)**, **Streamlit (`1.68.0`)**, and **Evidence (SQL + Markdown)** on the exact same 5-task executive BI suite backed by [`examples/data/warehouse.duckdb`](../../examples/data/warehouse.duckdb) (`orders`: 1,152 rows, `2025-01-15` to `2026-12-15`).
 
-![Agent BI Benchmark Summary](./benchmark_summary.png)
-
 ## Summary of Measured Results
 
 Measured on **Apple M5 (10-core, Darwin 26.3)**, Python `3.12.13`, DuckDB `1.5.6`, `dot-app 0.1.0`, `Streamlit 1.68.0`, `ruff 0.17.6`, Playwright Chromium `151.0.7922.34`. Raw per-trial numbers and diagnostics are recorded in [`results.json`](./results.json).
@@ -58,12 +56,6 @@ Run the complete benchmark (authoring footprint, 5 CI bug-injection tests, and l
 
 ```bash
 uv run python benchmarks/agent-bi-bench/run_bench.py
-```
-
-Regenerate the summary chart from `results.json`:
-
-```bash
-uv run --with matplotlib python benchmarks/agent-bi-bench/generate_chart.py
 ```
 
 ## Methodology & Honest Caveats

@@ -93,16 +93,19 @@ All six examples ship with `uvx dot-apps hello` and can be copied into any proje
 
 ## How It Compares
 
-We built the same 5-task executive BI suite over DuckDB (`1,152` rows) in Dot Apps, Streamlit, and Evidence to measure code size, Chromium click-to-paint latency, and headless CI bug detection ([methodology & raw results](benchmarks/agent-bi-bench/README.md), reproduce with `uv run python benchmarks/agent-bi-bench/run_bench.py`):
+Measured on the same 5-task executive BI suite over DuckDB (`1,152` rows, Playwright Chromium median of 5 trials — [methodology & raw results](benchmarks/agent-bi-bench/README.md)):
 
-![Dot Apps vs. Streamlit vs. Evidence benchmark summary](docs/screenshots/benchmark_summary.png)
-
-| | Streamlit | Evidence | Dot Apps |
+| | Streamlit (`1.68`) | Evidence | Dot Apps |
 | --- | --- | --- | --- |
+| **Code for 5 BI tasks** | 284 LoC | 229 LoC | **187 LoC** (-34% vs. Streamlit) |
+| **View transform (`Rebase 100`)** | 86.4 ms (full rerun) | *Static build* | **6.5 ms** (in-browser, 0 queries) |
+| **Filter change (`Region = EMEA`)** | 100.1 ms (full rerun) | *Static build* | **33.1 ms** (parallel SSE) |
+| **Browserless CI bug catch** | 1 / 5 (`py_compile` + `ruff`) | Build-time SQL | **5 / 5** (`dot-app validate --execute`) |
 | **Languages** | Python | SQL + Markdown | SQL, Malloy, and Python in one file |
-| **Execution** | Full-script Python rerun per click | Build-time static snapshots | Parallel SSE query DAG + in-browser view transforms |
-| **Security & RLS** | Runs in server process; DIY auth/RLS | Static output (no per-user RLS) | Isolated Python worker (`bwrap` / `--no-python`), proxy/OIDC auth, server-pinned RLS |
-| **Hosting & license** | Python server (Apache 2.0) | Static site (MIT) | Live server **or** static site export (`dot-app export`), Apache 2.0 |
+| **Security & RLS** | Runs in server process; DIY auth | Static output | Isolated Python worker, proxy/OIDC auth, RLS |
+| **Hosting & license** | Live server (Apache 2.0) | Static site (MIT) | Live server **or** static export, Apache 2.0 |
+
+Reproduce locally: `uv run python benchmarks/agent-bi-bench/run_bench.py`.
 
 ---
 
