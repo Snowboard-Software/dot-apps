@@ -432,7 +432,9 @@ def test_cli_version_fast_help_and_nonexistent_dev(tmp_path):
     r_ver = _run_cli("--version")
     dt = time.perf_counter() - t0
     assert r_ver.returncode == 0
-    assert "dot-app 0.1.0" in r_ver.stdout
+    from dot_apps import __version__
+
+    assert f"dot-app {__version__}" in r_ver.stdout
     assert dt < 1.5, f"dot-app --version took {dt:.2f}s (expected fast lazy CLI)"
 
     missing = tmp_path / "does_not_exist"
