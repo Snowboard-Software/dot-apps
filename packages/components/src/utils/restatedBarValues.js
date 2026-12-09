@@ -1,5 +1,5 @@
 /**
- * Which bars of a trace a note restates (ENG-1960). Charts often label every
+ * Which bars of a trace a note restates. Charts often label every
  * bar ("$900k") and also note its end with the value and a count ("$0.9M · 4
  * opportunities"); the bar then prints its value once, in the note, and the
  * tooltip still reads it. A note restates a bar when it is anchored at the

@@ -1074,7 +1074,7 @@
         }
       },
       // Off is `toggleOffValue`: a plain toggle clears, so an off chip never
-      // filters to the false rows (ENG-1889).
+      // filters to the false rows.
       flipToggle(name) {
         this.commit(name, this.valueFor(name) ? toggleOffValue(this.params[name]) : true)
       },

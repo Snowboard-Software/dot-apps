@@ -39,7 +39,7 @@ export class DotBigQueryConnection extends BigQueryConnection {
   // Upstream reads a `dataset.table` path's schema from projectId but writes the path into the SQL
   // as given, where BigQuery reads it in the project the job runs in: the billing project, when one
   // is set. Naming projectId in the path makes both the same table, so a model that leaves its
-  // project to the connection reads that project, dev or production (ENG-2137).
+  // project to the connection reads that project, dev or production.
   fetchTableSchema(tableName, tablePath) {
     return super.fetchTableSchema(tableName, this.#inProject(tablePath));
   }

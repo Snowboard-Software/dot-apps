@@ -176,7 +176,7 @@
       </div>
 
       <!-- Refused for the viewer's access: an answer, not a broken card, so
-           muted. The error already names the table and who to ask (ENG-920).
+           muted. The error already names the table and who to ask.
            e2e error guards look for the data-test, since this is no alert. -->
       <div
         v-else-if="artifact && artifact.status === 'failed' && artifact.error_kind === 'access_denied'"
@@ -211,7 +211,7 @@
       <!-- Compiled but empty: the query ran and returned no rows (or no source
            is bound). Distinct from a failure: a data/filter issue, not a broken
            dashboard. Without this, a transient-empty or wrong-source dashboard
-           reads as a cache/build bug (the ENG-917/934 misdiagnosis). -->
+           reads as a cache/build bug. -->
       <div v-else-if="isEmptyResult && onDefaultPane" class="dot-card-empty">
         <p>{{ emptyReasonMessage }}</p>
       </div>
@@ -219,7 +219,7 @@
       <!-- The other panes open beside the card's own content, which is only
            hidden meanwhile: unmounted, a chart lost what the viewer had done to
            it (a zoom, a hidden series, a sort) and a KPI came back with its
-           trend at 0px (ENG-1945). It first mounts when its pane first shows:
+           trend at 0px. It first mounts when its pane first shows:
            a chart drawn at no size (a card opening on Data) can come up blank. -->
       <template v-else>
         <div v-if="!isEmptyResult && contentOpened" v-show="onDefaultPane" class="dot-card-pane">
@@ -465,7 +465,7 @@
       },
       // "Ran successfully but nothing to show": distinguishes an empty result
       // (no rows for the filters / no source bound) from a real failure, so it
-      // doesn't read as a broken dashboard needing a rebuild (ENG-917/934).
+      // doesn't read as a broken dashboard needing a rebuild.
       emptyReasonMessage() {
         if (this.artifact?.empty_reason === 'no_dataset') {
           return 'No data source connected for this card.'

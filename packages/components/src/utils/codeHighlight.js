@@ -5,7 +5,7 @@
 // `pre#code` on the page. Those mutations replaced live DOM nodes that Vue's
 // vnodes still referenced, so during streaming (when v-dompurify-html re-sets
 // the subtree on every token) the reconciler dereferenced a destroyed node and
-// crashed with "Cannot read properties of null (reading 'style')" (ENG-1039).
+// crashed with "Cannot read properties of null (reading 'style')".
 //
 // The fix: highlight while the HTML string is being generated, so Vue only ever
 // sees already-highlighted markup and never has to be raced by an imperative

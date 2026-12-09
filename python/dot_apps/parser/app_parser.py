@@ -260,7 +260,7 @@ NATIVE_CHART_ENUM_ATTRS: dict[str, frozenset[str]] = {
     "color-by": VALID_COLOR_BY,
 }
 # Spellings apps wrote while these charts were still drawn by the viz LLM and
-# the attribute did nothing (ENG-2068); `vertical` is also the word a `<control>`
+# the attribute did nothing; `vertical` is also the word a `<control>`
 # takes for a side rail. Each is written back as the value it means, and a typo
 # is still refused by name.
 NATIVE_CHART_ENUM_ALIASES: dict[str, dict[str, str]] = {
@@ -892,7 +892,7 @@ def parse_dot_html(
         queries=queries,
         body=body_node,
     )
-    # ENG-754: a stale pre-cutover v1 source has no <query> tags (it used
+    # A stale pre-cutover v1 source has no <query> tags (it used
     # <script data-dot-query>), so it parses to nothing. As a fallback — only
     # when the normal v2 parse produced no queries — migrate to v2 in-memory and
     # re-parse once, so a reopened old app renders instead of silently empty.
@@ -1538,7 +1538,7 @@ def _extract_filters(soup: BeautifulSoup, config: DotConfig, errors: list[Compil
             and scope == "data"
         ):
             # A column toggle threads as `($p IS NULL OR col = $p)`, where FALSE keeps only the false
-            # rows under an off chip. Off by default is unset (ENG-1889). A view control never reaches
+            # rows under an off chip. Off by default is unset. A view control never reaches
             # SQL, so it keeps the FALSE its scripts read.
             default = None
         options, options_query, options_column = _resolve_filter_options(filt)

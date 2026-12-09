@@ -25,7 +25,7 @@ def quick_hash(content: str) -> str:
 
 # How `app.viz.prep_df` prepares the values chart code draws. Bump it when that changes, so a
 # figure persisted from the old values is drawn again from its cached chart code instead of
-# served. 2: numbers are no longer rounded to 3 decimals (ENG-1766).
+# served. 2: numbers are no longer rounded to 3 decimals.
 CHART_DATA_PREP_VERSION = 2
 
 

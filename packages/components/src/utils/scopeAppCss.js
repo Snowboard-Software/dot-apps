@@ -22,7 +22,7 @@
 // tag is rewritten to that attribute: `tabs [role="tab"]` reaches the real tab
 // triggers. Fourteen of the nineteen production apps that restyle tabs wrote
 // exactly that selector and it matched nothing; one of them then rebuilt the
-// tabs in JavaScript (ENG-1793).
+// tabs in JavaScript.
 //
 // Authors can opt a block out with `<style data-dot-unscoped>` (see DotHtmlAsset).
 

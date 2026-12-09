@@ -1946,7 +1946,7 @@ def value_binds_to_type(value: Any, pdef: CanonicalParam) -> bool:
 
 
 def _toggle_off_value(pdef: CanonicalParam) -> bool | None:
-    """What a toggle binds when switched off; mirrors `toggleOffValue` in the UI (ENG-1889).
+    """What a toggle binds when switched off; mirrors `toggleOffValue` in the UI.
 
     Its chip shows two states, so off is the unset NULL that the Contract A guard `($p IS NULL OR col = $p)`
     reads as every row; FALSE there keeps only the false rows under an off chip. A hand-written switch that
@@ -1966,7 +1966,7 @@ def resolve_param_values(
 
     A filter value is client state that outlives the definition it keys into — a
     `period` retyped date_range → relative_date still arrives from the browser as
-    the old `{start, end}`, which failed every query in the app (ENG-1365).
+    the old `{start, end}`, which failed every query in the app.
     """
     supplied = param_values or {}
     resolved = {**get_default_param_values(param_defs), **supplied}

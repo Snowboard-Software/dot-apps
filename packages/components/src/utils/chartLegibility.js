@@ -120,7 +120,7 @@ function fitBarValueLabels(figure) {
 }
 
 /**
- * A bar whose note states its value prints it once, in the note (ENG-1960),
+ * A bar whose note states its value prints it once, in the note,
  * by the rule the native chart and the Kaleido image use. It holds before the
  * chart is drawn, whether or not the two texts would touch; the drawn check
  * (hideRepeatedBarLabels) still catches a note that is anchored elsewhere.
@@ -232,7 +232,7 @@ function withoutCustomdataLines(template) {
 
 /** A slice's hover gets the customdata of every point it sums, a list of rows,
  *  not the one row: `%{customdata[1]}` reads a second point that is not there and
- *  prints as typed, `%{customdata[0]}` the whole row (ENG-2028). Plotly.py writes
+ *  prints as typed, `%{customdata[0]}` the whole row. Plotly.py writes
  *  its hover_data that way all the same. A slice of one point reads field k at
  *  `%{customdata[0][k]}`; one summing several has no one reading, so the lines that
  *  read one go. Slice text gets the row itself, so its template is left alone. */

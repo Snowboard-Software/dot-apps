@@ -78,7 +78,7 @@ CompileErrorKind = Literal[
     # (no `id=` and same `source=`) — silently
     # overwrites artifacts at build time
     # Render check ─────────────────────────────────────────────────
-    "script_unresponsive",  # the rendered app's own <script> never yields; the renderer starved (ENG-1793)
+    "script_unresponsive",  # the rendered app's own <script> never yields; the renderer starved
     # Runtime ──────────────────────────────────────────────────────
     "execution_failure",  # query ran but the DB returned an error
     "query_execute",  # alias for execution_failure used in build staging
@@ -168,7 +168,7 @@ MODEL_UNAVAILABLE_HINT = (
 )
 
 
-# The hint for a `field_deactivated` error, wherever the build meets one (ENG-1746).
+# The hint for a `field_deactivated` error, wherever the build meets one.
 FIELD_DEACTIVATED_HINT = (
     "Rebuild this query without the deactivated fields, using only fields listed for the explore, without "
     "swapping in one that measures something else; or ask a modeler to activate them on the Model page."

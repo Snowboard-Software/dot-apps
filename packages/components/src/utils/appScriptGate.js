@@ -1,7 +1,7 @@
 import { getAppName } from '@/utils/appBranding'
 
 /**
- * Whether a served build may run its author scripts (ENG-1793).
+ * Whether a served build may run its author scripts.
  *
  * The render check stamps `render_verdict` on the build record when a real
  * browser found the app's own <script> never yields — a MutationObserver that

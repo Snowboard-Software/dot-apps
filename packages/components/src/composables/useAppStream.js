@@ -62,7 +62,7 @@ function valueBindsToType(value, param) {
 /**
  * The value a toggle turns off to. Its chip shows two states, so off is the
  * unset `null` that the guard `($p IS NULL OR col = $p)` reads as every row;
- * `false` there keeps only the false rows under an off chip (ENG-1889). A
+ * `false` there keeps only the false rows under an off chip. A
  * hand-written switch that declares its default and has no `column`
  * (`COALESCE($p, TRUE)`) turns off to `false`, as does a view control, which
  * never reaches SQL, and a `required` toggle, which must always bind a value.
@@ -79,7 +79,7 @@ export function toggleOffValue(param) {
  *
  * A held value outlives the definition it keys into: "add presets" retypes
  * `period` from date-range to relative-date under the same name, and the held
- * `{start, end}` would then fail every query in the app (ENG-1365).
+ * `{start, end}` would then fail every query in the app.
  */
 export function computeParamDefaults(data, held) {
   const defs = data?.document?.config?.params

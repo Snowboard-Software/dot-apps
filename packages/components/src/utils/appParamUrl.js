@@ -3,7 +3,7 @@
  *
  * A link is a value snapshot read back against whatever the app has become
  * since, so nothing here is trusted: values are reconciled against the current
- * param definitions on every load (ENG-1435). The wire format is the one the
+ * param definitions on every load. The wire format is the one the
  * public embed endpoint already speaks (`api_public_app` in app/routers/apps.py)
  * — repeated keys for multi-values, `{name}_start`/`{name}_end` for ranges.
  */

@@ -1,5 +1,5 @@
 /**
- * Numbers in a workspace's locale (ENG-2134): `50 Mio. €`, `50 M€`, `€ 50 mln.`,
+ * Numbers in a workspace's locale: `50 Mio. €`, `50 M€`, `€ 50 mln.`,
  * `R$ 50 mi`, `￥5000万`, `₹5Cr`. Intl knows each locale's words, currency
  * placement and spaces; the kit keeps deciding which unit a reading takes and
  * how many digits it prints, so a locale changes how a reading is written,

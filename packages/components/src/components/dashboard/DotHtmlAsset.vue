@@ -95,9 +95,8 @@
   // once wrapped).
   //
   // Deliberately an exact-string allowlist, not MIME-parameter-stripping
-  // ("essence") matching: verified against real Chromium AND Firefox (the
-  // browser in the original ENG-1709 report) that neither actually
-  // executes a script whose `type` carries any parameter, e.g.
+  // ("essence") matching: verified against real Chromium AND Firefox
+  // that neither actually executes a script whose `type` carries any parameter, e.g.
   // `text/javascript; charset=utf-8` — even a bare trailing `;` with no
   // parameter at all is enough to make both browsers treat the script as
   // not JavaScript and skip it entirely. So there's no real script for
@@ -218,7 +217,7 @@
 
         // A build the render check proved unresponsive keeps its styles and
         // runs none of its scripts: every viewer's tab would hang the same way
-        // its author's did (ENG-1793). The surface shows the notice.
+        // its author's did. The surface shows the notice.
         if (this.appScriptGate?.blocked) {
           console.warn('[dot-html-asset] script paused:', this.appScriptGate.message)
           return
@@ -286,7 +285,7 @@
             // top-level const/let (e.g. the report skill's `const esc = ...`
             // escaping helper) throw "redeclaration of const esc" at parse
             // time and kill both cards' scripts — this is what broke apps
-            // after publish (ENG-1709).
+            // after publish.
             //
             // A block statement — not a function wrapper — is deliberate:
             // const/let/class declared inside `{ ... }` are block-scoped and

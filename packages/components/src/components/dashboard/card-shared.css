@@ -132,7 +132,7 @@ h3.dot-card-title,
 
 /* When the theme vars don't reach this box (e.g. app dark mode without a dark
    dashboard theme), the light fallbacks above leave a pale box with near-
-   invisible gray text. Give dark mode legible fallbacks instead (ENG-1059). */
+   invisible gray text. Give dark mode legible fallbacks instead. */
 :is(.dark) .dot-card-empty {
   border-color: hsl(var(--border, 0 0% 100% / 0.14));
   background: hsl(var(--muted, 0 0% 100% / 0.06));

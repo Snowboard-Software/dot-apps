@@ -1,4 +1,4 @@
-"""Each app filter compares the column it is declared on (ENG-1945).
+"""Each app filter compares the column it is declared on.
 
 An app filter is declared on one column (`<filter column=>`, or a query's
 `uses="filter:col"` rebind), and every card it threads into has to filter that

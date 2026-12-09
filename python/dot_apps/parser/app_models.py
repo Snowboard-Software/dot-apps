@@ -309,14 +309,14 @@ class ArtifactResult(BaseModel):
     # Set when status=="compiled" but there's nothing to render: "no_rows"
     # (query ran, 0 rows) or "no_dataset" (no source bound / it didn't run).
     # Lets the UI say "no data for these filters" instead of a failure/rebuild
-    # CTA — the ENG-917/934 misdiagnosis where empty looked broken.
+    # CTA where an empty result looked like a broken card.
     empty_reason: str | None = None
     code: str | None = None
     signature: str = ""
     error: str | None = None
     # "access_denied" when status=="failed" because the viewer may not read the
     # card's source: the UI shows `error` muted, as an answer rather than a
-    # breakage (ENG-920).
+    # breakage.
     error_kind: str | None = None
     # Pre-rendered SVG for instant chart display without client-side Plotly.js.
     # Frontend shows this immediately, then hydrates with interactive Plotly.
@@ -394,7 +394,7 @@ class AppMeta(BaseModel):
     can_move_to_personal: bool = False  # whether the requester may move the app into their personal folder
     created_at: datetime | None = None
     modified_at: datetime | None = None
-    # Governance enrichment (ENG-1297) — filled by the list endpoint from the
+    # Governance enrichment — filled by the list endpoint from the
     # views/lifecycle side stores, never derived from the file itself.
     views: int = 0
     unique_viewers: int = 0

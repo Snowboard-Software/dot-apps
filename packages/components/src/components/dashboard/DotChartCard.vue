@@ -1088,8 +1088,8 @@
             xa.tickangle = 0
             if (!xa.tickformat) abbreviateTicks(config, 'xaxis')
             // Bars must measure from zero. An LLM-set range like [213, 219]
-            // renders every bar as a sliver against a huge empty gutter
-            // (ENG-1057); drop it so the axis auto-ranges from zero. A range
+            // renders every bar as a sliver against a huge empty gutter;
+            // drop it so the axis auto-ranges from zero. A range
             // that already starts at 0 (e.g. [0, 100]) is intentional — keep it.
             if (Array.isArray(xa.range) && Number(xa.range[0]) > 0) {
               delete xa.range

@@ -190,7 +190,7 @@ export function installAppDataSdk(getContext) {
         return result
       })()
     },
-    // ── saved state — the sandbox's localStorage (ENG-1143) ───────────
+    // ── saved state — the sandbox's localStorage ─────────────────────
     // Apps render in an opaque origin where every browser store throws, so
     // anything meant to outlive the page goes server-side, per viewer. Reads
     // and writes are synchronous against state hydrated with the app; writes
