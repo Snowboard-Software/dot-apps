@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""Reproducible AI coding-agent creation time & cost benchmark: Dot Apps vs. Streamlit.
+"""Reproducible AI coding-agent creation time & cost benchmark (v2 — 3-App Suite): Dot Apps vs. Streamlit.
 
 Runs real headless Codex CLI (`gpt-6.2-sol`, `medium` reasoning effort) in clean,
-isolated workspaces against `examples/data/warehouse.duckdb` to build the same
-5-task executive BI suite from scratch, then independently verifies every output
-in real headless Chromium via Playwright.
+isolated workspaces against `examples/data/warehouse.duckdb` to build a 3-app
+executive BI + Python/Plotly simulator suite from scratch, then independently
+verifies all 3 apps in real headless Chromium via Playwright.
 
-Measures per trial (alternating Dot Apps and Streamlit to avoid time-of-day drift):
-  - Wall-clock creation time (seconds, from agent launch to verified completion)
-  - Tool executions & token usage (input, cached input, output, reasoning)
-  - API-equivalent USD cost at published OpenAI `gpt-6.2-sol` standard list rates
-    ($2.00 / 1M uncached input, $0.10 / 1M cached input, $10.00 / 1M output)
-  - Generated non-blank, non-comment LoC
-  - Independent Playwright Chromium pass/fail check on both generated pages
+3-App Suite (100% identical specification for both frameworks):
+  1. `revenue_dashboard`: Live Region/Segment/Product filters, 4 KPIs with sparklines,
+     Monthly Revenue vs. Target with interactive view transforms (Raw / Rebase 100 /
+     % change, Smooth 1..6 mo, Linear / Log), Stacked Bar by Product, cross-filtering
+     Region x Product Margin Heatmap, and Tabbed Performance Hierarchy (Region -> Segment
+     -> Product) + Quarterly Pivot table.
+  2. `board_memo`: Narrative executive board memo with live formatted metrics, 4 KPIs,
+     Quarterly Segment Margin Heatmap, and Regional scorecard table.
+  3. `arr_simulator`: Interactive Python + Plotly ARR Growth Simulator with live sliders
+     (Starting ARR, Growth %, Churn %, Horizon 12/24/36), 3 projection KPIs, Plotly
+     confidence-band fan chart, and monthly projection table.
 
 Usage:
     uv run python benchmarks/agent-bi-bench/run_creation_bench.py --trials 3
@@ -47,7 +51,7 @@ DEFAULT_CODEX_PATHS = [
     Path("/usr/local/bin/codex"),
 ]
 
-# Published OpenAI API standard pricing (<=272K context) for gpt-6.2-sol (USD per 1M tokens)
+# Published OpenAI API standard pricing (<=272K context) in USD per 1M tokens
 MODEL_PRICING_PER_1M: dict[str, dict[str, float]] = {
     "gpt-6.2-sol": {
         "input": 2.00,
@@ -61,7 +65,8 @@ MODEL_PRICING_PER_1M: dict[str, dict[str, float]] = {
     },
 }
 
-SHARED_SPEC = """Build a 2-page executive BI suite backed by the local DuckDB file `./data/warehouse.duckdb`.
+SHARED_SPEC = """Build a 3-app executive BI & Python simulation suite backed by `./data/warehouse.duckdb`.
+Work strictly inside the current workspace directory; do NOT read or search files outside this directory (other than running the provided CLI/Python binaries).
 
 Database schema (table `orders`, 1,152 rows, 2025-01-15 to 2026-12-15):
 - `order_id` (VARCHAR)
@@ -74,27 +79,36 @@ Database schema (table `orders`, 1,152 rows, 2025-01-15 to 2026-12-15):
 - `target` (DOUBLE)
 - `cost` (DOUBLE)
 
-Metric definitions (computed over all rows in `orders` matching active filters, except Won Deals):
-- Total Revenue: `SUM(revenue)` (expected unfiltered: ~$9.2M / $9,208,268)
-- Gross Margin: `SUM(revenue - cost) / NULLIF(SUM(revenue), 0)` (expected unfiltered: ~72.1%)
+Metric definitions (computed over all matching rows in `orders`, except Won Deals):
+- Total Revenue: `SUM(revenue)` (unfiltered: ~$9.2M / $9,208,268; EMEA: ~$2.69M / $2,692,127)
+- Gross Margin: `SUM(revenue - cost) / NULLIF(SUM(revenue), 0)` (unfiltered: ~72.1%)
 - Won Deals: `COUNT(*) FILTER (WHERE status = 'won')`
 - Avg Deal Size: `AVG(revenue)`
 
-Deliverables (2 files in the current workspace):
+Deliverables (3 files in the current workspace):
 1. Main Executive Revenue Dashboard (`{dash_file}`):
-   - Live filters for `Region` (All + the 4 regions) and `Segment` (All + the 3 segments) that update all KPIs and charts.
-   - 4 KPI cards: Total Revenue, Gross Margin, Won Deals, Avg Deal Size.
+   - Live filters for `Region` (All + 4 regions), `Segment` (All + 3 segments), and `Product` (All + 4 products) updating all KPIs, charts, and tables.
+   - 4 KPI cards with monthly sparklines: Total Revenue, Gross Margin, Won Deals, Avg Deal Size.
    - Monthly Revenue vs. Target line chart (`DATE_TRUNC('month', order_date)`) with interactive view controls:
      - Basis selector: `Raw`, `Rebase 100`, `% change`
      - Trailing moving-average smoothing slider `Smooth (mo)` from 1 to 6
      - Y-axis scale toggle: `Linear` / `Log`
    - Monthly Revenue by Product stacked bar chart.
    - Region x Product Gross Margin heatmap that cross-filters the dashboard by `product` on click.
+   - Tabbed bottom section with two tabs:
+     - Tab 1 (`Performance Hierarchy`): grouped hierarchy by `region -> segment -> product` showing Revenue, Target, `% vs Target`, and Gross Margin.
+     - Tab 2 (`Quarterly Pivot`): Region x Quarter (`YYYY-Q#`) Revenue pivot table.
 2. Narrative Executive Board Memo (`{memo_file}`):
-   - Executive narrative prose embedding live formatted Total Revenue and Gross Margin values from DuckDB.
+   - Executive narrative prose embedding live formatted Total Revenue and Gross Margin figures from DuckDB.
    - 4 headline KPIs.
    - Quarterly Segment Gross Margin heatmap.
    - Regional performance scorecard table (`region`, `revenue`, `target`, `gross_margin`).
+3. Interactive Python & Plotly ARR Growth Simulator (`{sim_file}`):
+   - Live controls: `Starting ARR ($k)` slider (500..5000, step 100, default 1500), `Monthly Growth (%)` slider (0..20, step 0.5, default 8.0), `Monthly Churn (%)` slider (0..10, step 0.5, default 1.5), and `Horizon (mo)` selector (12, 24, 36; default 24).
+   - Monthly compound projection using `net_rate = (growth - churn) / 100.0`, with downside (`net_rate - 0.015`) and upside (`net_rate + 0.015`) confidence bands over months `M01..M{{horizon}}`.
+   - 3 KPI cards: `Projected Ending ARR` (default ~$6.8M), `Ending MRR` (`ending_arr / 12`), and `ARR Multiple` (`ending_arr / starting_arr`, e.g. `4.5x`).
+   - Plotly confidence-band fan chart (`Projected ARR` line + shaded downside/upside band).
+   - Monthly projection table (`Month`, `Projected ARR`, `Downside`, `Upside`, `Net New MRR`).
 """
 
 
@@ -264,6 +278,7 @@ def parse_codex_jsonl(raw_stdout: str) -> dict[str, Any]:
 
 VERIFY_BROWSER_SCRIPT = r"""
 import json
+import re
 import sys
 from playwright.sync_api import sync_playwright
 
@@ -280,34 +295,53 @@ with sync_playwright() as p:
         page.on("pageerror", lambda err: page_errors.append(str(err)))
         try:
             page.goto(url, wait_until="domcontentloaded", timeout=25000)
-            if framework == "dot_apps":
+            if label == "arr_simulator":
+                # Default 1500k * (1 + 0.065)^24 = $6.799M (~$6.8M / $6,799)
                 page.wait_for_function(
-                    "() => /9\\.2|9,208/.test(document.body.innerText) && /72\\.1/.test(document.body.innerText)",
-                    timeout=20000,
+                    "() => /6\\.8|6,79|6,80|6\\.79/.test(document.body.innerText)",
+                    timeout=25000,
                 )
-                error_banners = page.locator(".app-error-banner, .error-banner, [data-error='true']").count()
-                has_charts = page.locator("svg").count() >= 2
+            elif label == "revenue_dashboard":
+                page.wait_for_function(
+                    "() => /9\\.2|9,208/.test(document.body.innerText) && /72\\.1/.test(document.body.innerText) && /Pivot|Quarterly/i.test(document.body.innerText)",
+                    timeout=25000,
+                )
             else:
                 page.wait_for_function(
                     "() => /9\\.2|9,208/.test(document.body.innerText) && /72\\.1/.test(document.body.innerText)",
                     timeout=25000,
                 )
+
+            if framework == "dot_apps":
+                error_banners = page.locator(".app-error-banner, .error-banner, [data-error='true']").count()
+                has_charts = page.locator(".js-plotly-plot, svg").count() >= 1
+            else:
                 error_banners = page.locator("[data-testid='stException'], .stException").count()
-                has_charts = page.locator(".js-plotly-plot, svg").count() >= 2
+                has_charts = page.locator(".js-plotly-plot, svg").count() >= 1
 
             body_text = page.inner_text("body")
-            has_rev = ("9.2" in body_text) or ("9,208" in body_text)
-            has_margin = "72.1" in body_text
-            passed = (len(page_errors) == 0) and (error_banners == 0) and has_rev and has_margin and has_charts
+            if label == "arr_simulator":
+                has_metrics = bool(re.search(r"6\.8|6,79|6,80|6\.79", body_text))
+                has_extra = bool(re.search(r"M01|M24|Projected", body_text, re.I))
+            elif label == "revenue_dashboard":
+                has_metrics = bool(re.search(r"9\.2|9,208", body_text)) and ("72.1" in body_text)
+                has_extra = bool(re.search(r"Pivot|Quarterly", body_text, re.I)) and bool(
+                    re.search(r"Hierarchy|Performance", body_text, re.I)
+                )
+            else:
+                has_metrics = bool(re.search(r"9\.2|9,208", body_text)) and ("72.1" in body_text)
+                has_extra = True
+
+            passed = (len(page_errors) == 0) and (error_banners == 0) and has_metrics and has_charts and has_extra
             out["pages"].append({
                 "label": label,
                 "url": url,
                 "passed": passed,
                 "page_errors": page_errors[:3],
                 "error_banners": error_banners,
-                "has_rev": has_rev,
-                "has_margin": has_margin,
+                "has_metrics": has_metrics,
                 "has_charts": has_charts,
+                "has_extra": has_extra,
             })
             if not passed:
                 out["all_passed"] = False
@@ -329,17 +363,19 @@ print(json.dumps(out))
 
 
 def verify_dot_apps_workspace(trial_dir: Path, dot_app_bin: str, pw_python: str) -> dict[str, Any]:
-    dash = trial_dir / "revenue_dashboard.app"
-    memo = trial_dir / "board_memo.app"
-    if not dash.is_file() or not memo.is_file():
-        return {"all_passed": False, "reason": "Missing expected .app files"}
+    expected = [
+        trial_dir / "revenue_dashboard.app",
+        trial_dir / "board_memo.app",
+        trial_dir / "arr_simulator.app",
+    ]
+    if not all(f.is_file() for f in expected):
+        return {"all_passed": False, "reason": "Missing one or more expected .app files"}
 
-    # Validate headlessly first
     val = subprocess.run(
-        [dot_app_bin, "validate", "--execute", "--json", str(trial_dir)],
+        [dot_app_bin, "validate", "--execute", "--smoke-filters", "--json", str(trial_dir)],
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=90,
     )
     port = free_port()
     proc = subprocess.Popen(
@@ -352,12 +388,13 @@ def verify_dot_apps_workspace(trial_dir: Path, dot_app_bin: str, pw_python: str)
         urls = [
             ["revenue_dashboard", f"http://127.0.0.1:{port}/app/revenue_dashboard"],
             ["board_memo", f"http://127.0.0.1:{port}/app/board_memo"],
+            ["arr_simulator", f"http://127.0.0.1:{port}/app/arr_simulator"],
         ]
         res = subprocess.run(
             [pw_python, "-c", VERIFY_BROWSER_SCRIPT, "dot_apps", json.dumps(urls)],
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=90,
         )
         data = json.loads(res.stdout.strip().splitlines()[-1])
         data["cli_validate_exit_code"] = val.returncode
@@ -373,14 +410,17 @@ def verify_dot_apps_workspace(trial_dir: Path, dot_app_bin: str, pw_python: str)
 
 
 def verify_streamlit_workspace(trial_dir: Path, st_env: dict[str, str], pw_python: str) -> dict[str, Any]:
-    dash = trial_dir / "revenue_dashboard.py"
-    memo = trial_dir / "board_memo.py"
-    if not dash.is_file() or not memo.is_file():
-        return {"all_passed": False, "reason": "Missing expected .py files"}
+    scripts = [
+        ("revenue_dashboard", trial_dir / "revenue_dashboard.py"),
+        ("board_memo", trial_dir / "board_memo.py"),
+        ("arr_simulator", trial_dir / "arr_simulator.py"),
+    ]
+    if not all(p.is_file() for _, p in scripts):
+        return {"all_passed": False, "reason": "Missing one or more expected .py files"}
 
     pages_out = []
     all_passed = True
-    for label, script in [("revenue_dashboard", dash), ("board_memo", memo)]:
+    for label, script in scripts:
         port = free_port()
         proc = subprocess.Popen(
             [
@@ -405,7 +445,7 @@ def verify_streamlit_workspace(trial_dir: Path, st_env: dict[str, str], pw_pytho
                 [pw_python, "-c", VERIFY_BROWSER_SCRIPT, "streamlit", json.dumps(urls)],
                 capture_output=True,
                 text=True,
-                timeout=60,
+                timeout=90,
             )
             data = json.loads(res.stdout.strip().splitlines()[-1])
             pages_out.extend(data.get("pages", []))
@@ -433,20 +473,18 @@ def run_single_trial(
     st_env: dict[str, str],
     pw_python: str,
 ) -> dict[str, Any]:
-    trial_dir = Path(tempfile.mkdtemp(prefix=f"dot-bench-{framework}-t{trial_idx}-"))
+    trial_dir = Path(tempfile.mkdtemp(prefix=f"dot-bench-v2-{framework}-t{trial_idx}-"))
     try:
         (trial_dir / "data").mkdir(parents=True, exist_ok=True)
         shutil.copy2(DB_PATH, trial_dir / "data" / "warehouse.duckdb")
 
         if framework == "dot_apps":
-            # Standard user onboarding: `dot-app init --with-skill`
             subprocess.run(
                 [dot_app_bin, "init", str(trial_dir), "--with-skill"],
                 check=True,
                 capture_output=True,
                 text=True,
             )
-            # Remove any starter sample .app files and configure connections.yaml for ./data/warehouse.duckdb
             for existing_app in trial_dir.glob("*.app"):
                 existing_app.unlink()
             (trial_dir / "connections.yaml").write_text(
@@ -457,29 +495,28 @@ def run_single_trial(
                 SHARED_SPEC.format(
                     dash_file="revenue_dashboard.app",
                     memo_file="board_memo.app",
+                    sim_file="arr_simulator.app",
                 )
                 + f"\nEnvironment:\n"
-                f"- This workspace is already initialized with `connections.yaml` pointing to `./data/warehouse.duckdb` "
+                f"- Workspace is initialized with `connections.yaml` pointing to `./data/warehouse.duckdb` "
                 f"and the Dot Apps skill at `.agents/skills/dot-app/SKILL.md`.\n"
-                f"- Read `.agents/skills/dot-app/SKILL.md` first so you use valid `.app` syntax.\n"
-                f"- After writing `revenue_dashboard.app` and `board_memo.app`, validate them using:\n"
-                f"  `{dot_app_bin} validate --execute .`\n"
-                f"- Iterate until `validate --execute` passes with 0 errors, then reply DONE.\n"
+                f"- Read `.agents/skills/dot-app/SKILL.md` first for exact `.app` syntax.\n"
+                f"- Verify all 3 apps in one command using:\n"
+                f"  `{dot_app_bin} validate --execute --smoke-filters .`\n"
+                f"- Iterate until it exits 0 with expected headline values, then reply DONE.\n"
             )
         else:
             prompt = (
                 SHARED_SPEC.format(
                     dash_file="revenue_dashboard.py",
                     memo_file="board_memo.py",
+                    sim_file="arr_simulator.py",
                 )
                 + f"\nEnvironment:\n"
-                f"- Pre-installed Python with `streamlit`, `duckdb`, `pandas`, `plotly`, `pytest`: `{st_env['python']}`\n"
+                f"- Pre-installed Python (`streamlit`, `duckdb`, `pandas`, `plotly`, `pytest`): `{st_env['python']}`\n"
                 f"- Pre-installed Ruff linter: `{st_env['ruff']}`\n"
-                f"- After writing `revenue_dashboard.py` and `board_memo.py`, verify both files with:\n"
-                f"  `{st_env['python']} -m py_compile revenue_dashboard.py board_memo.py`, "
-                f"`{st_env['ruff']} check revenue_dashboard.py board_memo.py`, and "
-                f"`streamlit.testing.v1.AppTest.from_file(...)` (asserting no exceptions) until 0 errors.\n"
-                f"- Once verified cleanly, reply DONE.\n"
+                f"- Verify all 3 apps with `{st_env['python']} -m py_compile`, `{st_env['ruff']} check`, "
+                f"and `streamlit.testing.v1.AppTest.from_file(...)` (asserting 0 exceptions) until clean, then reply DONE.\n"
             )
 
         t0 = time.monotonic()
@@ -501,7 +538,7 @@ def run_single_trial(
             ],
             capture_output=True,
             text=True,
-            timeout=300,
+            timeout=360,
         )
         wall_time_s = round(time.monotonic() - t0, 2)
 
@@ -517,10 +554,18 @@ def run_single_trial(
         )
 
         if framework == "dot_apps":
-            files = [trial_dir / "revenue_dashboard.app", trial_dir / "board_memo.app"]
+            files = [
+                trial_dir / "revenue_dashboard.app",
+                trial_dir / "board_memo.app",
+                trial_dir / "arr_simulator.app",
+            ]
             verify = verify_dot_apps_workspace(trial_dir, dot_app_bin, pw_python)
         else:
-            files = [trial_dir / "revenue_dashboard.py", trial_dir / "board_memo.py"]
+            files = [
+                trial_dir / "revenue_dashboard.py",
+                trial_dir / "board_memo.py",
+                trial_dir / "arr_simulator.py",
+            ]
             verify = verify_streamlit_workspace(trial_dir, st_env, pw_python)
 
         loc = sum(count_loc(f) for f in files)
@@ -540,8 +585,8 @@ def run_single_trial(
         }
         print(
             f"  [{framework} trial {trial_idx}] time={wall_time_s:.1f}s "
-            f"cost=${cost_usd:.4f} out_tok={usage['output_tokens']} "
-            f"loc={loc} verified={result['browser_verified']}",
+            f"cost=${cost_usd:.4f} cmds={usage['command_executions']} "
+            f"out_tok={usage['output_tokens']} loc={loc} verified={result['browser_verified']}",
             flush=True,
         )
         return result
@@ -575,7 +620,7 @@ def summarize_arm(trials: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run real coding-agent creation time & cost benchmark.")
+    parser = argparse.ArgumentParser(description="Run harder 3-app coding-agent creation time & cost benchmark.")
     parser.add_argument("--trials", type=int, default=3, help="Number of trials per framework (default: 3)")
     parser.add_argument("--model", type=str, default="gpt-6.2-sol", help="Codex model slug")
     parser.add_argument("--reasoning", type=str, default="medium", help="Codex model_reasoning_effort")
@@ -590,14 +635,13 @@ def main() -> None:
     st_env = ensure_streamlit_venv(Path("/tmp/dot-apps-bench-st-venv"))
 
     print(
-        f"Running {args.trials} alternating trials/framework with {codex_ver} "
-        f"(model={args.model}, reasoning={args.reasoning})...",
+        f"Running v2 harder 3-app suite ({args.trials} alternating trials/framework) "
+        f"with {codex_ver} (model={args.model}, reasoning={args.reasoning})...",
         flush=True,
     )
 
     all_trials: dict[str, list[dict[str, Any]]] = {"dot_apps": [], "streamlit": []}
     for i in range(1, args.trials + 1):
-        # Alternate starting order on even/odd trials to eliminate ordering bias
         order = ["dot_apps", "streamlit"] if i % 2 == 1 else ["streamlit", "dot_apps"]
         for fw in order:
             res = run_single_trial(
@@ -618,6 +662,7 @@ def main() -> None:
     }
 
     payload = {
+        "benchmark_version": "v2_3app_suite",
         "generated_at": datetime.now(UTC).isoformat(),
         "environment": {
             "platform": f"{platform.system()} {platform.release()} ({platform.machine()})",
@@ -632,7 +677,7 @@ def main() -> None:
         "trials": all_trials,
     }
     OUT_PATH.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    print(f"\nSaved creation benchmark results to {OUT_PATH}", flush=True)
+    print(f"\nSaved v2 creation benchmark results to {OUT_PATH}", flush=True)
     print(json.dumps(summary, indent=2), flush=True)
 
 

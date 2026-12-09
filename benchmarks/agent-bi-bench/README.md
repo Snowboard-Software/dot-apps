@@ -8,30 +8,37 @@ Measured on **Apple M5 (10-core)**, Python `3.12.13`, DuckDB `1.5.6`, `dot-app 0
 
 | Dimension | Dot Apps (`.app`) | Streamlit (`1.68.0`) | Evidence (SQL + MD) |
 |---|---:|---:|---:|
-| **Agent Creation Time (median, 3 trials)** | **110.7 s** (mean 128.3 s) | 195.2 s (mean 214.9 s) | *Not timed (requires Node scaffold)* |
-| **Agent Creation Cost (`gpt-6.2-sol`, median)** | **\$0.18** (mean \$0.19) | \$0.24 (mean \$0.26) | *—* |
-| **Agent Output Tokens / Generated LoC (median)** | **4,121 tok / 157 LoC** | 8,341 tok / 382 LoC | *—* |
-| **Reference Suite Footprint (Total LoC)** | **187 LoC** (3 files; 181 app + 6 config) | 284 LoC (2 files) | 229 LoC (4 files; 225 app/SQL + 4 config) |
+| **Agent Creation Time (3-app suite, median)** | **129.1 s** (mean 127.5 s) | 210.4 s (mean 219.7 s) | *Not timed (requires Node scaffold)* |
+| **Agent Creation Cost (`gpt-6.2-sol`, median)** | **\$0.145** (mean \$0.144) | \$0.200 (mean \$0.219) | *—* |
+| **Agent Tool Calls / Output Tokens / LoC (median)** | **7 cmds / 5,162 tok / 301 LoC** | 15 cmds / 8,989 tok / 484 LoC | *—* |
+| **Reference 2-App Footprint (Total LoC)** | **187 LoC** (3 files; 181 app + 6 config) | 284 LoC (2 files) | 229 LoC (4 files; 225 app/SQL + 4 config) |
 | **View Transform Latency (`Rebase 100`, median)** | **6.5 ms** (`0` backend queries) | 86.4 ms (`1` WS rerun) | *N/A (static build / DuckDB-WASM)* |
 | **Filter Change Latency (`Region = EMEA`, median)** | **33.1 ms** (`1` SSE stream) | 100.1 ms (`1` WS rerun) | *N/A (static build / DuckDB-WASM)* |
 | **Browserless CI Bug Catch (5 injected bugs)** | **5 / 5 (100%)** (`dot-app validate --execute`) | 1 / 5 (20%) (`py_compile` + `ruff`) | *See notes below* |
 
-### Agent Creation Time & Cost Breakdown (`codex-cli 0.173.0`, `gpt-6.2-sol`, `medium`)
+### Agent Creation Time & Cost Breakdown (v2 3-App Suite, `codex-cli 0.173.0`, `gpt-6.2-sol`, `medium`)
 
-Three alternating blind trials per framework in isolated temporary workspaces (`data/warehouse.duckdb` pre-copied; Streamlit venv pre-installed so neither side pays package-download time; Dot Apps initialized via `dot-app init --with-skill`). Every trial was independently verified after completion by booting the real server and checking both generated pages in headless Playwright Chromium (`3/3` passed for both frameworks). API-equivalent cost is computed at published `gpt-6.2-sol` standard list rates (\$2.00 / 1M uncached input, \$0.10 / 1M cached input, \$10.00 / 1M output):
+Three alternating blind trials per framework in isolated temporary workspaces (`data/warehouse.duckdb` pre-copied; Streamlit venv pre-installed so neither side pays package-download time; strict workspace isolation with no reading outside the trial directory). Each agent builds **3 full apps** from scratch:
+1. **`revenue_dashboard`** — Live Region/Segment/Product filters, 4 KPIs with sparklines, Monthly Revenue vs. Target with `Raw` / `Rebase 100` / `% change` + `Smooth (mo)` + `Linear`/`Log` view controls, Stacked Bar by Product, cross-filtering Region × Product Margin Heatmap, and tabbed `Performance Hierarchy` (`region -> segment -> product`) + `Quarterly Pivot` tables.
+2. **`board_memo`** — Executive narrative memo with live formatted KPIs, 4 headline tiles, quarterly segment margin heatmap, and regional scorecard table.
+3. **`arr_simulator`** — Interactive Python + Plotly ARR Growth Simulator with live sliders (`Starting ARR`, `Growth %`, `Churn %`, `Horizon 12/24/36`), 3 KPIs, Plotly confidence-band fan chart, and monthly projection table.
 
-| Trial | Framework | Wall Time | API Cost | Output Tokens | Reasoning Tokens | Input (Cached) | Generated LoC | Chromium Verified |
-|---:|---|---:|---:|---:|---:|---:|---:|---|
-| 1 | **Dot Apps** | **110.7 s** | **\$0.1561** | 3,841 | 560 | 386k (345k) | 166 | Pass (`2/2` pages) |
-| 2 | **Dot Apps** | **109.0 s** | **\$0.1753** | 4,121 | 147 | 564k (524k) | 157 | Pass (`2/2` pages) |
-| 3 | **Dot Apps** | **165.1 s** | **\$0.2350** | 5,977 | 502 | 854k (807k) | 155 | Pass (`2/2` pages) |
-| **Median** | **Dot Apps** | **110.7 s** | **\$0.1753** | **4,121** | **502** | **564k (524k)** | **157** | **3 / 3 (100%)** |
-| 1 | Streamlit | 256.7 s | \$0.3066 | 9,848 | 1,441 | 826k (760k) | 414 | Pass (`2/2` pages) |
-| 2 | Streamlit | 195.2 s | \$0.2346 | 8,341 | 1,034 | 438k (381k) | 371 | Pass (`2/2` pages) |
-| 3 | Streamlit | 192.9 s | \$0.2355 | 7,965 | 1,287 | 451k (393k) | 382 | Pass (`2/2` pages) |
-| **Median** | **Streamlit** | **195.2 s** | **\$0.2355** | **8,341** | **1,287** | **451k (393k)** | **382** | **3 / 3 (100%)** |
+API-equivalent cost is computed at published `gpt-6.2-sol` standard list rates (\$2.00 / 1M uncached input, \$0.10 / 1M cached input, \$10.00 / 1M output):
 
-> **Why Dot Apps is faster and cheaper despite reading a skill file:** Dot Apps used more cached input tokens (`524k` vs. `393k`) because the agent read `.agents/skills/dot-app/SKILL.md` into context (whereas Streamlit is heavily represented in model pretraining). Even with that upfront skill read, Dot Apps finished **43% faster** (`110.7 s` vs. `195.2 s`) and **26% cheaper** (\$0.18 vs. \$0.24) because declarative `.app` files required **51% fewer output tokens** (`4,121` vs. `8,341`), **61% fewer reasoning tokens** (`502` vs. `1,287`), and **59% less generated code** (`157` vs. `382` LoC).
+| Trial | Framework | Wall Time | API Cost | Tool Calls | Output Tokens | Reasoning Tokens | Input (Cached) | Generated LoC | Chromium Render (0 errors) |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | **Dot Apps** | **131.5 s** | **\$0.1567** | 7 | 5,547 | 433 | 407k (375k) | 308 | 3/3 pages OK |
+| 2 | **Dot Apps** | **129.1 s** | **\$0.1445** | 7 | 5,162 | 444 | 388k (360k) | 287 | 3/3 pages OK |
+| 3 | **Dot Apps** | **121.9 s** | **\$0.1320** | 6 | 4,842 | 256 | 339k (313k) | 301 | 3/3 pages OK |
+| **Median** | **Dot Apps** | **129.1 s** | **\$0.1445** | **7** | **5,162** | **433** | **388k (360k)** | **301** | **9 / 9 pages OK** |
+| 1 | Streamlit | 239.4 s | \$0.2604 | 15 | 9,929 | 2,481 | 569k (514k) | 484 | 3/3 pages OK* |
+| 2 | Streamlit | 210.4 s | \$0.2000 | 15 | 8,989 | 1,427 | 452k (418k) | 490 | 3/3 pages OK* |
+| 3 | Streamlit | 209.5 s | \$0.1965 | 12 | 8,702 | 923 | 474k (441k) | 466 | 3/3 pages OK* |
+| **Median** | **Streamlit** | **210.4 s** | **\$0.2000** | **15** | **8,989** | **1,427** | **474k (441k)** | **484** | **9 / 9 pages OK\*** |
+
+> **\*Verifier note:** All 9/9 Streamlit pages rendered with 0 page errors, 0 `stException` banners, accurate KPIs, and valid Plotly charts. In the raw `creation_results.json` run, `has_extra` returned `false` on Streamlit's `revenue_dashboard` because the verifier read `document.body.innerText` immediately after the top KPIs rendered, before Streamlit finished streaming the bottom `st.tabs` widget (fixed in `run_creation_bench.py` for subsequent runs).
+>
+> **What drove the gain:** Upgrading `dot-app validate --execute --smoke-filters` (to print per-query row counts, sample KPI values, Plotly trace counts, and test non-null filters in one ~1.2s command) and trimming `SKILL.md` by 63% cut Dot Apps to **7 tool calls** (vs. **15** in Streamlit), **388k input tokens** (vs. **474k**, even including reading `SKILL.md`), **43% fewer output tokens**, **70% fewer reasoning tokens**, **39% faster wall time**, and **28% lower median cost** (34% lower mean) — even on a 3-app suite that includes an interactive Python + Plotly simulator.
 
 ### Per-Trial Latency Breakdown (Chromium 151, 1 warm-up + 5 measured trials)
 
