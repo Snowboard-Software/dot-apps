@@ -93,13 +93,13 @@ All six examples ship with `uvx dot-apps hello` and can be copied into any proje
 
 ## How It Compares
 
-Measured on the same DuckDB dataset (`1,152` rows): 3 alternating blind creation runs building a 3-app BI + Python/Plotly simulator suite with Codex (`gpt-6.2-sol`, `medium` reasoning) plus Playwright Chromium interaction latency (5 trials, median) — [methodology & raw JSON](benchmarks/agent-bi-bench/README.md):
+Measured on the same DuckDB dataset (`1,152` rows): 3 alternating blind creation runs building a 4-app suite (BI dashboard, board memo, Python/Plotly ARR simulator, and a Python/CSV-upload/write-back pricing lab) with Codex (`gpt-6.2-sol`, `medium` reasoning, 12/12 pages Chromium-verified for both) plus Playwright interaction latency (5 trials, median) — [methodology & raw JSON](benchmarks/agent-bi-bench/README.md):
 
 | | Streamlit (`1.68`) | Evidence | Dot Apps |
 | --- | --- | --- | --- |
-| **Agent creation time (3-app suite)** | 210.4 s (15 tool calls) | *—* | **129.1 s** (7 tool calls, 39% faster) |
-| **Agent creation cost (`gpt-6.2-sol`)** | \$0.20 (`8,989` out tok) | *—* | **\$0.14** (`5,162` out tok, 28% cheaper) |
-| **Code written** | 484 LoC (3-app median) | 229 LoC (ref) | **301 LoC** (3-app median, 38% less) |
+| **Agent creation time (4-app suite)** | 254.6 s (18 tool calls) | *—* | **180.0 s** (9 tool calls, 29% faster) |
+| **Agent creation cost (`gpt-6.2-sol`)** | \$0.25 (`11,080` out tok) | *—* | **\$0.18** (`7,498` out tok, 28% cheaper) |
+| **Code written** | 651 LoC (4-app median) | 229 LoC (ref) | **433 LoC** (4-app median, 33% less) |
 | **View transform (`Rebase 100`)** | 86.4 ms (full rerun) | *Static build* | **6.5 ms** (in-browser, 0 queries) |
 | **Filter change (`Region = EMEA`)** | 100.1 ms (full rerun) | *Static build* | **33.1 ms** (parallel SSE) |
 | **Browserless CI bug catch** | 1 / 5 (`py_compile` + `ruff`) | Build-time SQL | **5 / 5** (`dot-app validate --execute`) |

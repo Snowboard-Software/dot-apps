@@ -8,37 +8,37 @@ Measured on **Apple M5 (10-core)**, Python `3.12.13`, DuckDB `1.5.6`, `dot-app 0
 
 | Dimension | Dot Apps (`.app`) | Streamlit (`1.68.0`) | Evidence (SQL + MD) |
 |---|---:|---:|---:|
-| **Agent Creation Time (3-app suite, median)** | **129.1 s** (mean 127.5 s) | 210.4 s (mean 219.7 s) | *Not timed (requires Node scaffold)* |
-| **Agent Creation Cost (`gpt-6.2-sol`, median)** | **\$0.145** (mean \$0.144) | \$0.200 (mean \$0.219) | *—* |
-| **Agent Tool Calls / Output Tokens / LoC (median)** | **7 cmds / 5,162 tok / 301 LoC** | 15 cmds / 8,989 tok / 484 LoC | *—* |
+| **Agent Creation Time (4-app suite, median)** | **180.0 s** (mean 176.8 s) | 254.6 s (mean 282.5 s) | *Not timed (requires Node scaffold)* |
+| **Agent Creation Cost (`gpt-6.2-sol`, median)** | **\$0.181** (mean \$0.178) | \$0.253 (mean \$0.277) | *—* |
+| **Agent Tool Calls / Output Tokens / LoC (median)** | **9 cmds / 7,498 tok / 433 LoC** | 18 cmds / 11,080 tok / 651 LoC | *—* |
+| **Chromium End-to-End Verification** | **3 / 3 (12/12 pages)** | **3 / 3 (12/12 pages)** | *—* |
 | **Reference 2-App Footprint (Total LoC)** | **187 LoC** (3 files; 181 app + 6 config) | 284 LoC (2 files) | 229 LoC (4 files; 225 app/SQL + 4 config) |
 | **View Transform Latency (`Rebase 100`, median)** | **6.5 ms** (`0` backend queries) | 86.4 ms (`1` WS rerun) | *N/A (static build / DuckDB-WASM)* |
 | **Filter Change Latency (`Region = EMEA`, median)** | **33.1 ms** (`1` SSE stream) | 100.1 ms (`1` WS rerun) | *N/A (static build / DuckDB-WASM)* |
 | **Browserless CI Bug Catch (5 injected bugs)** | **5 / 5 (100%)** (`dot-app validate --execute`) | 1 / 5 (20%) (`py_compile` + `ruff`) | *See notes below* |
 
-### Agent Creation Time & Cost Breakdown (v2 3-App Suite, `codex-cli 0.173.0`, `gpt-6.2-sol`, `medium`)
+### Agent Creation Time & Cost Breakdown (v3 4-App Suite, `codex-cli 0.173.0`, `gpt-6.2-sol`, `medium`)
 
-Three alternating blind trials per framework in isolated temporary workspaces (`data/warehouse.duckdb` pre-copied; Streamlit venv pre-installed so neither side pays package-download time; strict workspace isolation with no reading outside the trial directory). Each agent builds **3 full apps** from scratch:
+Three alternating blind trials per framework in isolated temporary workspaces (`data/warehouse.duckdb` pre-copied; Streamlit venv pre-installed so neither side pays package-download time; strict workspace isolation with no reading outside the trial directory). Each agent builds **4 full apps** from scratch, deliberately including a 4th hybrid Python operational app designed to favor Streamlit's imperative structure:
 1. **`revenue_dashboard`** — Live Region/Segment/Product filters, 4 KPIs with sparklines, Monthly Revenue vs. Target with `Raw` / `Rebase 100` / `% change` + `Smooth (mo)` + `Linear`/`Log` view controls, Stacked Bar by Product, cross-filtering Region × Product Margin Heatmap, and tabbed `Performance Hierarchy` (`region -> segment -> product`) + `Quarterly Pivot` tables.
 2. **`board_memo`** — Executive narrative memo with live formatted KPIs, 4 headline tiles, quarterly segment margin heatmap, and regional scorecard table.
 3. **`arr_simulator`** — Interactive Python + Plotly ARR Growth Simulator with live sliders (`Starting ARR`, `Growth %`, `Churn %`, `Horizon 12/24/36`), 3 KPIs, Plotly confidence-band fan chart, and monthly projection table.
+4. **`pricing_cohort_lab`** *(Streamlit-favored hybrid Python/operational app)* — DuckDB-backed Pricing & Elasticity Scenario Lab with Segment filter, Price Change % & Elasticity sliders, Volume-Cap toggle, optional per-product CSV override uploader, conditional negative-impact warning alert, `Log Scenario` JSON write-back button (`./scenario_log.json`), 4 KPIs, Plotly Baseline vs. Projected Revenue chart, and per-product breakdown table.
 
 API-equivalent cost is computed at published `gpt-6.2-sol` standard list rates (\$2.00 / 1M uncached input, \$0.10 / 1M cached input, \$10.00 / 1M output):
 
-| Trial | Framework | Wall Time | API Cost | Tool Calls | Output Tokens | Reasoning Tokens | Input (Cached) | Generated LoC | Chromium Render (0 errors) |
+| Trial | Framework | Wall Time | API Cost | Tool Calls | Output Tokens | Reasoning Tokens | Input (Cached) | Generated LoC | Chromium Verified |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---|
-| 1 | **Dot Apps** | **131.5 s** | **\$0.1567** | 7 | 5,547 | 433 | 407k (375k) | 308 | 3/3 pages OK |
-| 2 | **Dot Apps** | **129.1 s** | **\$0.1445** | 7 | 5,162 | 444 | 388k (360k) | 287 | 3/3 pages OK |
-| 3 | **Dot Apps** | **121.9 s** | **\$0.1320** | 6 | 4,842 | 256 | 339k (313k) | 301 | 3/3 pages OK |
-| **Median** | **Dot Apps** | **129.1 s** | **\$0.1445** | **7** | **5,162** | **433** | **388k (360k)** | **301** | **9 / 9 pages OK** |
-| 1 | Streamlit | 239.4 s | \$0.2604 | 15 | 9,929 | 2,481 | 569k (514k) | 484 | 3/3 pages OK* |
-| 2 | Streamlit | 210.4 s | \$0.2000 | 15 | 8,989 | 1,427 | 452k (418k) | 490 | 3/3 pages OK* |
-| 3 | Streamlit | 209.5 s | \$0.1965 | 12 | 8,702 | 923 | 474k (441k) | 466 | 3/3 pages OK* |
-| **Median** | **Streamlit** | **210.4 s** | **\$0.2000** | **15** | **8,989** | **1,427** | **474k (441k)** | **484** | **9 / 9 pages OK\*** |
+| 1 | **Dot Apps** | **180.0 s** | **\$0.1814** | 9 | 7,498 | 399 | 497k (467k) | 411 | Pass (`4/4` pages) |
+| 2 | **Dot Apps** | **161.1 s** | **\$0.1697** | 9 | 6,882 | 434 | 444k (415k) | 435 | Pass (`4/4` pages) |
+| 3 | **Dot Apps** | **189.4 s** | **\$0.1814** | 8 | 8,135 | 623 | 471k (443k) | 433 | Pass (`4/4` pages) |
+| **Median** | **Dot Apps** | **180.0 s** | **\$0.1814** | **9** | **7,498** | **434** | **472k (444k)** | **433** | **3 / 3 (12/12 pages)** |
+| 1 | Streamlit | 357.1 s | \$0.3719 | 26 | 15,184 | 2,624 | 846k (775k) | 648 | Pass (`4/4` pages) |
+| 2 | Streamlit | 254.6 s | \$0.2051 | 18 | 11,080 | 1,501 | 469k (444k) | 692 | Pass (`4/4` pages) |
+| 3 | Streamlit | 235.7 s | \$0.2528 | 10 | 10,569 | 1,472 | 393k (336k) | 651 | Pass (`4/4` pages) |
+| **Median** | **Streamlit** | **254.6 s** | **\$0.2528** | **18** | **11,080** | **1,501** | **469k (444k)** | **651** | **3 / 3 (12/12 pages)** |
 
-> **\*Verifier note:** All 9/9 Streamlit pages rendered with 0 page errors, 0 `stException` banners, accurate KPIs, and valid Plotly charts. In the raw `creation_results.json` run, `has_extra` returned `false` on Streamlit's `revenue_dashboard` because the verifier read `document.body.innerText` immediately after the top KPIs rendered, before Streamlit finished streaming the bottom `st.tabs` widget (fixed in `run_creation_bench.py` for subsequent runs).
->
-> **What drove the gain:** Upgrading `dot-app validate --execute --smoke-filters` (to print per-query row counts, sample KPI values, Plotly trace counts, and test non-null filters in one ~1.2s command) and trimming `SKILL.md` by 63% cut Dot Apps to **7 tool calls** (vs. **15** in Streamlit), **388k input tokens** (vs. **474k**, even including reading `SKILL.md`), **43% fewer output tokens**, **70% fewer reasoning tokens**, **39% faster wall time**, and **28% lower median cost** (34% lower mean) — even on a 3-app suite that includes an interactive Python + Plotly simulator.
+> **Engineering hillclimb unlocked by App 4:** On our initial v3 baseline before adding `from dot import app_dir` and fixing `SKILL.md`'s `<column formula>` / operational idioms, `pricing_cohort_lab` exposed real friction — Dot Apps took 20 tool calls, 250.3 s, and \$0.280 (more expensive than Streamlit's \$0.256 baseline) because agents had to probe the isolated Python worker cwd and look up `<filter type="file">`, `trigger="action"`, and `<if when="...">`. Shipping `dot.app_dir()`, fixing the `SKILL.md` formula bug, and documenting those 5 operational idioms cut Dot Apps on the identical 4-app suite to **9 tool calls (-55%)**, **180.0 s (-28%)**, and **\$0.181 (-35%)** — beating Streamlit by **29% faster median time (37% mean)**, **28% lower median cost (36% mean)**, **50% fewer tool calls**, **71% fewer reasoning tokens**, and **33% less code** while both pass **12/12** Chromium page checks.
 
 ### Per-Trial Latency Breakdown (Chromium 151, 1 warm-up + 5 measured trials)
 
