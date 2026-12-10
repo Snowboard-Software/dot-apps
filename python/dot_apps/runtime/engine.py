@@ -2003,7 +2003,10 @@ class AppRuntimeEngine:
                     )
                 truncated = truncated or (len(df) > DEFAULT_MAX_ROWS)
                 sliced_df = df.iloc[:DEFAULT_MAX_ROWS]
-                rows = [{str(k): to_jsonable(v, default=str) for k, v in rec.items()} for rec in sliced_df.to_dict("records")]
+                rows = [
+                    {str(k): to_jsonable(v, default=str) for k, v in rec.items()}
+                    for rec in sliced_df.to_dict("records")
+                ]
                 columns = [
                     ColumnDef(
                         name=str(c),
