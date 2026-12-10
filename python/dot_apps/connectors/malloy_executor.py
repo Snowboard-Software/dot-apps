@@ -342,7 +342,7 @@ def _coerce_malloy_value(value: Any, field_type: str | None) -> Any:
                     return f
             except (ValueError, OverflowError):
                 pass
-    return to_jsonable(value)
+    return to_jsonable(value, default=str)
 
 
 def _malloy_type_to_col_type(mtype: str | None, sample: Any) -> str:

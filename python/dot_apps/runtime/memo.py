@@ -45,7 +45,7 @@ def parse_refresh_ttl(refresh: str | None, default_s: int = 300) -> int:
 
 
 def make_cache_key(parts: dict[str, Any]) -> str:
-    raw = json.dumps(to_jsonable(parts), sort_keys=True, separators=(",", ":"))
+    raw = json.dumps(to_jsonable(parts, default=str), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 

@@ -322,7 +322,7 @@ def rows_from_cursor_result(
     for row in sliced:
         rec: dict[str, Any] = {}
         for idx, name in enumerate(col_names):
-            val = to_jsonable(row[idx])
+            val = to_jsonable(row[idx], default=str)
             rec[name] = val
             if name not in sample_values and val is not None:
                 sample_values[name] = row[idx]

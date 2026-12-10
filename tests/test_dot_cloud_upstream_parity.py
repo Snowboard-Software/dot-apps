@@ -14,9 +14,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
+import pytest
 from bs4 import BeautifulSoup
 from plotly.utils import PlotlyJSONEncoder
 
+from dot_apps.connectors.sql_executor import rows_from_cursor_result
 from dot_apps.params.adapters import cube as cube_adapter
 from dot_apps.params.guard_columns import check_guards
 from dot_apps.params.model import CanonicalParam
@@ -260,6 +262,32 @@ def test_to_jsonable_matches_plotly_json_encoder_fuzz_and_edge_cases() -> None:
         reference = json.loads(json.dumps(value, cls=PlotlyJSONEncoder))
         assert payload["output"] == reference, f"semantic drift in fuzz case {case_index}"
         json.dumps(payload, allow_nan=False)
+
+
+def test_unknown_plotly_value_raises_like_plotly_json_encoder() -> None:
+    """A chart value with no wire format fails its card instead of shipping its repr.
+
+    Dot's per-card isolation relies on this: the TypeError fails only that card
+    while its siblings render (Dot test_unknown_plotly_value_degrades_only_its_card).
+    """
+
+    class UnknownChartValue:
+        pass
+
+    output = {"data": [{"customdata": [UnknownChartValue()]}]}
+    with pytest.raises(TypeError, match="UnknownChartValue"):
+        json.dumps(output, cls=PlotlyJSONEncoder)
+    with pytest.raises(TypeError, match="UnknownChartValue"):
+        to_jsonable(output)
+    with pytest.raises(TypeError, match="UnknownChartValue"):
+        ArtifactResult(card_id="c", status="compiled", kind="plotly", output=output)
+    with pytest.raises(TypeError, match="UnknownChartValue"):
+        to_jsonable(pd.Series([UnknownChartValue()], dtype=object))
+
+    # Warehouse cells and event payloads opt into a str fallback explicitly.
+    assert to_jsonable(output, default=str)["data"][0]["customdata"][0].startswith("<")
+    _cols, rows, _n, _trunc = rows_from_cursor_result(["v"], [(UnknownChartValue(),)])
+    assert rows[0]["v"].startswith("<")
 
 
 # ── 5. app_viewer_scope cleared enforced + custom value_resolver ─────

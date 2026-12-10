@@ -670,8 +670,8 @@ def run_python_query(
 
         meta = {
             "query_name": query_name,
-            "params": to_jsonable(params),
-            "viewer": to_jsonable(viewer or {}),
+            "params": to_jsonable(params, default=str),
+            "viewer": to_jsonable(viewer or {}, default=str),
             "uploads": staged_uploads,
             "app_dir": str(app_dir.resolve()) if (app_dir is not None and mode != "bwrap") else None,
         }

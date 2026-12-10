@@ -170,7 +170,7 @@ def serialize_safe_inline_json(payload: Any) -> str:
     so user data containing `</script>` can never break out of the script element while
     remaining 100% valid JSON and JavaScript.
     """
-    raw = json.dumps(to_jsonable(payload), ensure_ascii=False, allow_nan=False)
+    raw = json.dumps(to_jsonable(payload, default=str), ensure_ascii=False, allow_nan=False)
     return (
         raw.replace("</", "\\u003c/")
         .replace("<!--", "\\u003c!--")
