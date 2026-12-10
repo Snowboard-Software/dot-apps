@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-10
+
 ### Fixed
 - **`to_jsonable` raises on unknown values again:** like Plotly's `PlotlyJSONEncoder` (and Dot's own encoder), a value with no JSON wire format now raises `TypeError` instead of becoming `str(value)`, so a Plotly card holding one fails alone instead of compiling with the object's repr in its chart data. `uuid.UUID`, `Enum` and dataclass values are serialized as orjson does. Warehouse cells, Python DataFrame rows, SSE events, exports, cache keys and Python runner metadata keep the `str` fallback through an explicit `default=str`.
 
@@ -55,5 +57,7 @@ Initial standalone open-source release of **Dot Apps** — a self-hostable inter
   - VS Code / Cursor extension (`vscode-extension/`) with embedded HTML/SQL/Malloy/Python grammars and snippets.
   - Multi-stage production `Dockerfile` and `docker-compose.yml`.
 
-[Unreleased]: https://github.com/Snowboard-Software/dot-apps/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Snowboard-Software/dot-apps/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/Snowboard-Software/dot-apps/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/Snowboard-Software/dot-apps/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Snowboard-Software/dot-apps/releases/tag/v0.1.0
