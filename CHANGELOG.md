@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`to_jsonable` raises on unknown values again:** like Plotly's `PlotlyJSONEncoder` (and Dot's own encoder), a value with no JSON wire format now raises `TypeError` instead of becoming `str(value)`, so a Plotly card holding one fails alone instead of compiling with the object's repr in its chart data. `uuid.UUID`, `Enum` and dataclass values are serialized as orjson does. Warehouse cells, Python DataFrame rows, SSE events, exports, cache keys and Python runner metadata keep the `str` fallback through an explicit `default=str`.
+
 ## [0.1.1] - 2026-12-09
 
 ### Fixed

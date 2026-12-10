@@ -478,7 +478,7 @@ def create_app(
                     ev = await queue.get()
                     if ev is None:
                         break
-                    yield f"data: {json.dumps(to_jsonable(ev), allow_nan=False)}\n\n"
+                    yield f"data: {json.dumps(to_jsonable(ev, default=str), allow_nan=False)}\n\n"
             finally:
                 cancel_event.set()
                 await task
