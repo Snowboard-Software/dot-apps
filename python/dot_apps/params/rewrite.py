@@ -1963,17 +1963,133 @@ def _toggle_off_value(pdef: CanonicalParam) -> bool | None:
     return False if pdef.default is not None and not getattr(pdef, "column", None) else None
 
 
+def _param_field(pdef: Any, field_name: str) -> Any:
+    """A definition's field, whether it is a model or its JSON (a build's shell holds JSON)."""
+    return pdef.get(field_name) if isinstance(pdef, dict) else getattr(pdef, field_name, None)
+
+
+def _value_shape(pdef: Any) -> str:
+    """The kind of value a filter takes, by its type: both multi-selects take the same list."""
+    ptype = str(_param_field(pdef, "type") or "").replace("-", "_")
+    return ParamType.MULTI_SELECT.value if ptype in _MULTI_SELECT_TYPES else ptype
+
+
+# Query keys the app page uses for itself, never a filter's value. `verify_scripts` and
+# `structure_only` are the flags a host's own renders add to the embed URL; `app` picks the app in
+# the standalone viewer. The page's link reader keeps the same set (RESERVED_KEYS in
+# packages/components/src/utils/appParamUrl.js).
+PAGE_LINK_KEYS = frozenset(
+    {
+        "app",
+        "theme",
+        "refresh",
+        "auth_checked",
+        "version",
+        "env",
+        "active_groups",
+        "__dot_view",
+        "verify_scripts",
+        "structure_only",
+    }
+)
+
+
+def link_keys(name: str) -> tuple[str, str, str]:
+    """The keys a link carries a filter's value under: a range rides `_start`/`_end`."""
+    return name, f"{name}_start", f"{name}_end"
+
+
+def section_filter_names(param_defs: Mapping[str, Any]) -> dict[str, list[str]]:
+    """Each name a caller may give section filters, with the declared keys it sets.
+
+    A filter inside `<section scope="filters">` is declared under `"{section}.{name}"`, while its
+    markup, its SQL (`$name`), a link and an API caller all call it `name`. That name sets every
+    section filter that declares it, unless a key a link would carry it under is already taken: by
+    a file-level filter of that name, by another filter's link key (`date` must not read the value
+    of a filter named `date_start`; between two section filters, neither name is taken) or by the
+    page itself (`version`). Nor when the filters of that name take different kinds of value (a
+    list in one section, a single value in another), since one value cannot bind both. The API,
+    links and the app page all take names by this one rule (`linkNames` in
+    packages/components/src/utils/appParamUrl.js).
+    """
+    taken = PAGE_LINK_KEYS.union(*(link_keys(key) for key in param_defs))
+    names: dict[str, list[str]] = {}
+    for key, pdef in param_defs.items():
+        name = _param_field(pdef, "name")
+        if _param_field(pdef, "section") and name and taken.isdisjoint(link_keys(name)):
+            names.setdefault(name, []).append(key)
+    names = {name: keys for name, keys in names.items() if len({_value_shape(param_defs[key]) for key in keys}) == 1}
+    # Two names that share a link key (a range `date` and a `date_start`) would both read it.
+    return {
+        name: keys
+        for name, keys in names.items()
+        if all(other == name or set(link_keys(name)).isdisjoint(link_keys(other)) for other in names)
+    }
+
+
+def to_declared_keys(param_defs: Mapping[str, Any], values: dict[str, Any] | None) -> dict[str, Any]:
+    """`values` under the keys the app declares: a section filter's own name moves to its key.
+
+    Left where it came, `{"currency": "EUR"}` sat beside the declared `financials.currency`,
+    whose default every query in that section bound instead, without a word. The declared key
+    wins over the shared name when a caller sends both; any other name is kept as it came.
+    """
+    keyed = dict(values or {})
+    for name, keys in section_filter_names(param_defs).items():
+        if name in keyed:
+            value = keyed.pop(name)
+            for key in keys:
+                keyed.setdefault(key, value)
+    return keyed
+
+
+UNBOUND_NOTES_SHOWN = 20
+
+
+def unbound_value_notes(param_defs: Mapping[str, Any], values: dict[str, Any] | None) -> list[str]:
+    """What a caller's names did not set, in words: a name that sets no filter, and a name a
+    file-level filter holds while a section's filter of that name was not sent by its own key.
+
+    Neither is an error (a link carries other keys too, and a filter removed since leaves its
+    value behind), but a caller who sees the defaults can tell why. At most
+    UNBOUND_NOTES_SHOWN of them: the caller decides how many names it sends.
+    """
+    supplied = values or {}
+    shared = section_filter_names(param_defs)
+    notes: list[str] = []
+    for name in supplied:
+        if name in shared:
+            continue
+        declared = [
+            key
+            for key, pdef in param_defs.items()
+            if _param_field(pdef, "section") and _param_field(pdef, "name") == name
+        ]
+        unsent = ", ".join(repr(key) for key in declared if key not in supplied)
+        if name in param_defs:
+            if unsent:
+                notes.append(f"{name!r} set the file-level filter only. Send {unsent} for the section's own.")
+        elif unsent and len({_value_shape(param_defs[key]) for key in declared}) > 1:
+            notes.append(f"{name!r} set nothing: its filters take different kinds of value. Send {unsent}.")
+        elif unsent:
+            notes.append(f"{name!r} set nothing: the app page or another filter uses that name. Send {unsent}.")
+        else:
+            notes.append(f"{name!r} is not a filter of this app, so it set nothing.")
+    return notes[:UNBOUND_NOTES_SHOWN]
+
+
 def resolve_param_values(
     param_defs: Mapping[str, CanonicalParam],
     param_values: dict[str, Any] | None,
 ) -> dict[str, Any]:
     """Merge client-supplied values over defaults, dropping stale-shaped ones.
 
-    A filter value is client state that outlives the definition it keys into — a
+    A filter value is client state that outlives the definition it keys into: a
     `period` retyped date_range → relative_date still arrives from the browser as
-    the old `{start, end}`, which failed every query in the app.
+    the old `{start, end}`, which failed every query in the app. A section
+    filter's own name is read as its declared key first (`to_declared_keys`).
     """
-    supplied = param_values or {}
+    supplied = to_declared_keys(param_defs, param_values)
     resolved = {**get_default_param_values(param_defs), **supplied}
 
     for name, pdef in param_defs.items():
@@ -1981,7 +2097,7 @@ def resolve_param_values(
             continue
         value = supplied[name]
         if value == "":
-            # A cleared filter, not a bad value — don't hand it back its default.
+            # A cleared filter, not a bad value: don't hand it back its default.
             resolved[name] = None
             continue
         if pdef.type == ParamType.TREE.value and value not in (None, []):
@@ -1997,7 +2113,7 @@ def resolve_param_values(
                 resolved[name] = normalize_tree_value(value)
             continue
         logger.warning(
-            f"Dropping stale value for ${name}: {value!r} cannot bind to a {pdef.type!r} filter — using its default"
+            f"Dropping stale value for ${name}: {value!r} cannot bind to a {pdef.type!r} filter, using its default"
         )
         resolved[name] = pdef.default if value_binds_to_type(pdef.default, pdef) else None
 
@@ -2005,17 +2121,22 @@ def resolve_param_values(
 
 
 __all__ = [
+    "PAGE_LINK_KEYS",
     "_DIALECT_MAP",
     "CompiledTemplate",
     "ParamResolutionError",
     "TemplateDiagnostic",
     "compile_template",
     "get_default_param_values",
+    "link_keys",
     "migrate_template_bindings",
     "normalize_tree_value",
     "referenced_param_names",
     "render_compiled",
     "resolve_param_values",
     "rewrite_params",
+    "section_filter_names",
+    "to_declared_keys",
+    "unbound_value_notes",
     "value_binds_to_type",
 ]

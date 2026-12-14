@@ -4,17 +4,72 @@
  * A link is a value snapshot read back against whatever the app has become
  * since, so nothing here is trusted: values are reconciled against the current
  * param definitions on every load. The wire format is the one the
- * public embed endpoint already speaks (`api_public_app` in app/routers/apps.py)
- * — repeated keys for multi-values, `{name}_start`/`{name}_end` for ranges.
+ * public embed endpoint already speaks (`api_public_app` in app/routers/apps.py):
+ * repeated keys for multi-values, `{name}_start`/`{name}_end` for ranges.
  */
 
 const MULTI_VALUE_TYPES = new Set(['multi_select', 'searchable_multi_select'])
 // URL controls, not filters. These ride the same query string.
 // `version` is the app version being looked at (AppPage), not a filter either.
-const RESERVED_KEYS = new Set(['app', 'theme', 'refresh', 'auth_checked', 'version', 'env', '__dot_view'])
+// `verify_scripts` and `structure_only` are the flags a host's own renders add
+// to the embed URL (EmbedAppPage buildParams).
+// The server keeps the same set (PAGE_LINK_KEYS in dot_apps.params.rewrite).
+const RESERVED_KEYS = new Set([
+  'app',
+  'theme',
+  'refresh',
+  'auth_checked',
+  'version',
+  'env',
+  'active_groups',
+  '__dot_view',
+  'verify_scripts',
+  'structure_only',
+])
 
 function normalizeType(param) {
   return String(param?.type || '').replace(/-/g, '_')
+}
+
+/** The kind of value a filter takes, by its type: both multi-selects take the same list. */
+function valueShape(param) {
+  return MULTI_VALUE_TYPES.has(normalizeType(param)) ? 'multi_select' : normalizeType(param)
+}
+
+/** The keys a link carries a filter's value under: a range rides `_start`/`_end`. */
+function linkKeys(name) {
+  return [name, `${name}_start`, `${name}_end`]
+}
+
+/**
+ * Declared key -> the own name a link may give a filter declared inside
+ * `<section scope="filters">` (key `"{section}.{name}"`): `currency` for
+ * `financials.currency`, as its markup and SQL call it. A name several sections
+ * declare sets each. Not when a key the name would ride is taken: by a file-level
+ * filter of that name, by another filter's link key (`date` must not read a filter
+ * named `date_start`; between two section filters, neither name is taken) or by the
+ * page itself. Nor when the filters of that name take different kinds of value (a
+ * list in one section, a single value in another). The server takes names by the
+ * same rule (`section_filter_names` in dot_apps.params.rewrite).
+ */
+function linkNames(paramDefs) {
+  const taken = new Set([...RESERVED_KEYS, ...Object.keys(paramDefs || {}).flatMap(linkKeys)])
+  const candidates = []
+  const shapes = {}
+  for (const [key, param] of Object.entries(paramDefs || {})) {
+    const name = param?.section ? param.name : null
+    if (!name || linkKeys(name).some(k => taken.has(k))) continue
+    candidates.push([key, name])
+    shapes[name] = (shapes[name] || new Set()).add(valueShape(param))
+  }
+  const names = candidates.filter(([, name]) => shapes[name].size === 1)
+  // Two names that share a link key (a range `date` and a `date_start`) would both read it.
+  const shareAKey = (name, other) => other !== name && linkKeys(other).some(k => linkKeys(name).includes(k))
+  return Object.fromEntries(names.filter(([, name]) => !names.some(([, other]) => shareAKey(name, other))))
+}
+
+function namedIn(query, name) {
+  return linkKeys(name).some(key => query?.[key] !== undefined)
 }
 
 function queryList(query, key) {
@@ -38,26 +93,30 @@ function candidateNames(query) {
  * Read filter values out of a route query.
  *
  * `paramDefs` is optional: on the very first load the app's definitions
- * haven't arrived yet, and the URL alone still says enough — repeated keys are
+ * haven't arrived yet, and the URL alone still says enough: repeated keys are
  * multi-values, `_start`/`_end` pairs are ranges. Reconciliation against the
  * real definitions happens once they land.
  */
 export function readParamValuesFromQuery(query, paramDefs = null) {
   const values = {}
   const names = paramDefs ? Object.keys(paramDefs) : candidateNames(query)
+  const ownNames = linkNames(paramDefs)
 
   for (const name of names) {
     const param = paramDefs?.[name]
     const type = normalizeType(param)
+    // A section filter's own name stands in for its key when the link lacks the key.
+    const own = ownNames[name]
+    const key = own && !namedIn(query, name) && namedIn(query, own) ? own : name
 
-    const start = query?.[`${name}_start`]
-    const end = query?.[`${name}_end`]
+    const start = query?.[`${key}_start`]
+    const end = query?.[`${key}_end`]
     if (start !== undefined || end !== undefined) {
       values[name] = { start: start ? String(start) : null, end: end ? String(end) : null }
       continue
     }
 
-    const present = queryList(query, name)
+    const present = queryList(query, key)
     if (present.length === 0) continue
     // `?region=` is how a user says "I cleared this", which is not the same as
     // leaving the filter out and inheriting whatever the default becomes.
@@ -123,12 +182,10 @@ export function writeParamValuesToQuery(values, paramDefs) {
   return query
 }
 
-/** Everything on a query that isn't a filter — kept when filters are rewritten. */
+/** Everything on a query that isn't a filter, kept when filters are rewritten. */
 export function stripParamQuery(query, paramDefs) {
-  const owned = new Set()
-  for (const name of Object.keys(paramDefs || {})) {
-    owned.add(name).add(`${name}_start`).add(`${name}_end`)
-  }
+  const names = [...Object.keys(paramDefs || {}), ...Object.values(linkNames(paramDefs))]
+  const owned = new Set(names.flatMap(linkKeys))
   return Object.fromEntries(Object.entries(query || {}).filter(([key]) => !owned.has(key)))
 }
 
