@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **A CASE that only labels a row is not a misfiled filter:** the filter-column check (`params/guard_columns.py`) rejected `CASE WHEN DATE_TRUNC('week', created_date) < $period_start THEN $period_start ELSE DATE_TRUNC('week', created_date) END AS week` (a partial first week labelled with the period's start) as filtering the week bucket, though the template's own guard on `created_date` decides the rows. A WHEN in a SELECT list whose every result reads the declared column or the filter's marker now passes beside a passing guard of that marker. Inside an aggregate, with a constant or another column as a result, or with no guard on the declared column, it is still judged as a guard.
+
 ## [0.1.2] - 2026-12-10
 
 ### Fixed

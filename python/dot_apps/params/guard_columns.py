@@ -39,6 +39,13 @@ never a separate event: that is the misfile this check exists for. A UNION
 branch that reads only tables other than the lead table maps its own column
 into the field, and is held to the bucket rule rather than to the name.
 
+A comparison that only names a row passes beside a passing guard of the same marker:
+the WHEN of a CASE in a SELECT list whose every result reads the declared column or the
+filter's own marker (`CASE WHEN DATE_TRUNC('week', d) < $p THEN $p ELSE DATE_TRUNC('week',
+d) END AS week` labels a partial first week with the period's start). It decides what a row
+is called, never whether it counts; inside an aggregate, or with a constant or another
+column as a result, it can decide that, and is judged as a guard.
+
 A filter the template never compares fails as well: one only passed along as a
 value (a VALUES row, a projection) and one left out altogether. So does a guard
 whose rows are matched back to their own table through a bucket of the declared
@@ -471,6 +478,8 @@ class _Occurrence:
     select: int | None = None
     # Compares a calendar the marker bounds, not the marker itself.
     calendar: bool = False
+    # Only decides which of the date's own values a row is labelled with (`_labelling_case`).
+    label: bool = False
 
 
 def _partner(sentinel: exp.Column) -> tuple[str, _SqlExpr | None, _SqlExpr | None, list[_SqlExpr]]:
@@ -522,6 +531,36 @@ def _partner(sentinel: exp.Column) -> tuple[str, _SqlExpr | None, _SqlExpr | Non
         return "compared", parent, parent.this, chain
     other = parent.expression if current is parent.this else parent.this
     return "compared", parent, other, chain
+
+
+def _labelling_case(predicate: _SqlExpr) -> _SqlExpr | None:
+    """The CASE (or IF) whose WHEN condition `predicate` is part of, when that CASE is a value
+    of a SELECT list; None when its value feeds an aggregate, a window, a comparison or a
+    scalar subquery, where it would decide which rows count rather than what a row is called."""
+    node = predicate
+    while isinstance(node.parent, (exp.Paren, exp.Connector, exp.Not)):
+        node = node.parent
+    branch = node.parent
+    if not isinstance(branch, exp.If) or branch.this is not node:
+        return None
+    case = branch.parent if isinstance(branch.parent, exp.Case) else branch
+    node = case
+    while node.parent is not None:
+        parent = node.parent
+        if isinstance(parent, exp.Select):
+            listed = any(e is node for e in parent.expressions)
+            return case if listed and not _is_scalar_subquery(parent) else None
+        if isinstance(parent, (exp.AggFunc, exp.Not, *_PREDICATES, *_STRUCTURE)):
+            return None
+        node = parent
+    return None
+
+
+def _branch_values(case: _SqlExpr) -> list[_SqlExpr | None]:
+    """What a CASE or IF can return, its missing ELSE as None."""
+    if isinstance(case, exp.Case):
+        return [branch.args.get("true") for branch in case.args.get("ifs") or []] + [case.args.get("default")]
+    return [case.args.get("true"), case.args.get("false")]
 
 
 def _is_scalar_subquery(select: exp.Select) -> bool:
@@ -896,6 +935,26 @@ class _Judge:
             self._resolver = _Resolver(self.statements, self.lead)
         return self._resolver
 
+    def labels_the_date(self, predicate: _SqlExpr, f: _Filter, sentinels: set[str]) -> bool:
+        """Whether `predicate` only decides which of the date's own values a row is labelled
+        with: a WHEN of a CASE in a SELECT list whose every result reads the declared column
+        or the filter's own marker, and nothing else. A constant result is a flag a later
+        SUM can weigh rows by, another column a measure: both can decide whether a row counts."""
+        case = _labelling_case(predicate)
+        if case is None:
+            return False
+        declared = _last_segment(f.column)
+        for value in _branch_values(case):
+            columns = list(value.find_all(exp.Column)) if value is not None else []
+            if not columns:
+                return False
+            for column in columns:
+                if column.name.lower() in sentinels:
+                    continue
+                if {_last_segment(read.name) for read in self.resolver.resolve(column)} != {declared}:
+                    return False
+        return True
+
     def sql(self, node: _SqlExpr) -> str:
         """The expression as SQL, with its markers written back as `$name`."""
         try:
@@ -1071,8 +1130,16 @@ def _sql_occurrences(
             if kind != "compared" or other is None or predicate is None:
                 found[f.name].append(_Occurrence(marker, kind))
                 continue
-            clause = _clause_of(predicate, sentinels_of.get(f.name, set()))
-            found[f.name].append(judge.guard(marker, f, predicate, other, chain, clause))
+            sentinels = sentinels_of.get(f.name, set())
+            occurrence = judge.guard(marker, f, predicate, other, chain, _clause_of(predicate, sentinels))
+            if (
+                not occurrence.ok
+                and f.type in _TEMPORAL
+                and occurrence.reads == (_last_segment(f.column),)
+                and judge.labels_the_date(predicate, f, sentinels)
+            ):
+                occurrence = replace(occurrence, label=True)
+            found[f.name].append(occurrence)
     for source, uses in calendars.values():
         joined = _calendar_joins(source)
         for marker, f in uses:
@@ -1347,7 +1414,10 @@ def _verdict(f: _Filter, occurrences: list[_Occurrence], present: set[str]) -> F
 def _excused(guard: _Occurrence, passing: list[_Occurrence]) -> bool:
     """A failing guard the template means: ANDed beside a passing guard of the same marker
     (it can only narrow what the declared column admits), or a separate event column in a
-    template that compares the declared column too. Never one ORed into a wider set."""
+    template that compares the declared column too. Never one ORed into a wider set. A
+    label decides no row, so it stands beside any passing guard of its marker."""
+    if guard.label:
+        return any(p.marker == guard.marker and not p.calendar for p in passing)
     if guard.clause is None or guard.calendar:
         return False  # a calendar joined to rows is the bound itself, so nothing beside it narrows it
     if any(p.clause == guard.clause and p.marker == guard.marker and not p.calendar for p in passing):
