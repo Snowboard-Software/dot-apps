@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Section filters answer to their own name:** a filter declared inside `<section scope="filters">` is keyed `"{section}.{name}"`, while its markup, its SQL (`$name`) and a caller name it `name`. `resolve_param_values` and the app page's link reader (`readParamValuesFromQuery`, `stripParamQuery`) read only the declared key, so a host that binds each section's `$name` from that key ran the section at the filter's default when a caller sent `currency=EUR`, without a word. Both now read the own name by one rule (`section_filter_names`): it sets every section filter that declares it and the declared key wins when both are sent; a name stays with a file-level filter that has it, with another filter's link key and with the page's own URL keys, and is not taken when its filters take different kinds of value. `unbound_value_notes` says in words which supplied names set nothing. The link reader also reserves `active_groups`, `verify_scripts` and `structure_only`.
+
 ## [0.1.2] - 2026-12-10
 
 ### Fixed
