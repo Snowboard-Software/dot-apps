@@ -12,6 +12,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import tomllib
 import types
 from pathlib import Path
 from typing import Any
@@ -566,3 +567,25 @@ def test_r5_08_readme_quickstart_malloy_engine_note():
     assert "packages/malloy-engine" in cfg_doc
     assert "MALLOY_ENGINE_DIR" in cfg_doc
     assert "MALLOY_ENGINE_URL" in cfg_doc
+
+
+def test_r5_08_release_install_urls_match_package_versions():
+    # The docs install from the GitHub release, so a version bump that leaves
+    # these links behind would keep installing the previous release.
+    py_version = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    npm_manifest = REPO_ROOT / "packages" / "components" / "package.json"
+    npm_version = json.loads(npm_manifest.read_text(encoding="utf-8"))["version"]
+    docs = [REPO_ROOT / "README.md", REPO_ROOT / "llms.txt", *sorted((REPO_ROOT / "docs").glob("*.md"))]
+    repo_url = re.compile(r"https://github\.com/Snowboard-Software/dot-apps[^\s\"'`)>]*")
+    pinned = []
+    for doc in docs:
+        for url in repo_url.findall(doc.read_text(encoding="utf-8")):
+            tarball = re.search(r"getdot-app-components-(\d+\.\d+\.\d+)\.tgz", url)
+            if tarball:
+                assert tarball.group(1) == npm_version, f"{doc.name}: {url}"
+                url = url[: tarball.start()]
+            versions = set(re.findall(r"\d+\.\d+\.\d+", url))
+            if versions:
+                pinned.append(url)
+                assert versions == {py_version}, f"{doc.name}: {url} does not install {py_version}"
+    assert len(pinned) >= 5, pinned

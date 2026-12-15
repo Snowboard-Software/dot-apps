@@ -79,7 +79,13 @@ Configure Malloy connections in `malloy/malloy-config.json`:
 
 ## Optional Warehouse & Auth Drivers
 
-Install only the extras you need (from the GitHub release, since `dot-apps` is not on PyPI yet):
+Install only the extras you need, from the GitHub release since `dot-apps` is not on PyPI yet. If you installed with `uv tool install` (the README quickstart), reinstall with every extra in one command: each `uv tool install` replaces the tool's environment, so a later one with fewer extras removes the others.
+
+```bash
+uv tool install "dot-apps[postgres,bigquery,snowflake,clickhouse,oidc] @ https://github.com/Snowboard-Software/dot-apps/releases/download/v0.1.2/dot_apps-0.1.2-py3-none-any.whl"
+```
+
+Inside a virtual environment, use pip:
 
 ```bash
 pip install "dot-apps[postgres,bigquery,snowflake,clickhouse,oidc] @ https://github.com/Snowboard-Software/dot-apps/releases/download/v0.1.2/dot_apps-0.1.2-py3-none-any.whl"

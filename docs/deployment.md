@@ -151,6 +151,10 @@ Mount `<DotApp>` pointed at your self-hosted `dot-app serve` backend:
 ```vue
 <script setup>
 import { DotApp } from "@getdot/app-components";
+
+const onLoaded = ({ appId, title }) => console.log("loaded", appId, title);
+const onStateChange = ({ paramValues }) => console.log("filters", paramValues);
+const onActionCompleted = (result) => console.log("action", result);
 </script>
 
 <template>

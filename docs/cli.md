@@ -206,9 +206,18 @@ dot-app export ./apps/revenue.app -o report.html --filter region=EMEA
 # Machine-readable JSON dataset & artifact snapshot
 dot-app export ./apps/revenue.app -o snapshot.json
 
-# Headless Chromium PDF export (requires `pip install playwright && playwright install chromium`)
+# Headless Chromium PDF export (needs Playwright and Chromium, see below)
 dot-app export ./apps/revenue.app -o report.pdf --filter region=EMEA
 ```
+
+PDF export needs Playwright and its Chromium. If you installed with `uv tool install` (the README quickstart), reinstall with Playwright, keeping any extras in the same command (for example `"dot-apps[postgres] @ <wheel URL>"`):
+
+```bash
+uv tool install --with-executables-from playwright https://github.com/Snowboard-Software/dot-apps/releases/download/v0.1.2/dot_apps-0.1.2-py3-none-any.whl
+playwright install chromium
+```
+
+Inside a virtual environment: `pip install playwright && playwright install chromium`.
 
 Key flags: `--output` (`-o`), `--format` (`auto` | `html` | `json` | `pdf`), `--connections` (`-c`), `--filter` (`-f`, repeatable `key=value`), `--allow-partial`.
 
