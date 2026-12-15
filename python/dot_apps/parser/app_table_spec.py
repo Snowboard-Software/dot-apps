@@ -816,6 +816,12 @@ _NUMBER_TEXT_RE = re.compile(r"[-+]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)?(?:\.[0-
 # Codes stay text: a leading zero ("01067"), a leading + (a phone number; a database
 # number never has one), or more digits than a double keeps exact (an ICCID).
 _CODE_TEXT_RE = re.compile(r"\+|-?0[0-9]|-?[0-9]{16,}$")
+# An ISO 8601 duration as an interval serializes (PT6H7M, -P1DT2H): the table sets those right (tableFormat.js).
+_ISO_DURATION_RE = re.compile(
+    r"[-+]?P(?:\d+(?:[.,]\d+)?W)?(?:\d+(?:[.,]\d+)?D)?"
+    r"(?:T(?:\d+(?:[.,]\d+)?H)?(?:\d+(?:[.,]\d+)?M)?(?:\d+(?:[.,]\d+)?S)?)?",
+    re.IGNORECASE,
+)
 _SAMPLED_VALUES = 200
 
 
@@ -874,6 +880,33 @@ def _reads_numeric(field: str, declared: str | None, rows: list[dict[str, Any]])
         return False
     filled = _filled(rows, field)
     return all(_reads_as_number(value) for value in filled) if filled else None
+
+
+def _first_word(values: list[Any]) -> str | None:
+    """The first word in a column of words (names, emails, statuses), or None when the
+    column may hold what a reader wants set right: a value that is not text, a number, a
+    date or an ISO duration, or fewer than half its distinct values words.
+
+    A word has a letter and no digit, so figures and dates written with a unit, a currency
+    code, a scale letter, a month or quarter name or AM/PM ("1,200 USD", "1.2M",
+    "Q1 2026", "2:30 PM") are not words: the browser sets them left, so align="right" is
+    what puts them right. Distinct values, because a placeholder ("n/a") repeats: a
+    sparse column of such figures is mostly placeholder rows but mostly figure values."""
+    words: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        if not isinstance(value, str) or _reads_as_number(value) or _date_parts(value):
+            return None
+        text = value.strip()
+        has_digit = any("0" <= ch <= "9" for ch in text)
+        if has_digit and _ISO_DURATION_RE.fullmatch(text):
+            return None
+        if text in seen:
+            continue
+        seen.add(text)
+        if not has_digit and any(ch.isalpha() for ch in text):
+            words.append(value)
+    return words[0] if words and 2 * len(words) >= len(seen) else None
 
 
 def _sample(value: Any, width: int = 24) -> str:
@@ -1164,8 +1197,19 @@ def table_rows_advice(
 ) -> list[str]:
     """Advice the returned rows show, one sentence each: a query cut at the row cap (a
     hierarchy or pivot totals it, a list leaves the rest out of its search and
-    download), a pivot with more columns than a reader can scan, and tones naming
-    values no row holds."""
+    download), a pivot with more columns than a reader can scan, tones naming
+    values no row holds, and align="right" on columns of words (a name, an email),
+    which the table sets left by itself.
+
+    Words come from the rows: a column the browser does not read as numbers (by its
+    declared type, else by up to 200 filled values, as tableModel.js does) whose
+    filled values are all text, none a number, a date or an ISO duration, and at
+    least half of their distinct values words (a letter and no digit). So a column
+    the build saw blank, digits kept as text (a postcode, a phone number), dates,
+    times, flags, figures beside a placeholder ("n/a") and figures or dates written
+    with a unit, a code or a month name ("1,200 USD", "Q1 2026", "2:30 PM") are never
+    named, whatever their align. Words that mostly carry digits ("iPhone 15",
+    "12 Main St") are missed."""
     names = list(types) or (list(rows[0]) if rows else [])
     table = _table_name(node)
     advice: list[str] = []
@@ -1229,4 +1273,21 @@ def table_rows_advice(
                 f"{', '.join(f'{value!r}' for value in unused)}, which no row holds (it holds "
                 f"{', '.join(seen)}): match the values as the query returns them"
             )
+    right_text = []
+    for column in _column_defs(node):
+        a = column.attrs
+        field = None if a.get("formula") else _resolve(a.get("col") or "", names)
+        if field is None or _lowered(a.get("align")) != "right" or _lowered(a.get("agg")) in ("count", "distinct"):
+            continue
+        if _reads_numeric(field, types.get(field), rows) is not False:
+            continue  # figures, which the table sets right itself, or a column the build saw blank
+        word = _first_word(_filled(rows, field))
+        if word is not None:
+            right_text.append(f'{a.get("name") or a.get("col")} ("{_sample(word)}")')
+    if right_text:
+        named = f"{', '.join(right_text[:-1])} and {right_text[-1]}" if len(right_text) > 1 else right_text[0]
+        advice.append(
+            f"Table '{table}' sets text right with align=\"right\" on {named}: the table sets text left and "
+            'figures right by itself, so remove align="right"'
+        )
     return advice
