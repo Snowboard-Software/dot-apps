@@ -816,6 +816,12 @@ _NUMBER_TEXT_RE = re.compile(r"[-+]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)?(?:\.[0-
 # Codes stay text: a leading zero ("01067"), a leading + (a phone number; a database
 # number never has one), or more digits than a double keeps exact (an ICCID).
 _CODE_TEXT_RE = re.compile(r"\+|-?0[0-9]|-?[0-9]{16,}$")
+# An ISO 8601 duration as an interval serializes (PT6H7M, -P1DT2H): the table sets those right (tableFormat.js).
+_ISO_DURATION_RE = re.compile(
+    r"[-+]?P(?:\d+(?:[.,]\d+)?W)?(?:\d+(?:[.,]\d+)?D)?"
+    r"(?:T(?:\d+(?:[.,]\d+)?H)?(?:\d+(?:[.,]\d+)?M)?(?:\d+(?:[.,]\d+)?S)?)?",
+    re.IGNORECASE,
+)
 _SAMPLED_VALUES = 200
 
 
@@ -874,6 +880,22 @@ def _reads_numeric(field: str, declared: str | None, rows: list[dict[str, Any]])
         return False
     filled = _filled(rows, field)
     return all(_reads_as_number(value) for value in filled) if filled else None
+
+
+def _first_word(values: list[Any]) -> str | None:
+    """The first value with a letter in a column of words (names, emails, statuses), or None
+    when a value is not text, or is text a reader may want set right: a number, a date or an
+    ISO duration."""
+    word = None
+    for value in values:
+        if not isinstance(value, str) or _reads_as_number(value) or _date_parts(value):
+            return None
+        text = value.strip()
+        if _ISO_DURATION_RE.fullmatch(text) and any("0" <= ch <= "9" for ch in text):
+            return None
+        if word is None and any(ch.isalpha() for ch in text):
+            word = value
+    return word
 
 
 def _sample(value: Any, width: int = 24) -> str:
@@ -1164,8 +1186,16 @@ def table_rows_advice(
 ) -> list[str]:
     """Advice the returned rows show, one sentence each: a query cut at the row cap (a
     hierarchy or pivot totals it, a list leaves the rest out of its search and
-    download), a pivot with more columns than a reader can scan, and tones naming
-    values no row holds."""
+    download), a pivot with more columns than a reader can scan, tones naming
+    values no row holds, and align="right" on columns of words (a name, an email),
+    which the table sets left by itself.
+
+    Words come from the rows: a column the browser does not read as numbers (by its
+    declared type, else by up to 200 filled values, as tableModel.js does) whose
+    filled values are all text, none a number, a date or an ISO duration, and one
+    with a letter. So a column the build saw blank, digits kept as text (a postcode,
+    a phone number), dates, times, flags and figures beside a placeholder ("n/a")
+    are never named, whatever their align."""
     names = list(types) or (list(rows[0]) if rows else [])
     table = _table_name(node)
     advice: list[str] = []
@@ -1229,4 +1259,21 @@ def table_rows_advice(
                 f"{', '.join(f'{value!r}' for value in unused)}, which no row holds (it holds "
                 f"{', '.join(seen)}): match the values as the query returns them"
             )
+    right_text = []
+    for column in _column_defs(node):
+        a = column.attrs
+        field = None if a.get("formula") else _resolve(a.get("col") or "", names)
+        if field is None or _lowered(a.get("align")) != "right" or _lowered(a.get("agg")) in ("count", "distinct"):
+            continue
+        if _reads_numeric(field, types.get(field), rows) is not False:
+            continue  # figures, which the table sets right itself, or a column the build saw blank
+        word = _first_word(_filled(rows, field))
+        if word is not None:
+            right_text.append(f'{a.get("name") or a.get("col")} ("{_sample(word)}")')
+    if right_text:
+        named = f"{', '.join(right_text[:-1])} and {right_text[-1]}" if len(right_text) > 1 else right_text[0]
+        advice.append(
+            f"Table '{table}' sets text right with align=\"right\" on {named}: the table sets text left and "
+            'figures right by itself, so remove align="right"'
+        )
     return advice

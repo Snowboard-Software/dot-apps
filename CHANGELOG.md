@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Advice on text set right in a `<data-table>`:** the table sets words left and figures right by itself, so a name or an email goes right only when its `<column>` says `align="right"`, which reads as a broken table. `table_rows_advice` now names such columns in one sentence, with a value from the rows, and says to remove the attribute. A column is text when the browser does not read it as numbers (its declared type, else its values) and its values are all text, none a number, a date or an ISO duration, one with a letter; a blank column, digits kept as text, dates, times, flags and figures beside an "n/a" are never named. Advice only: nothing fails to build and the table draws as before.
+
 ## [0.1.2] - 2026-12-10
 
 ### Fixed
