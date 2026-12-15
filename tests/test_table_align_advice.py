@@ -27,11 +27,11 @@ SELECT * FROM (VALUES
 </query>"""
 
 
-def _advice(tmp_path: Path, table: str) -> list[str]:
+def _advice(tmp_path: Path, table: str, query: str = QUERY) -> list[str]:
     """Build a one-table app on DuckDB and return the advice its rows give."""
     app = tmp_path / "customers.app"
     app.write_text(
-        f"<!doctype html><html><head><title>Customers</title>{QUERY}</head><body>{table}</body></html>",
+        f"<!doctype html><html><head><title>Customers</title>{query}</head><body>{table}</body></html>",
         encoding="utf-8",
     )
     engine = AppRuntimeEngine(app, cache_dir=tmp_path / "cache", dev_mode=True)
@@ -85,5 +85,24 @@ def test_figures_codes_dates_and_other_aligns_are_left_alone(tmp_path: Path):
           <column col="email" align="center"/>
           <column name="contact" col="name" align="left"/>
         </data-table>""",
+    )
+    assert advice == []
+
+
+def test_sparse_figures_beside_a_repeated_placeholder_are_left_alone(tmp_path: Path):
+    # Most rows hold "n/a", but most distinct values are figures the table sets left, so
+    # align="right" is what puts them right.
+    query = """<query name="customers" type="raw-sql">
+SELECT * FROM (VALUES
+  ('n/a', 'PT6H7M'), ('1,200 USD', 'n/a'), ('n/a', 'n/a'), ('980 USD', 'n/a'), ('n/a', 'n/a')
+) AS t(discount, wait_time)
+</query>"""
+    advice = _advice(
+        tmp_path,
+        """<data-table source="customers" title="Customers">
+          <column col="discount" align="right"/>
+          <column col="wait_time" align="right"/>
+        </data-table>""",
+        query,
     )
     assert advice == []

@@ -885,13 +885,15 @@ def _reads_numeric(field: str, declared: str | None, rows: list[dict[str, Any]])
 def _first_word(values: list[Any]) -> str | None:
     """The first word in a column of words (names, emails, statuses), or None when the
     column may hold what a reader wants set right: a value that is not text, a number, a
-    date or an ISO duration, or fewer than half its values words.
+    date or an ISO duration, or fewer than half its distinct values words.
 
     A word has a letter and no digit, so figures and dates written with a unit, a currency
     code, a scale letter, a month or quarter name or AM/PM ("1,200 USD", "1.2M",
     "Q1 2026", "2:30 PM") are not words: the browser sets them left, so align="right" is
-    what puts them right."""
-    words = []
+    what puts them right. Distinct values, because a placeholder ("n/a") repeats: a
+    sparse column of such figures is mostly placeholder rows but mostly figure values."""
+    words: list[str] = []
+    seen: set[str] = set()
     for value in values:
         if not isinstance(value, str) or _reads_as_number(value) or _date_parts(value):
             return None
@@ -899,9 +901,12 @@ def _first_word(values: list[Any]) -> str | None:
         has_digit = any("0" <= ch <= "9" for ch in text)
         if has_digit and _ISO_DURATION_RE.fullmatch(text):
             return None
+        if text in seen:
+            continue
+        seen.add(text)
         if not has_digit and any(ch.isalpha() for ch in text):
             words.append(value)
-    return words[0] if words and 2 * len(words) >= len(values) else None
+    return words[0] if words and 2 * len(words) >= len(seen) else None
 
 
 def _sample(value: Any, width: int = 24) -> str:
@@ -1199,12 +1204,12 @@ def table_rows_advice(
     Words come from the rows: a column the browser does not read as numbers (by its
     declared type, else by up to 200 filled values, as tableModel.js does) whose
     filled values are all text, none a number, a date or an ISO duration, and at
-    least half of them words (a letter and no digit). So a column the build saw
-    blank, digits kept as text (a postcode, a phone number), dates, times, flags,
-    figures beside a placeholder ("n/a") and figures or dates written with a unit,
-    a code or a month name ("1,200 USD", "Q1 2026", "2:30 PM") are never named,
-    whatever their align. Words that mostly carry digits ("iPhone 15", "12 Main St")
-    are missed."""
+    least half of their distinct values words (a letter and no digit). So a column
+    the build saw blank, digits kept as text (a postcode, a phone number), dates,
+    times, flags, figures beside a placeholder ("n/a") and figures or dates written
+    with a unit, a code or a month name ("1,200 USD", "Q1 2026", "2:30 PM") are never
+    named, whatever their align. Words that mostly carry digits ("iPhone 15",
+    "12 Main St") are missed."""
     names = list(types) or (list(rows[0]) if rows else [])
     table = _table_name(node)
     advice: list[str] = []
