@@ -15,12 +15,21 @@ Self-hostable, Git-diffable, and built so both people and coding agents can writ
 ## Quickstart
 
 ```bash
-uvx dot-apps hello                  # Run the 6-app showcase gallery
+uv tool install https://github.com/Snowboard-Software/dot-apps/releases/download/v0.1.2/dot_apps-0.1.2-py3-none-any.whl
+dot-app hello                       # Run the 6-app showcase gallery
 dot-app init my-apps --with-skill   # Scaffold a workspace + coding-agent skill
 dot-app dev my-apps --open          # Local server with hot reload
 ```
 
-Or install directly with `pip install dot-apps`. SQL, Python, Plotly, Markdown, and lockfile apps work out of the box; literal `<query type="malloy">` uses Node 20+ with `malloy-engine` (pre-bundled in Docker and source checkouts).
+`dot-apps` and `@getdot/app-components` are not published to PyPI or npm yet, so install them from the [GitHub release](https://github.com/Snowboard-Software/dot-apps/releases/tag/v0.1.2). With pip, inside a Python 3.11+ virtual environment:
+
+```bash
+pip install https://github.com/Snowboard-Software/dot-apps/releases/download/v0.1.2/dot_apps-0.1.2-py3-none-any.whl
+```
+
+To install from the tagged source instead, use `pip install "git+https://github.com/Snowboard-Software/dot-apps@v0.1.2"`. The Vue component kit installs from the same release with `npm install https://github.com/Snowboard-Software/dot-apps/releases/download/v0.1.2/getdot-app-components-0.1.2.tgz` (see [Embedding](docs/deployment.md#embedding-getdotapp-components)).
+
+SQL, Python, Plotly, Markdown, and lockfile apps work out of the box. Live `<query type="malloy">` also needs Node 20+ and `packages/malloy-engine`: the Docker image ships both; in a source checkout run `npm ci` in that folder, and point `DOT_APPS_MALLOY_ENGINE_DIR` at it when Dot Apps itself is installed from the release. Without it, the Malloy showcase replays its verified SQL lockfile.
 
 ### What an `.app` file looks like
 
@@ -44,13 +53,13 @@ Or install directly with `pip install dot-apps`. SQL, Python, Plotly, Markdown, 
 </body>
 ```
 
-Save as `revenue.app` and run `dot-app dev . --open`. External query files (`<query src="...">`), workspace defaults (`_defaults.app`), and 13+ native chart and table components are covered in the [Authoring Guide](docs/authoring.md).
+Save it as `revenue.app` next to a `sales.csv` with `month`, `region`, and `revenue` columns, then run `dot-app dev . --open`. External query files (`<query src="...">`), workspace defaults (`_defaults.app`), and 13+ native chart and table components are covered in the [Authoring Guide](docs/authoring.md).
 
 ---
 
 ## Examples
 
-All six examples ship with `uvx dot-apps hello` and can be copied into any project with `dot-app examples <slug>`:
+All six examples ship with `dot-app hello` and can be copied into any project with `dot-app examples <slug>`:
 
 <table>
   <tr>
@@ -107,7 +116,7 @@ Measured on the same DuckDB dataset (`1,152` rows): 3 alternating blind creation
 | **Security & RLS** | Runs in server process; DIY auth | Static output | Isolated Python worker, proxy/OIDC auth, RLS |
 | **Hosting & license** | Live server (Apache 2.0) | Static site (MIT) | Live server **or** static export, Apache 2.0 |
 
-Reproduce locally: `uv run python benchmarks/agent-bi-bench/run_bench.py` and `uv run python benchmarks/agent-bi-bench/run_creation_bench.py --trials 3`.
+Reproduce from a source checkout: run `uv run --with playwright playwright install chromium` once, then `uv run --with playwright python benchmarks/agent-bi-bench/run_bench.py`. The creation benchmark (`uv run --with playwright python benchmarks/agent-bi-bench/run_creation_bench.py --trials 3`) also needs the Codex CLI and spends model usage.
 
 ---
 

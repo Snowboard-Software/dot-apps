@@ -5,7 +5,7 @@
 ## Quickstart & CLI
 
 ```bash
-pip install dot-apps
+pip install https://github.com/Snowboard-Software/dot-apps/releases/download/v0.1.2/dot_apps-0.1.2-py3-none-any.whl   # not on PyPI yet
 
 dot-app hello                                # Launch the built-in 6-app showcase
 dot-app examples                             # List bundled showcase apps

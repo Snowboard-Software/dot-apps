@@ -1,6 +1,6 @@
 # CLI Reference (`dot-app`)
 
-Install via `pip install dot-apps` or run ad hoc with `uvx dot-apps ...`. Check your installed version at any time with `dot-app --version` (`-V`).
+Install from the GitHub release as shown in the [README Quickstart](../README.md#quickstart); the package is not on PyPI yet. Check your installed version at any time with `dot-app --version` (`-V`).
 
 ---
 
@@ -30,7 +30,7 @@ Install via `pip install dot-apps` or run ad hoc with `uvx dot-apps ...`. Check 
 Launch the built-in 6-app interactive showcase immediately — no clone, warehouse, or API keys required:
 
 ```bash
-uvx dot-apps hello
+dot-app hello
 dot-app hello --port 8501 --no-open
 dot-app hello --eject ./showcase-copy        # Copy the full 6-app gallery to disk and exit
 ```

@@ -79,16 +79,22 @@ All three implementations target the same 5 tasks on `warehouse.duckdb`:
 
 ## How to Reproduce
 
+Both benchmarks drive Chromium through Playwright. From a source checkout, install the browser once:
+
+```bash
+uv run --with playwright playwright install chromium
+```
+
 Run the runtime latency, LoC, and 5-bug CI validation benchmark:
 
 ```bash
-uv run python benchmarks/agent-bi-bench/run_bench.py
+uv run --with playwright python benchmarks/agent-bi-bench/run_bench.py
 ```
 
-Run the live Codex coding-agent creation time & cost benchmark (3 alternating trials per framework + independent Chromium verification):
+Run the live Codex coding-agent creation time & cost benchmark (3 alternating trials per framework + independent Chromium verification). It also needs the Codex CLI and spends model usage:
 
 ```bash
-uv run python benchmarks/agent-bi-bench/run_creation_bench.py --trials 3
+uv run --with playwright python benchmarks/agent-bi-bench/run_creation_bench.py --trials 3
 ```
 
 ## Methodology & Honest Caveats

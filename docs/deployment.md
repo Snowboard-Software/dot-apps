@@ -61,7 +61,7 @@ dot-app serve ./apps \
   --dot-url https://app.getdot.ai
 ```
 
-If you do not run an authenticating reverse proxy, use built-in **`--auth oidc`** with `pip install "dot-apps[oidc]"` and a high-entropy `DOT_APPS_SESSION_SECRET` over HTTPS. See [SECURITY.md](../SECURITY.md) and [Configuration & Security](configuration.md) for the full trust model and env var reference.
+If you do not run an authenticating reverse proxy, use built-in **`--auth oidc`** with the `oidc` extra ([Optional Warehouse & Auth Drivers](configuration.md#optional-warehouse--auth-drivers)) and a high-entropy `DOT_APPS_SESSION_SECRET` over HTTPS. See [SECURITY.md](../SECURITY.md) and [Configuration & Security](configuration.md) for the full trust model and env var reference.
 
 ---
 
@@ -100,7 +100,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install dot-apps
+      - run: pip install https://github.com/Snowboard-Software/dot-apps/releases/download/v0.1.2/dot_apps-0.1.2-py3-none-any.whl
       - run: dot-app validate --execute ./apps
       - run: dot-app export ./apps -o ./site
       - uses: actions/upload-pages-artifact@v3
@@ -129,16 +129,30 @@ dot-app export ./apps/revenue.app -o report.pdf --filter region=EMEA
 
 ## Embedding `@getdot/app-components`
 
-Embed live Dot Apps inside any existing Vue 3 portal or internal tool using the standalone `@getdot/app-components` package:
+Embed live Dot Apps inside any existing Vue 3 portal or internal tool using the standalone `@getdot/app-components` package. It is not on npm yet, so install it from the GitHub release:
+
+```bash
+npm install https://github.com/Snowboard-Software/dot-apps/releases/download/v0.1.2/getdot-app-components-0.1.2.tgz
+```
+
+Install `DotAppsPlugin` on your Vue app before mounting; without it `<DotApp>` renders nothing:
 
 ```js
-import { DotApp } from "@getdot/app-components";
+import { createApp } from "vue";
+import { DotAppsPlugin } from "@getdot/app-components";
 import "@getdot/app-components/style.css";
+import App from "./App.vue";
+
+createApp(App).use(DotAppsPlugin).mount("#app");
 ```
 
 Mount `<DotApp>` pointed at your self-hosted `dot-app serve` backend:
 
 ```vue
+<script setup>
+import { DotApp } from "@getdot/app-components";
+</script>
+
 <template>
   <DotApp
     app-id="01_malloy_revenue"

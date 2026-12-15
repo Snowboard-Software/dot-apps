@@ -558,7 +558,8 @@ def test_r5_08_readme_quickstart_malloy_engine_note():
     qs_start = readme.index("## Quickstart")
     qs_end = readme.index("---", qs_start)
     quickstart = readme[qs_start:qs_end]
-    assert "pip install dot-apps" in quickstart
+    # Not on PyPI yet: the quickstart installs the wheel from the GitHub release.
+    assert "pip install https://github.com/Snowboard-Software/dot-apps/releases/download/" in quickstart
     assert '<query type="malloy">' in quickstart
     assert "malloy-engine" in quickstart
     cfg_doc = (REPO_ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")

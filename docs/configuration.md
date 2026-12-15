@@ -57,7 +57,7 @@ connections:
 
 ## Malloy Configuration
 
-SQL, Python, Plotly, Narrative, Deck, and Lockfile apps work immediately from `pip install dot-apps`. Literal `<query type="malloy">` uses **Node 20+** with `packages/malloy-engine` (pre-bundled in the official Docker image and source checkout, or pointed to via `DOT_APPS_MALLOY_ENGINE_DIR` / `MALLOY_ENGINE_URL`).
+SQL, Python, Plotly, Narrative, Deck, and Lockfile apps work as soon as `dot-apps` is installed. Literal `<query type="malloy">` uses **Node 20+** with `packages/malloy-engine` (pre-installed in the official Docker image; in a source checkout run `npm ci` in `packages/malloy-engine`, or point to it via `DOT_APPS_MALLOY_ENGINE_DIR` / `MALLOY_ENGINE_URL`).
 
 Configure Malloy connections in `malloy/malloy-config.json`:
 
@@ -79,10 +79,10 @@ Configure Malloy connections in `malloy/malloy-config.json`:
 
 ## Optional Warehouse & Auth Drivers
 
-Install only the extras you need:
+Install only the extras you need (from the GitHub release, since `dot-apps` is not on PyPI yet):
 
 ```bash
-pip install "dot-apps[postgres,bigquery,snowflake,clickhouse,oidc]"
+pip install "dot-apps[postgres,bigquery,snowflake,clickhouse,oidc] @ https://github.com/Snowboard-Software/dot-apps/releases/download/v0.1.2/dot_apps-0.1.2-py3-none-any.whl"
 ```
 
 | Extra | Enables |
@@ -125,7 +125,7 @@ Built-in `--auth proxy` (Cloudflare Access, GCP IAP, OAuth2-Proxy, Pomerium) and
 | `DOT_APPS_AUTH_EMAIL_HEADER` | `proxy` auth | Request header supplying the authenticated user's email (default `X-Forwarded-Email`; also falls back to `Cf-Access-Authenticated-User-Email` and `X-Goog-Authenticated-User-Email`). |
 | `DOT_APPS_AUTH_GROUPS_HEADER` | `proxy` auth | Request header supplying comma-separated groups (default `X-Forwarded-Groups`). |
 | `DOT_APPS_AUTH_ATTR_PREFIX` | `proxy` auth | Header prefix mapped into `${attr.<name>}` RLS attributes (default `X-Forwarded-Attr-`). |
-| `DOT_APPS_OIDC_ISSUER` | `oidc` auth | OIDC discovery issuer URL (e.g. `https://accounts.google.com`). Requires `pip install "dot-apps[oidc]"`. |
+| `DOT_APPS_OIDC_ISSUER` | `oidc` auth | OIDC discovery issuer URL (e.g. `https://accounts.google.com`). Requires the `oidc` extra. |
 | `DOT_APPS_OIDC_CLIENT_ID` | `oidc` auth | OAuth2 / OIDC client ID. |
 | `DOT_APPS_OIDC_CLIENT_SECRET` | `oidc` auth | OAuth2 / OIDC client secret. |
 | `DOT_APPS_SESSION_SECRET` | `oidc` auth | Secret key used to sign OIDC session cookies (required when `DOT_APPS_AUTH=oidc`). |
