@@ -120,7 +120,7 @@ Formula functions and rules:
 | `color-by` | `sign` (green/red), `sign-inverse`, or `scale` (heatmap shading) |
 | `bar` | Inline proportional bar (diverges from zero when signed) |
 | `tones`, `link`, `definition` | Status coloring, record URL, header tooltip |
-| `width`, `align` | Pixel width; `left`, `right`, or `center` |
+| `width`, `align` | Pixel width; `left`, `right`, or `center` (rarely needed: the table sets words left and figures right by itself) |
 
 Write each `<column>` on its own line for clean diffs.
 
