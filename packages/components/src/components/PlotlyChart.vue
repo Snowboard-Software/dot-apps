@@ -119,6 +119,7 @@
     matchedAxisAutorangePatch,
     prepareFigure,
     tickDensityPatch,
+    tickListPatch,
     topLegendPatch,
   } from '@/utils/chartLegibility'
 
@@ -938,10 +939,11 @@
         this.rememberDrawnAxes()
         return this.fitToWidth()
       },
-      /** Fit the drawn chart to its width: category labels, tick density, then a
-       *  legend above the plot kept off the title. Each step changes what another
-       *  measured (a moved legend shortens the axis the labels were fitted to), so
-       *  the steps run again until a pass changes nothing. */
+      /** Fit the drawn chart to its width: category labels, tick density (the
+       *  figure's own tick list on an axis it keeps straight), then a legend above
+       *  the plot kept off the title. Each step changes what another measured (a
+       *  moved legend shortens the axis the labels were fitted to), so the steps
+       *  run again until a pass changes nothing. */
       async fitToWidth() {
         const div = this.$refs.plotlyDiv
         if (!div?._fullLayout || this._fitLayout !== this.chartConfig.layout) return
@@ -958,6 +960,7 @@
             const relaid = [
               await this.applyFitPatch(labels, true),
               await this.applyFitPatch(tickDensityPatch(div._fullLayout, measureText, this._ownNticks), true),
+              await this.applyFitPatch(tickListPatch(div._fullLayout, this.chartConfig.layout, measureText), true),
               await this.applyFitPatch(this.topLegendFit(div, height), true),
             ]
             if (!relaid.some(Boolean)) break
