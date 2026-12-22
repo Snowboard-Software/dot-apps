@@ -564,16 +564,21 @@ function tickLabelWidth(text, font, measure) {
 }
 
 /**
- * A relayout patch thinning the numeric ticks of each horizontal axis so its
- * labels never run into each other ("$0 $50k$100k$150k"), and giving the ticks
- * back when the chart widens. Reads the drawn axes; `original` holds each axis's
- * own `nticks` from the figure (0 or undefined: Plotly's choice).
+ * A relayout patch thinning the ticks of each horizontal axis so its labels
+ * never run into each other ("$0 $50k$100k$150k"), and giving the ticks back
+ * when the chart widens. Category names are thinned only on an axis the figure
+ * keeps straight (`tickangle` 0): elsewhere Plotly turns names that collide,
+ * but straight ones it prints side by side, every one, however narrow the
+ * chart. Reads the drawn axes; `original` holds each axis's own `nticks` from
+ * the figure (0 or undefined: Plotly's choice).
  */
 export function tickDensityPatch(fullLayout, measure, original = {}) {
   const patch = {}
   for (const [key, ax] of Object.entries(fullLayout || {})) {
     if (!key.startsWith('xaxis') || !AXIS_KEY.test(key) || !ax || ax.visible === false) continue
-    if (!ax.showticklabels || !['linear', 'log', 'date'].includes(ax.type) || ax.tickmode === 'array') continue
+    if (!ax.showticklabels || ax.tickmode === 'array') continue
+    const straightNames = ax.type === 'category' && ax.tickangle === 0
+    if (!straightNames && !['linear', 'log', 'date'].includes(ax.type)) continue
     const vals = (ax._vals || []).filter(v => v.text)
     const length = ax._length
     if (!length || vals.length < 2 || typeof ax.l2p !== 'function') continue
@@ -593,6 +598,50 @@ export function tickDensityPatch(fullLayout, measure, original = {}) {
       // Wider now: give back ticks, up to the figure's own density.
       patch[`${key}.nticks`] = own && target >= own ? own : target
     }
+  }
+  return patch
+}
+
+/**
+ * A relayout patch keeping every few of the ticks a figure lists itself
+ * (`tickvals`, with their `ticktext`) on a horizontal axis it keeps straight
+ * (`tickangle` 0). Plotly prints each listed tick where it was asked to, so
+ * on a narrow chart the names run into each other; a regular step keeps them
+ * apart, and the whole list comes back once the chart has room. Reads the
+ * drawn axes; `layout` is the figure's own, which fits never go into.
+ */
+export function tickListPatch(fullLayout, layout, measure) {
+  const patch = {}
+  for (const [key, ax] of Object.entries(fullLayout || {})) {
+    if (!key.startsWith('xaxis') || !AXIS_KEY.test(key) || !ax || ax.visible === false) continue
+    const own = layout?.[key]
+    if (!ax.showticklabels || ax.tickmode !== 'array' || ax.tickangle !== 0 || !Array.isArray(own?.tickvals)) continue
+    if (!ax._length || typeof ax.l2p !== 'function') continue
+    // Placed as Plotly places them; a value it cannot place it never draws.
+    const toLinear = ax.type === 'category' ? ax.d2l_noadd : ax.d2l
+    // Without names of its own, a tick reads as Plotly writes its value.
+    const named = Array.isArray(own.ticktext)
+    const drawnText = named ? null : new Map((ax._vals || []).map(v => [v.x, v.text]))
+    const ticks = own.tickvals
+      .map((value, i) => {
+        const x = toLinear(value)
+        return { i, px: ax.l2p(x), text: named ? own.ticktext[i] : (drawnText.get(x) ?? value) }
+      })
+      .filter(tick => Number.isFinite(tick.px))
+      .sort((a, b) => a.px - b.px)
+    const shown = ticks.filter(tick => tick.px >= 0 && tick.px <= ax._length)
+    if (shown.length < 2) continue
+    const widest = Math.max(...shown.map(tick => tickLabelWidth(tick.text, ax.tickfont, measure)))
+    // Two ticks listed at one place print as one label.
+    const gaps = shown.slice(1).map((tick, n) => tick.px - shown[n].px)
+    const tightest = Math.min(...gaps.filter(gap => gap > 0))
+    const step = Number.isFinite(tightest) ? Math.ceil((widest + TICK_GAP_PX) / tightest) : 1
+    const kept = step > 1 ? ticks.filter((_, n) => n % step === 0) : null
+    // Nothing to give back to an axis drawn with its whole list.
+    if (!kept && ax.tickvals?.length === own.tickvals.length) continue
+    const pick = list => (kept ? kept.map(tick => list[tick.i]) : list)
+    patch[`${key}.tickvals`] = pick(own.tickvals)
+    if (named) patch[`${key}.ticktext`] = pick(own.ticktext)
   }
   return patch
 }
