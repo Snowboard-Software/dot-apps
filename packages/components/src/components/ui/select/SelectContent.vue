@@ -19,7 +19,7 @@
       :side-offset="sideOffset"
       :class="
         cn(
-          'motion-floating relative z-50 max-h-96 min-w-32 overflow-hidden rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--popover))] text-[hsl(var(--popover-foreground))] shadow-md',
+          'motion-floating relative z-50 max-h-96 min-w-32 overflow-hidden rounded-md border border-line bg-white text-[hsl(var(--popover-foreground))] shadow-md dark:border-line-strong dark:bg-gray-900 [.dot-themed_&]:border-[hsl(var(--border))]',
           props.class
         )
       "

@@ -33,6 +33,16 @@ let shown = null
 let showTimer = null
 let hideTimer = null
 let lastHiddenAt = 0
+// When the pointer last moved. A trigger that comes to lie under a pointer that has not moved
+// since (a drawer sliding out beneath it) was not pointed at, so its tooltip waits for a move.
+let pointerMovedAt = -1
+let watchingPointer = false
+
+function watchPointer() {
+  if (watchingPointer) return
+  watchingPointer = true
+  document.addEventListener('pointermove', () => (pointerMovedAt = performance.now()), { capture: true, passive: true })
+}
 
 function layer() {
   if (shown) return shown
@@ -172,10 +182,18 @@ function listeners(el) {
   return {
     pointerenter(event) {
       if (event.pointerType === 'touch' || !state.options || state.suppressed) return
+      if (pointerMovedAt < state.mountedAt) {
+        if (state.waitForMove) el.removeEventListener('pointermove', state.waitForMove)
+        state.waitForMove = () => state.options && !state.suppressed && scheduleShow(el)
+        el.addEventListener('pointermove', state.waitForMove, { once: true })
+        return
+      }
       scheduleShow(el)
     },
     pointerleave(event) {
       if (event.pointerType === 'touch') return
+      if (state.waitForMove) el.removeEventListener('pointermove', state.waitForMove)
+      state.waitForMove = null
       state.suppressed = false
       if (shown?.trigger === el || showTimer) scheduleHide(LEAVE_GRACE_MS)
     },
@@ -247,7 +265,12 @@ export function isTooltipShown() {
 
 export const vTooltip = {
   mounted(el, binding) {
-    el._dotTooltip = { options: readOptions(binding.value, binding.modifiers), suppressed: false }
+    watchPointer()
+    el._dotTooltip = {
+      options: readOptions(binding.value, binding.modifiers),
+      suppressed: false,
+      mountedAt: performance.now(),
+    }
     el._dotTooltip.listeners = listeners(el)
     for (const [type, handler] of Object.entries(el._dotTooltip.listeners)) el.addEventListener(type, handler)
     decorate(el)
@@ -266,6 +289,7 @@ export const vTooltip = {
     if (!state) return
     if (shown?.trigger === el) close()
     for (const [type, handler] of Object.entries(state.listeners)) el.removeEventListener(type, handler)
+    if (state.waitForMove) el.removeEventListener('pointermove', state.waitForMove)
     delete el._dotTooltip
   },
 }

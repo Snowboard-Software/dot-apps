@@ -8,6 +8,9 @@
 // where a table has no template of its own to carry a directive. It fades every scroller a
 // markdown table was wrapped in (.table-scroll-wrapper), again each time the HTML is rendered.
 //
+// v-scroll-fade.y goes on a list that scrolls up and down (a sidebar, a menu): it fades the
+// top or bottom edge that hides rows, so a list cut at its end reads as more to scroll to.
+//
 // The directive only measures. It marks a scroller data-scroll-fade="left", "right" or
 // "left right" and gives it the room its scrollbars take; the mask is the [data-scroll-fade] rule
 // in index.css. An attribute rather than a class, because Vue rewrites `class` whenever a bound
@@ -23,7 +26,12 @@ const measured = new WeakMap()
  * its scrollbars take: 0 for an overlay bar, which the fade may cover. The fade is drawn from the
  * scroller's outer edges, so a bar at the side counts together with the border it sits inside.
  */
-export function scrollEdges(el) {
+export function scrollEdges(el, { y = false } = {}) {
+  if (y) {
+    const hidden = el.scrollHeight - el.clientHeight
+    const sides = [el.scrollTop > 1 && 'top', hidden - el.scrollTop > 1 && 'bottom'].filter(Boolean).join(' ')
+    return { sides, bars: {} }
+  }
   const style = getComputedStyle(el)
   const border = side => parseFloat(style[`border${side}Width`]) || 0
   // Right-to-left content starts at its right edge and scrolls to negative offsets, and its
@@ -53,22 +61,23 @@ function apply(el, { sides, bars }) {
   }
 }
 
-function measure(el) {
-  const edges = scrollEdges(el)
+function measure(el, y) {
+  const edges = scrollEdges(el, { y })
   measured.set(el, edges)
   apply(el, edges)
 }
 
-function watch(host, tables) {
+function watch(host, { tables = false, y = false } = {}) {
   const scrollers = () => (tables ? [...host.querySelectorAll(RENDERED_TABLES)] : [host])
   // A size arrives after layout and before paint, once for each element newly observed and then
   // whenever it changes, so a scroller is measured as it appears without forcing a layout.
-  const sizes = new ResizeObserver(() => scrollers().forEach(measure))
+  const sizes = new ResizeObserver(() => scrollers().forEach(el => measure(el, y)))
   let observed = []
   const observe = () => {
     // A scroller and the tables in it: the table is what outgrows the frame, and it is not always
     // the scroller's own child (BaseTable's column resizing wraps it in a div that keeps its width).
-    const next = scrollers().flatMap(el => [el, ...el.querySelectorAll('table')])
+    // A list that scrolls up and down grows with what is in it: its children are watched.
+    const next = scrollers().flatMap(el => [el, ...(y ? el.children : el.querySelectorAll('table'))])
     if (next.length === observed.length && next.every((el, index) => el === observed[index])) return
     observed = next
     sizes.disconnect()
@@ -76,7 +85,7 @@ function watch(host, tables) {
   }
   // A scroll does not bubble: capturing is how a container hears the scrollers rendered inside it.
   const onScroll = event => {
-    if (!tables || event.target.matches(RENDERED_TABLES)) measure(event.target)
+    if (!tables || event.target.matches(RENDERED_TABLES)) measure(event.target, y)
   }
   host.addEventListener('scroll', onScroll, { capture: tables, passive: true })
   // Rendered HTML is replaced anywhere under its container. A scroller's own table comes and goes
@@ -93,7 +102,7 @@ function watch(host, tables) {
 
 export const scrollFade = {
   mounted(el, { modifiers }) {
-    el._scrollFadeStop = watch(el, modifiers.tables)
+    el._scrollFadeStop = watch(el, { tables: modifiers.tables, y: modifiers.y })
   },
   // Vue clears a whole inline style it no longer binds, the bar sizes with it.
   updated(el) {

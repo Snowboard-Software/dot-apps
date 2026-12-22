@@ -37,7 +37,9 @@
       :side="side"
       :class="
         cn(
-          'motion-floating z-50 w-72 border border-[hsl(var(--border))] bg-[hsl(var(--popover))] p-4 text-[hsl(var(--popover-foreground))] shadow-md outline-none',
+          // In dark mode a floating panel takes a fill one step above the page, and a stronger edge.
+          // Inside a themed app (.dot-themed) the fill follows its card and the edge its border.
+          'motion-floating z-50 w-72 border border-line bg-white p-4 text-[hsl(var(--popover-foreground))] shadow-md outline-none dark:border-line-strong dark:bg-gray-900 [.dot-themed_&]:border-[hsl(var(--border))]',
           props.class
         )
       "
