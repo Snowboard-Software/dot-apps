@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`@getdot/app-components` host and list helpers:** `localZoneName()` and `formatRelWhen()` date helpers; `TableSkeleton` `dense` rows with per-column definitions; a `modal` prop on `Popover`, so the tap that closes it does not reach the page under it; `v-scroll-fade.y` for lists that scroll up and down; and an `EmptyState` key in `configureDotAppsHost` that `TableEmptyState` draws instead of its own block. All are off unless used.
+
+### Changed
+- **Touch screens:** `BaseTable` columns are not resizable where there is no hover, so a table is no longer widened past its frame, and `PopoverMenuItem` lines are 40px tall with 14px text under a coarse pointer.
+- **Menus:** popovers and selects use the `line` border and, in dark mode, a fill one step above the page with a stronger edge; inside a themed app their fill follows its card. `PopoverMenuItem` has a keyboard focus ring and a disabled style.
+- **Tooltips:** a trigger that appears under a pointer that is not moving waits for it to move before showing its tooltip.
+
 ### Fixed
+- **`BaseTable` hidden columns:** a column hidden at the current screen size no longer takes its minimum width.
 - **Straight chart labels no longer overlap on a narrow chart:** an x-axis kept straight (`tickangle: 0`) with category names or its own `tickvals` list now shows every few labels when they would run into each other, and all of them again once the chart has room.
 
 ## [0.1.2] - 2026-12-10

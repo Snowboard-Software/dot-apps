@@ -98,6 +98,9 @@ const _defaults = {
   setActiveBroker: defaultSetActiveBroker,
   CardLayoutHandles: null,
   EditableText: null,
+  // Drawn inside TableEmptyState instead of its own block: takes title, description, icon and
+  // a default slot for the action.
+  EmptyState: null,
 }
 
 const _overrides = {}

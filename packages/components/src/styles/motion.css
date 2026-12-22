@@ -280,6 +280,17 @@
   }
 }
 
+/* A loading state that shows only once the wait can be felt (a table's skeleton): nothing
+   for --duration-base, then a fade. An answer that comes sooner replaces it unseen. */
+.motion-wait-in {
+  animation: motion-wait-in var(--duration-base) var(--ease-out) var(--duration-base) backwards;
+}
+@keyframes motion-wait-in {
+  from {
+    opacity: 0;
+  }
+}
+
 /* Disclosure chevron (ui/collapse/DisclosureChevron.vue). On the same clock as
    MotionCollapse: it turns open over --duration-collapse and back over
    --duration-fast. */

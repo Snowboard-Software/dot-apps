@@ -1459,6 +1459,33 @@ svg.iconify--lucide * {
   --scroll-fade-right: 48px;
 }
 
+/* A list that scrolls up and down (v-scroll-fade.y) fades the edge that hides rows. */
+[data-scroll-fade~='top'],
+[data-scroll-fade~='bottom'] {
+  --scroll-fade-top: 0px;
+  --scroll-fade-bottom: 0px;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--scroll-fade-top),
+    #000 calc(100% - var(--scroll-fade-bottom)),
+    transparent
+  );
+  mask-size: 100% 100%;
+  mask-position: 0 0;
+  mask-origin: border-box;
+  mask-clip: border-box;
+  mask-composite: add;
+}
+
+[data-scroll-fade~='top'] {
+  --scroll-fade-top: 24px;
+}
+
+[data-scroll-fade~='bottom'] {
+  --scroll-fade-bottom: 24px;
+}
+
 /* A markdown table in an answer reads like the data table beside it: Inter, a white header with
    semibold labels as written, figures in tabular numerals. Code in a cell stays mono. */
 #custom-table {

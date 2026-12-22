@@ -40,6 +40,18 @@ function asDate(ts) {
   return isValid(d) ? d : null
 }
 
+/** The viewer's time zone as a short name ("UTC", "GMT+1", "PST"), or "local" when unknown. */
+export function localZoneName(at = new Date()) {
+  try {
+    const part = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' })
+      .formatToParts(at)
+      .find(item => item.type === 'timeZoneName')
+    return part?.value || 'local'
+  } catch {
+    return 'local'
+  }
+}
+
 /** A time of day, 24-hour (e.g., "14:30"), or '' when invalid. */
 export function formatAbsTime(ts) {
   const d = asDate(ts)
@@ -73,6 +85,26 @@ export function formatRelTime(date) {
   if (hours < 24) return `${hours}h ago`
   const days = Math.floor(hours / 24)
   if (days < 30) return `${days}d ago`
+  return formatDate(d)
+}
+
+/**
+ * A moment past or to come, in one short form: "3d ago", "in 6d", "in 2h", and a date once
+ * it is 30 days away or more.
+ */
+export function formatRelWhen(date) {
+  if (!date) return ''
+  const d = date instanceof Date ? date : new Date(date)
+  if (!isValid(d)) return ''
+  const ms = d.getTime() - Date.now()
+  if (ms <= 0) return formatRelTime(d)
+  const mins = Math.floor(ms / 60000)
+  if (mins < 1) return 'in a moment'
+  if (mins < 60) return `in ${mins}m`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `in ${hours}h`
+  const days = Math.floor(hours / 24)
+  if (days < 30) return `in ${days}d`
   return formatDate(d)
 }
 

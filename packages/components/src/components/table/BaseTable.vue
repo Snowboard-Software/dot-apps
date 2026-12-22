@@ -18,6 +18,11 @@
 
   let tableIdCounter = 0
 
+  // Column borders cannot be dragged with a finger, and the resizer's fixed layout only ever
+  // widens a table: on a phone it pushed the last column out of the frame. Touch screens get the
+  // browser's own table layout.
+  const touchOnly = () => !!window.matchMedia?.('(hover: none)').matches
+
   // A column is never narrower than its label, at the start or after a drag: headers never cut.
   const labelWidths = new WeakMap()
 
@@ -55,6 +60,9 @@
     // scale does not shrink), rounded up to the hundredth the library writes.
     setHeaderWidths() {
       for (const el of this.tableHeaders) {
+        // A column the layout hides (a phone's `hidden sm:table-cell`) takes no room. Pinning it
+        // at minWidth would also widen the table by that much, pushing the last column out.
+        if (getComputedStyle(el).display === 'none') continue
         const computed = parseFloat(getComputedStyle(el).width)
         // A hidden header computes to 'auto'; fall back to the library's own measure
         const width = Number.isFinite(computed) ? Math.ceil(computed * 100) / 100 : el.offsetWidth
@@ -119,7 +127,7 @@
           .join('|')
 
       const initResizer = () => {
-        if (!props.resizable || !tableRef.value || tableRef.value.offsetWidth === 0) return
+        if (!props.resizable || touchOnly() || !tableRef.value || tableRef.value.offsetWidth === 0) return
 
         // Check if table has thead and tbody with content
         const thead = tableRef.value.querySelector('thead')

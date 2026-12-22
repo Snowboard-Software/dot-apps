@@ -1,7 +1,10 @@
 <template>
+  <!-- Under a finger every line is 40px tall at 14px, so a menu's lines (Delete beside Archive)
+       are each a finger's target; with a pointer it keeps its compact size. Keyboard focus is a
+       ring inside the line. -->
   <button
     type="button"
-    class="rounded-8 text-12 flex w-full items-center gap-2 px-2.5 py-2 text-left hover:bg-gray-100 dark:hover:bg-gray-800"
+    class="rounded-8 text-12 flex w-full items-center gap-2 px-2.5 py-2 text-left hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gold-300 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-gray-800 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:text-sm"
     :class="
       danger
         ? 'text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300'
