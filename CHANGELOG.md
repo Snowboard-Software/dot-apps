@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Added
 - **`@getdot/app-components` host and list helpers:** `localZoneName()` and `formatRelWhen()` date helpers; `TableSkeleton` `dense` rows with per-column definitions; a `modal` prop on `Popover`, so the tap that closes it does not reach the page under it; `v-scroll-fade.y` for lists that scroll up and down; and an `EmptyState` key in `configureDotAppsHost` that `TableEmptyState` draws instead of its own block. All are off unless used.
 
