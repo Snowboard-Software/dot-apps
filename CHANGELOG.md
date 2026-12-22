@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **`BaseTable` hidden columns:** a column hidden at the current screen size no longer takes its minimum width.
+- **Straight chart labels no longer overlap on a narrow chart:** an x-axis kept straight (`tickangle: 0`) with category names or its own `tickvals` list now shows every few labels when they would run into each other, and all of them again once the chart has room.
 
 ## [0.1.2] - 2026-12-10
 
